@@ -13,7 +13,10 @@ from .four_channel_session import (
     ResetMode,
 )
 
-_MUSICAL_LENGTH = re.compile(r"([0-9]+)(?:\+([0-9]+)(?:/([0-9]+))?)?\Z")
+_MUSICAL_LENGTH = re.compile(
+    r"(?:(?P<beats>[0-9]+)\+)?(?P<numerator>[0-9]+)/(?P<denominator>[0-9]+)"
+    r"|(?P<whole>[0-9]+)"
+)
 _NUMERIC_ARGUMENT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\Z")
 _SUPPORTED_LENGTH_DENOMINATORS = {2, 4, 8, 16, 32, 64}
 
@@ -101,24 +104,41 @@ def parse_musical_length(
     *,
     allow_exact_binary_denominators: bool = False,
 ) -> int:
+    """Parse beats, m/n, or beats+m/n into integer 960-PPQN ticks.
+
+    Fractions are whole-note durations: 3+3/16 is 3.75 beats. Nonzero
+    numerators must be less than one quarter of their denominator. Beat reset
+    also accepts other exactly representable power-of-two denominators.
+    """
     if not isinstance(expression, str):
         raise TypeError("musical length must be a string")
     match = _MUSICAL_LENGTH.fullmatch(expression)
     if match is None:
-        raise ValueError("use {beats}[+{n}[/{m}]] for a musical length")
+        raise ValueError("use beats, m/n, or beats+m/n (e.g., '4', '1/8', '3+1/16')")
+    if match.group("whole") is not None:
+        return int(match.group("whole")) * TICKS_PER_BEAT
 
-    beats = int(match.group(1))
-    numerator = int(match.group(2) or 0)
-    denominator = int(match.group(3) or 16)
-    if match.group(3) is not None and denominator not in _SUPPORTED_LENGTH_DENOMINATORS:
+    beats = int(match.group("beats") or 0)
+    if match.group("beats") is not None and beats == 0:
+        raise ValueError("omit zero beats; use m/n for a fractional length")
+    numerator = int(match.group("numerator"))
+    denominator = int(match.group("denominator"))
+    if denominator not in _SUPPORTED_LENGTH_DENOMINATORS:
         if not allow_exact_binary_denominators:
             raise ValueError("denominator must be one of 2, 4, 8, 16, 32, or 64")
         if denominator < 2 or denominator & (denominator - 1):
             raise ValueError("denominator must be a power of two greater than one")
+    if numerator > 0:
+        max_numerator = denominator // 4
+        if numerator >= max_numerator:
+            raise ValueError(
+                f"numerator {numerator} must be less than {max_numerator} "
+                f"({denominator} / 4); fraction must be less than one beat"
+            )
     if numerator >= denominator:
         raise ValueError("fraction numerator must be less than its denominator")
 
-    fractional_ticks, remainder = divmod(numerator * TICKS_PER_BEAT, denominator)
+    fractional_ticks, remainder = divmod(numerator * 4 * TICKS_PER_BEAT, denominator)
     if remainder:
         raise ValueError("fractional beat is not exactly representable in ticks")
     return beats * TICKS_PER_BEAT + fractional_ticks
@@ -131,7 +151,7 @@ def parse_length_command(command: str) -> int:
     if parts:
         parts[0] = resolve_keyword(parts[0], ("length",))
     if len(parts) != 2:
-        raise ValueError("use 'length {beats}[+{n}[/{m}]]'")
+        raise ValueError("use 'length {beats|m/n|beats+m/n}'")
     length_ticks = parse_musical_length(parts[1])
     if length_ticks <= 0:
         raise ValueError("loop length must be greater than zero")
@@ -228,7 +248,7 @@ def parse_recording_sync_command(command: str) -> RecordingSyncCommand:
         )
 
     if parts[0:2] == ["stop", "beat"] and len(parts) == 3:
-        raise ValueError("use 'stop beat' or 'stop after {beats}[+{n}[/{m}]]'")
+        raise ValueError("use 'stop beat' or 'stop after {beats|m/n|beats+m/n}'")
 
     if parts[:2] == ["stop", "gesture"]:
         suffix = parts[2:]
@@ -264,7 +284,7 @@ def parse_recording_sync_command(command: str) -> RecordingSyncCommand:
     ):
         raise ValueError(
             "use 'start immediate|beat [N]|gesture [N]|loop|transport', "
-            "'stop immediate|beat|after {beats}[+{n}[/{m}]]|gesture [N]|loop|transport', "
+            "'stop immediate|beat|after {beats|m/n|beats+m/n}|gesture [N]|loop|transport', "
             "or 'reference 1-4'"
         )
 
@@ -306,7 +326,7 @@ def parse_recording_sync_command(command: str) -> RecordingSyncCommand:
     choices = (
         "immediate|beat [N]|gesture [N]|loop|transport"
         if parts[0] == "start"
-        else "immediate|beat|after {beats}[+{n}[/{m}]]|gesture [N]|loop|transport"
+        else "immediate|beat|after {beats|m/n|beats+m/n}|gesture [N]|loop|transport"
     )
     raise ValueError(f"invalid {parts[0]} mode; choose {choices}")
 

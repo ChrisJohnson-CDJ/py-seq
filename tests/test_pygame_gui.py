@@ -200,10 +200,10 @@ def test_gui_command_parser_maps_text_to_typed_intents():
     assert isinstance(reset.value, ResetCommand)
     assert reset.value.interval_ticks == 2 * 960
 
-    length = parse_gui_command("length 3+3/8", selected_channel_id=selected_channel)
+    length = parse_gui_command("length 1+1/8", selected_channel_id=selected_channel)
     assert length.kind is GuiIntentKind.LOOP_LENGTH
     assert length.channel_id == selected_channel
-    assert length.value == 3240
+    assert length.value == 1440
 
     midi_output = parse_gui_command("clock auto", selected_channel_id=selected_channel)
     assert midi_output.kind is GuiIntentKind.MIDI_OUTPUT
@@ -297,7 +297,7 @@ def test_command_keyword_resolution_is_exact_first_and_contextual():
         resolve_keyword("xyz", keywords)
 
     assert parse_reset_command("reset b").mode is ResetMode.BEAT
-    assert parse_length_command("len 3+3/8") == parse_length_command("length 3+3/8")
+    assert parse_length_command("len 1+1/8") == parse_length_command("length 1+1/8")
     assert (
         parse_recording_sync_command("sta ges 6")
         == parse_recording_sync_command("start gesture 6")
@@ -376,20 +376,20 @@ def test_recording_sync_command_parser_supports_modes_and_reference_channel():
         parse_recording_sync_command("stop after 4").stop_after_ticks == 3840
     )
     assert (
-        parse_recording_sync_command("stop after 4+1").stop_after_ticks
-        == 3900
+        parse_recording_sync_command("stop after 4+1/8").stop_after_ticks
+        == 4320
     )
     assert (
-        parse_recording_sync_command("stop after 4+0").stop_after_ticks
-        == 4 * 960
+        parse_recording_sync_command("stop after 4+0/16").stop_after_ticks
+        == 3840
     )
     assert (
-        parse_recording_sync_command("stop after 4+3/8").stop_after_ticks
-        == 4200
+        parse_recording_sync_command("stop after 4+1/16").stop_after_ticks
+        == 4080
     )
     assert (
-        parse_recording_sync_command("stop after 0+1/4").stop_after_ticks
-        == 240
+        parse_recording_sync_command("stop after 1/8").stop_after_ticks
+        == 480
     )
     assert (
         parse_recording_sync_command("start gesture").start_gesture_count == 1
@@ -437,9 +437,13 @@ def test_recording_sync_command_parser_supports_modes_and_reference_channel():
         "start beat 1.5",
         "stop loop 2",
         "stop after 0",
+        "stop after 4+1",
+        "stop after 0+1/8",
         "stop after 0+1/3",
         "stop after 4+16/16",
         "stop after 4+1/128",
+        "stop after 4+3/8",  # Invalid: numerator 3 >= 8/4
+        "stop after 0+1/4",  # Invalid: numerator 1 >= 4/4
         "stop after",
         "start gesture 0",
         "stop gesture 1.5",
@@ -460,21 +464,24 @@ def test_reset_command_parser_accepts_only_supported_modes_and_positive_beats():
     beat_reset = parse_reset_command("reset beat 8")
     assert beat_reset.mode is ResetMode.BEAT
     assert beat_reset.interval_beats == 8
-    fractional_reset = parse_reset_command("reset beat 3+3/8")
-    assert fractional_reset.interval_ticks == 3240
-    assert fractional_reset.interval_beats == 3.375
-    exactly_representable_reset = parse_reset_command("reset beat 1+2/128")
-    assert exactly_representable_reset.interval_ticks == 975
+    fractional_reset = parse_reset_command("reset beat 1+1/16")
+    assert fractional_reset.interval_ticks == 1200
+    assert fractional_reset.interval_beats == pytest.approx(1.25)
+    exactly_representable_reset = parse_reset_command("reset beat 1/256")
+    assert exactly_representable_reset.interval_ticks == 15
+    assert parse_reset_command("reset beat 1/8").interval_ticks == 480
 
     for command in (
         "reset",
         "reset beat 0",
         "reset beat 0+0",
+        "reset beat 1+1",
+        "reset beat 0+1/8",
         "reset beat -1",
         "reset beat 1.5",
         "reset beat 1+1/3",
-        "reset beat 1+1/128",
-        "reset beat 1+1/256",
+        "reset beat 3+3/8",
+        "reset beat 1+1/512",
         "reset beat nope",
         "reset unknown",
         "reset loop extra",
@@ -488,11 +495,16 @@ def test_reset_command_parser_accepts_only_supported_modes_and_positive_beats():
     [
         ("4", 3840),
         ("0", 0),
-        ("4+0", 3840),
-        ("4+1", 3900),
-        ("3+3/8", 3240),
-        ("0+1/64", 15),
-        ("2+1/2", 2400),
+        ("4+0/16", 3840),
+        ("1+1/8", 1440),
+        ("1+3/16", 1680),
+        ("3+3/16", 3600),
+        ("1/8", 480),
+        ("3/16", 720),
+        ("1/64", 60),
+        ("7/32", 840),
+        ("15/64", 900),
+        ("0/16", 0),
     ],
 )
 def test_musical_length_parser_converts_supported_fractions_exactly(expression, ticks):
@@ -501,7 +513,11 @@ def test_musical_length_parser_converts_supported_fractions_exactly(expression, 
 
 @pytest.mark.parametrize(
     "expression",
-    ("", "-1", "1.5", "4+", "4+1/3", "4+1/128", "4+16/16", "4+0/0"),
+    (
+        "", "-1", "1.5", "4+", "4+0", "4+1", "1/8+1/16", "0+1/8",
+        "4+1/3", "4+1/128", "4+16/16", "4+0/0", "3+3/8",
+        "2+4/8", "8/16", "1+1/2", "2/8", "4/16", "8/32", "16/64",
+    ),
 )
 def test_musical_length_parser_rejects_malformed_or_unsupported_expressions(expression):
     with pytest.raises(ValueError):
@@ -509,11 +525,27 @@ def test_musical_length_parser_rejects_malformed_or_unsupported_expressions(expr
 
 
 def test_length_command_requires_a_positive_length_and_exact_syntax():
-    assert parse_length_command(" LENGTH 3+3/8 ") == 3240
+    assert parse_length_command(" LENGTH 1+1/8 ") == 1440
+    assert parse_length_command("length 1/8") == 480
 
-    for command in ("length 0", "length 0+0", "length 2 3", "length -1", "3+1/2"):
+    for command in (
+        "length 0", "length 0/16", "length 0+1/8", "length 1+1",
+        "length 2 3", "length -1", "length 3+1/2", "length 3+3/8",
+        "length 8/16",
+    ):
         with pytest.raises(ValueError):
             parse_length_command(command)
+
+
+@pytest.mark.parametrize("command", ["length", "stop after", "reset beat 1+1"])
+def test_musical_length_syntax_errors_show_complete_fraction(command):
+    parser = (
+        parse_length_command if command == "length"
+        else parse_reset_command if command.startswith("reset")
+        else parse_recording_sync_command
+    )
+    with pytest.raises(ValueError, match="m/n"):
+        parser(command)
 
 
 def test_transport_interpolation_is_visual_and_freezes_when_paused():

@@ -46,7 +46,7 @@ lengths, channel numbers, or MIDI port names. `t` is ambiguous between
 | --- | --- |
 | `pNNN` | Send a program change, from `000` to `127` |
 | `pBBB:PPP` | Send bank MSB and program, each from `000` to `127` |
-| `length {beats}[+{n}[/{m}]]` | Set the selected empty channel's loop length |
+| `length {beats\|m/n\|beats+m/n}` | Set the selected empty channel's loop length |
 | `bpm {value}` or `tempo {value}` | Set playback tempo in beats per minute |
 | `start immediate` | Begin recording as soon as armed |
 | `start beat` | Begin at the next eligible beat boundary from the current origin |
@@ -56,7 +56,7 @@ lengths, channel numbers, or MIDI port names. `t` is ambiguous between
 | `start transport` | Begin on an incoming MIDI Start message |
 | `stop immediate` | Stop recording when Enter is pressed |
 | `stop beat` | Stop at the next eligible beat boundary from the current origin |
-| `stop after {beats}[+{n}[/{m}]]` | Stop after this duration from recording start |
+| `stop after {beats\|m/n\|beats+m/n}` | Stop after this duration from recording start |
 | `stop gesture [N]` | Automatically stop after the next or `N`th incoming gesture ends |
 | `stop gesture [N] cycle` (also `cyc` or `cy`) | Record through the `N`th gesture end, then stop at the next incoming gesture start |
 | `stop loop` | Stop at the next wrap of the reference channel |
@@ -115,7 +115,7 @@ counts pause with transport.
 `stop beat` stops at the next eligible beat boundary from the current global
 beat origin; numeric counts are not accepted with this command. `stop after`
 accepts the same whole and fractional beat syntax as `length` (for example
-`stop after 4+3/8` or `stop after 0+1/4`). Its positive duration is converted
+`stop after 4+3/16` or `stop after 1/8`). Its positive duration is converted
 to exact 960-PPQN ticks and measured from the actual recording start tick,
 without beat alignment. Its timer starts only when recording begins, including
 when a synchronized start is used.
@@ -143,22 +143,30 @@ MIDI Stop. These messages do not start or stop playback, and MIDI Continue and
 Clock do not control recording or timing. Recording notes still requires the
 internal playback transport to be running.
 
-Beat reset intervals accept a whole beat count and an optional binary fraction,
-for example `reset beat 3+3/8`; `reset beat` and `reset beat 1` both mean every
-beat. Denominators must be powers of two, and fractional intervals must convert
-to an exact number of ticks at 960 PPQN. Reset events are aligned to positive
+Beat reset intervals use the same notation as `length`, for example
+`reset beat 1/8` or `reset beat 1+1/16` (1.25 beats); `reset beat` and
+`reset beat 1` both mean every beat. Reset also accepts other power-of-two
+denominators when the result is exactly representable at 960 PPQN.
+Reset events are aligned to positive
 multiples of the interval from the current beat origin. Changing the interval
 selects the next future multiple and does not immediately reset. A manual reset
 establishes a new beat origin and restarts this schedule from that origin.
 
-The `length` command accepts a whole beat count with an optional fractional
-part, such as `length 4+1`, `length 3+3/8`, or `length 0+1/64`. Omitted
-denominators default to 16; supported denominators are 2, 4, 8, 16, 32, and 64.
-Lengths are converted exactly to 960-PPQN ticks. The command requires stopped
-transport, an empty selected channel, and no active or pending recording on
-that channel. It preserves that channel's phase origin and does not reset
-musical position or change other channels. Resizing loops containing notes is
-not supported.
+The `length` command accepts whole beats (`4`), a fraction (`1/64`), or
+whole beats plus a fraction (`3+3/16`). The denominator is required.
+`3+3/16` means 3 quarter-note beats plus 3 sixteenth notes, or 3.75 beats.
+The fraction is a whole-note duration and must be less than one beat:
+for a nonzero numerator `m`, `m < n/4`. A zero numerator is also accepted.
+For `length` and `stop after`, denominators must be 2, 4, 8, 16, 32, or
+64; the rule means nonzero fractions require 8 or greater. Lengths are
+converted exactly to 960-PPQN ticks. The command requires stopped transport, an empty
+selected channel, and no active or pending recording on that channel. It preserves
+that channel's phase origin and does not reset musical position or change other
+channels. Resizing loops containing notes is not supported.
+
+Previously accepted `4+1` must now be written with a denominator, and `0+1/8`
+is written `1/8`. Fractional durations are now interpreted as whole-note
+fractions: for example, `1+1/8` is 1.5 beats, not 1.125 beats.
 
 The `bpm` and `tempo` commands accept values from 1 to 300 BPM, including
 fractional values. The `--bpm` startup option accepts positive values up to

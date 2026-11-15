@@ -1014,13 +1014,13 @@ def test_runtime_applies_counted_recording_and_fractional_reset_configuration():
 
         runtime.submit(
             GuiIntentKind.RESET_CONFIG,
-            value="reset beat 3+3/8",
+            value="reset beat 3+3/16",
         )
         wait_for_notification(runtime, "command_applied")
         snapshot = runtime.get_snapshot()
         assert snapshot.reset_mode == ResetMode.BEAT.name
-        assert snapshot.reset_interval_beats == 3.375
-        assert session.reset_interval_beats == 3.375
+        assert snapshot.reset_interval_beats == 3.75
+        assert session.reset_interval_beats == 3.75
     finally:
         runtime.close()
 
@@ -1032,14 +1032,14 @@ def test_runtime_applies_stop_after_and_publishes_duration():
     try:
         runtime.submit(
             GuiIntentKind.RECORDING_SYNC,
-            value="stop after 4+3/8",
+            value="stop after 4+3/16",
         )
         notification = wait_for_notification(runtime, "command_applied")
 
-        assert notification.message == "Start IMMEDIATE; stop AFTER_DURATION 4.375"
+        assert notification.message == "Start IMMEDIATE; stop AFTER_DURATION 4.75"
         assert (
             runtime.get_snapshot().recording_stop_after_ticks
-            == 4 * 960 + 3 * 960 // 8
+            == 4 * 960 + 3 * 4 * 960 // 16
         )
     finally:
         runtime.close()
@@ -1182,15 +1182,15 @@ def test_runtime_loop_length_command_updates_only_its_channel():
         runtime.submit(
             GuiIntentKind.LOOP_LENGTH,
             channel_id="channel-2",
-            value="length 3+3/8",
+            value="length 3+3/16",
         )
         notification = wait_for_notification(runtime, "command_applied")
 
-        assert notification.message == "Loop length set to 3240 ticks"
+        assert notification.message == "Loop length set to 3600 ticks"
         snapshot = runtime.get_snapshot()
         assert tuple(channel.loop_length_ticks for channel in snapshot.channels) == (
             3840,
-            3240,
+            3600,
             5760,
             6720,
         )
