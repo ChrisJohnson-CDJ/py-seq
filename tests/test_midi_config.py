@@ -194,9 +194,26 @@ def test_runtime_shared_output_release_labels_and_failed_connection(tmp_path, mi
         assert not old.closed
         assert any(getattr(msg, "type") == "note_off" and getattr(msg, "note") == 60 for msg in old.messages)
         assert getattr(session.routes[1].sink, "port") is old
+        assert (
+            session.coordinator.channels[1].output.sink
+            is session.routes[1].sink
+        )
+        assert getattr(session.coordinator.channels[1].output.sink, "port") is old
+        assert session.coordinator.channels[1].output.channel == 0
+        assert (
+            session.coordinator.channels[0].output.sink
+            is session.routes[0].sink
+        )
+        assert (
+            getattr(session.coordinator.channels[0].output.sink, "port")
+            is opened["Other Device"][0]
+        )
+        assert session.coordinator.channels[0].output.channel == 2
         assert session.transport_running and session.recording_state == state
+        original_output = session.coordinator.channels[0].output
         command(runtime, "m label BASS")
         assert runtime._make_snapshot(0).channels[0].name == "BASS"
+        assert session.coordinator.channels[0].output is original_output
         command(runtime, "m label clear")
         command(runtime, "m out 4 Missing Synth")
         assert not runtime._make_snapshot(0).channels[0].output_connected

@@ -17,7 +17,7 @@ from typing import Protocol
 import mido
 
 from interval_resolver import RecordMode
-from midi_output import MidiMessageSink, MidiOutputAdapter, MidoOutputPortSink
+from midi_output import MidiMessageSink, MidoOutputPortSink
 from .midi_config import MidiConfig, UnassignedMidiSink, save_config
 from .midi_realtime import MidiOutputMode, MidiRealtimeOutput
 from .four_channel_session import (
@@ -28,6 +28,10 @@ from .four_channel_session import (
     ResetMode,
 )
 from .recording_commands import (
+    MidiConfigCommand,
+    MidiOutputCommand,
+    RecordingSyncCommand,
+    ResetCommand,
     parse_bpm_command,
     parse_length_command,
     parse_midi_output_command,
@@ -40,10 +44,30 @@ from tape import VoiceInterval
 logger = logging.getLogger(__name__)
 
 _CHANNEL_IDS = tuple(f"channel-{index + 1}" for index in range(CHANNEL_COUNT))
+GuiIntentValue = (
+    bool
+    | int
+    | float
+    | str
+    | MidiConfigCommand
+    | MidiOutputCommand
+    | RecordingSyncCommand
+    | ResetCommand
+    | None
+)
 _MIDI_CLOCKS_PER_BEAT = 24
 _MIDI_CLOCK_AVERAGING_BEATS = 4
 _MIDI_CLOCK_WINDOW_SIZE = _MIDI_CLOCK_AVERAGING_BEATS * _MIDI_CLOCKS_PER_BEAT + 1
 _MIDI_CLOCK_TIMEOUT_NS = 2_000_000_000
+_MIDI_CLOCK_STABILITY_TOLERANCE_PERCENT = 5
+
+
+class _GuiLifecycle(Enum):
+    READY = "ready"
+    RUNNING = "running"
+    SHUTTING_DOWN = "shutting_down"
+    STOPPED = "stopped"
+    FAILED = "failed"
 
 
 class _MidiClockTempo:
@@ -67,7 +91,11 @@ class _MidiClockTempo:
         second_half = self._timestamps[-1] - self._timestamps[midpoint]
         if first_half <= 0 or second_half <= 0:
             return
-        if abs(first_half - second_half) * 20 > max(first_half, second_half):
+        if (
+            abs(first_half - second_half) * 100
+            > max(first_half, second_half)
+            * _MIDI_CLOCK_STABILITY_TOLERANCE_PERCENT
+        ):
             return
         duration_ns = first_half + second_half
         numerator = _MIDI_CLOCK_AVERAGING_BEATS * 60_000_000_000
@@ -106,7 +134,7 @@ class GuiIntent:
     submitted_at_ns: int
     kind: GuiIntentKind
     channel_id: str | None = None
-    value: bool | int | str | None = None
+    value: GuiIntentValue = None
     bank_msb: int | None = None
 
 
@@ -283,7 +311,7 @@ class FourChannelGuiRuntime:
         )
         self._transport_epoch = 0
         self._last_snapshot_ns = 0
-        self._lifecycle = "ready"
+        self._lifecycle = _GuiLifecycle.READY
         self._terminal_message: str | None = None
         self._thread: threading.Thread | None = None
         self._snapshot = self._make_snapshot(self._clock_origin_ns)
@@ -301,7 +329,7 @@ class FourChannelGuiRuntime:
             if self._thread.is_alive():
                 return
             raise GuiHostUnavailable("host runtime cannot be restarted")
-        self._lifecycle = "running"
+        self._lifecycle = _GuiLifecycle.RUNNING
         now_ns = self.clock_ns()
         self._snapshot = self._make_snapshot(now_ns)
         self._thread = threading.Thread(
@@ -312,7 +340,7 @@ class FourChannelGuiRuntime:
         self._thread.start()
 
     def attach_input_port(self, input_port: _InputPort) -> None:
-        if self._thread is not None or self._lifecycle != "ready":
+        if self._thread is not None or self._lifecycle is not _GuiLifecycle.READY:
             raise RuntimeError("input port must be attached before runtime start")
         if not callable(getattr(input_port, "close", None)):
             raise TypeError("input_port must provide close()")
@@ -320,7 +348,7 @@ class FourChannelGuiRuntime:
         self._snapshot = self._make_snapshot(self.clock_ns())
 
     def connect_configured_midi(self) -> None:
-        if self._lifecycle != "ready" or self.midi_config is None:
+        if self._lifecycle is not _GuiLifecycle.READY or self.midi_config is None:
             raise RuntimeError("MIDI configuration must be connected before startup")
         for index in range(CHANNEL_COUNT):
             self._replace_output(index)
@@ -355,12 +383,10 @@ class FourChannelGuiRuntime:
             channel.output.send_actions(channel.articulator.release_output())
         except Exception as error:
             self._report_midi_problem(f"Could not release MIDI output: {error}")
-        routes = list(self.session.routes)
-        routes[index] = MidiRoute(
-            setting.label, setting.channel - 1, UnassignedMidiSink()
+        self.session.replace_output_route(
+            index,
+            MidiRoute(setting.label, setting.channel - 1, UnassignedMidiSink()),
         )
-        self.session.routes = (routes[0], routes[1], routes[2], routes[3])
-        channel.output = MidiOutputAdapter(routes[index].sink, setting.channel - 1)
 
         for name, sink in tuple(self._managed_outputs.items()):
             if name != setting.device and not any(
@@ -386,9 +412,10 @@ class FourChannelGuiRuntime:
                     f"MIDI output {setting.device} unavailable: {error}"
                 )
         if sink is not None:
-            routes[index] = MidiRoute(setting.label, setting.channel - 1, sink, 0)
-            self.session.routes = (routes[0], routes[1], routes[2], routes[3])
-            channel.output = MidiOutputAdapter(sink, setting.channel - 1)
+            self.session.replace_output_route(
+                index,
+                MidiRoute(setting.label, setting.channel - 1, sink, 0),
+            )
         unique: dict[int, MidiMessageSink] = {}
         for route in self.session.routes:
             if route.port_index is not None:
@@ -438,12 +465,12 @@ class FourChannelGuiRuntime:
         kind: GuiIntentKind,
         *,
         channel_id: str | None = None,
-        value: bool | int | str | None = None,
+        value: GuiIntentValue = None,
         bank_msb: int | None = None,
     ) -> int:
         if (
             not self.is_alive
-            or self._lifecycle != "running"
+            or self._lifecycle is not _GuiLifecycle.RUNNING
             or self._stop_requested.is_set()
         ):
             raise GuiHostUnavailable("host runtime is not accepting commands")
@@ -504,11 +531,13 @@ class FourChannelGuiRuntime:
     def close(self, timeout: float | None = None) -> None:
         thread = self._thread
         if thread is None:
-            if self._lifecycle == "ready":
-                self._lifecycle = "shutting_down"
+            if self._lifecycle is _GuiLifecycle.READY:
+                self._lifecycle = _GuiLifecycle.SHUTTING_DOWN
                 self._cleanup()
                 self._lifecycle = (
-                    "failed" if self._terminal_message else "stopped"
+                    _GuiLifecycle.FAILED
+                    if self._terminal_message
+                    else _GuiLifecycle.STOPPED
                 )
                 self._publish_snapshot(self.clock_ns())
             return
@@ -542,11 +571,13 @@ class FourChannelGuiRuntime:
             logger.exception("four-channel GUI host worker failed")
         finally:
             if failure is None:
-                self._lifecycle = "shutting_down"
+                self._lifecycle = _GuiLifecycle.SHUTTING_DOWN
             self._terminal_message = failure
             self._cleanup()
             self._lifecycle = (
-                "failed" if self._terminal_message else "stopped"
+                _GuiLifecycle.FAILED
+                if self._terminal_message
+                else _GuiLifecycle.STOPPED
             )
             self._publish_snapshot(self.clock_ns())
             self._notify(
@@ -696,9 +727,13 @@ class FourChannelGuiRuntime:
                 self._transport_epoch += 1
             return
         if intent.kind is GuiIntentKind.MIDI_OUTPUT:
-            if not isinstance(intent.value, str):
-                raise TypeError("MIDI output command must be a string")
-            target, mode_name = parse_midi_output_command(intent.value)
+            if isinstance(intent.value, str):
+                command = parse_midi_output_command(intent.value)
+            elif isinstance(intent.value, MidiOutputCommand):
+                command = intent.value
+            else:
+                raise TypeError("MIDI output command must be text or parsed values")
+            target, mode_name = command
             mode = MidiOutputMode(mode_name)
             if target == "transport":
                 self._midi_realtime.set_transport_mode(
@@ -715,9 +750,16 @@ class FourChannelGuiRuntime:
                 )
             return
         if intent.kind is GuiIntentKind.MIDI_CONFIG:
-            if self.midi_config is None or not isinstance(intent.value, str):
+            if self.midi_config is None or not isinstance(
+                intent.value, (str, MidiConfigCommand)
+            ):
                 raise ValueError("MIDI configuration is unavailable")
-            target, channel, value = parse_midi_config_command(intent.value)
+            command = (
+                parse_midi_config_command(intent.value)
+                if isinstance(intent.value, str)
+                else intent.value
+            )
+            target, channel, value = command
             if target == "in":
                 assert channel is not None
                 self.midi_config.input.device = value
@@ -730,12 +772,7 @@ class FourChannelGuiRuntime:
                 setting = self.midi_config.outputs[index]
                 if target == "label":
                     setting.label = value
-                    route = self.session.routes[index]
-                    routes = list(self.session.routes)
-                    routes[index] = MidiRoute(
-                        value, route.midi_channel, route.sink, route.port_index
-                    )
-                    self.session.routes = (routes[0], routes[1], routes[2], routes[3])
+                    self.session.set_output_label(index, value)
                 else:
                     assert channel is not None
                     setting.device = value
@@ -744,9 +781,13 @@ class FourChannelGuiRuntime:
             self.save_midi_config()
             return
         if intent.kind is GuiIntentKind.BPM_CHANGE:
-            if not isinstance(intent.value, str):
-                raise TypeError("BPM command must be a string")
-            self.session.set_bpm(parse_bpm_command(intent.value))
+            if isinstance(intent.value, str):
+                bpm = parse_bpm_command(intent.value)
+            elif isinstance(intent.value, float):
+                bpm = intent.value
+            else:
+                raise TypeError("BPM command must be text or a parsed value")
+            self.session.set_bpm(bpm)
             self._update_tempo(intent.submitted_at_ns)
             return
         if intent.kind is GuiIntentKind.RECORDING_ARM:
@@ -756,9 +797,14 @@ class FourChannelGuiRuntime:
             self.session.toggle_recording()
             return
         if intent.kind is GuiIntentKind.RECORDING_SYNC:
-            if not isinstance(intent.value, str):
-                raise TypeError("recording sync command must be a string")
-            command = parse_recording_sync_command(intent.value)
+            if isinstance(intent.value, str):
+                command = parse_recording_sync_command(intent.value)
+            elif isinstance(intent.value, RecordingSyncCommand):
+                command = intent.value
+            else:
+                raise TypeError(
+                    "recording sync command must be text or a parsed command"
+                )
             self.session.configure_recording_sync(
                 start_mode=command.start_mode,
                 stop_mode=command.stop_mode,
@@ -771,18 +817,26 @@ class FourChannelGuiRuntime:
             )
             return
         if intent.kind is GuiIntentKind.RESET_CONFIG:
-            if not isinstance(intent.value, str):
-                raise TypeError("reset configuration must be a string")
-            command = parse_reset_command(intent.value)
+            if isinstance(intent.value, str):
+                command = parse_reset_command(intent.value)
+            elif isinstance(intent.value, ResetCommand):
+                command = intent.value
+            else:
+                raise TypeError("reset configuration must be text or a parsed command")
             self.session.configure_reset(
                 command.mode,
                 interval_ticks=command.interval_ticks,
             )
             return
         if intent.kind is GuiIntentKind.LOOP_LENGTH:
-            if not isinstance(intent.value, str):
-                raise TypeError("loop length command must be a string")
-            length_ticks = parse_length_command(intent.value)
+            if isinstance(intent.value, str):
+                length_ticks = parse_length_command(intent.value)
+            elif isinstance(intent.value, int) and not isinstance(
+                intent.value, bool
+            ):
+                length_ticks = intent.value
+            else:
+                raise TypeError("loop length command must be text or a parsed value")
             self.session.set_loop_length(
                 self._channel_index(intent.channel_id),
                 length_ticks,
@@ -980,7 +1034,7 @@ class FourChannelGuiRuntime:
             overwrite_channel_id=overwrite,
             channels=channels,
             input_connected=self.input_port is not None,
-            lifecycle=self._lifecycle,
+            lifecycle=self._lifecycle.value,
             notification_overflow_count=self._notification_overflow_count,
             midi_input_overflow_count=input_overflow_count,
             terminal_message=self._terminal_message,
@@ -1083,8 +1137,8 @@ class FourChannelGuiRuntime:
             self._terminal_message = (
                 f"{self._terminal_message}; " if self._terminal_message else ""
             ) + f"cleanup errors: {detail}"
-            if self._lifecycle != "failed":
-                self._lifecycle = "failed"
+            if self._lifecycle is not _GuiLifecycle.FAILED:
+                self._lifecycle = _GuiLifecycle.FAILED
 
     def _success_message(self, intent: GuiIntent) -> str:
         if intent.kind is GuiIntentKind.TRANSPORT:
@@ -1114,7 +1168,12 @@ class FourChannelGuiRuntime:
                 f"Start {start_mode}; stop {stop_mode}"
             )
         if intent.kind is GuiIntentKind.MIDI_OUTPUT:
-            target, mode = parse_midi_output_command(str(intent.value))
+            if isinstance(intent.value, str):
+                target, mode = parse_midi_output_command(intent.value)
+            elif isinstance(intent.value, MidiOutputCommand):
+                target, mode = intent.value
+            else:
+                raise RuntimeError("validated MIDI output intent has no command")
             return f"MIDI {target} {mode}"
         if intent.kind is GuiIntentKind.MIDI_CONFIG:
             return "MIDI configuration updated"
@@ -1182,29 +1241,63 @@ class FourChannelGuiRuntime:
         ) and not isinstance(intent.value, bool):
             raise TypeError(f"{intent.kind.name} requires a bool value")
         if intent.kind is GuiIntentKind.RECORDING_SYNC and not isinstance(
-            intent.value, str
+            intent.value, (str, RecordingSyncCommand)
         ):
-            raise TypeError("RECORDING_SYNC requires a command string")
+            raise TypeError("RECORDING_SYNC requires text or a parsed command")
         if intent.kind is GuiIntentKind.RESET_CONFIG and not isinstance(
-            intent.value, str
+            intent.value, (str, ResetCommand)
         ):
-            raise TypeError("RESET_CONFIG requires a command string")
+            raise TypeError("RESET_CONFIG requires text or a parsed command")
         if intent.kind is GuiIntentKind.MIDI_OUTPUT and not isinstance(
-            intent.value, str
+            intent.value, (str, MidiOutputCommand)
         ):
-            raise TypeError("MIDI_OUTPUT requires a command string")
+            raise TypeError("MIDI_OUTPUT requires text or parsed values")
+        if intent.kind is GuiIntentKind.MIDI_OUTPUT and isinstance(
+            intent.value, MidiOutputCommand
+        ):
+            target, mode = intent.value
+            if target not in ("transport", "clock"):
+                raise ValueError("MIDI_OUTPUT target must be transport or clock")
+            if mode not in ("off", "on", "auto"):
+                raise ValueError("MIDI_OUTPUT mode must be off, on, or auto")
         if intent.kind is GuiIntentKind.MIDI_CONFIG and not isinstance(
-            intent.value, str
+            intent.value, (str, MidiConfigCommand)
         ):
-            raise TypeError("MIDI_CONFIG requires a command string")
+            raise TypeError("MIDI_CONFIG requires text or a parsed command")
+        if intent.kind is GuiIntentKind.MIDI_CONFIG and isinstance(
+            intent.value, MidiConfigCommand
+        ):
+            target, channel, value = intent.value
+            if not isinstance(value, str):
+                raise TypeError("MIDI_CONFIG value must be text")
+            if target == "label":
+                if channel is not None:
+                    raise ValueError("MIDI label does not accept a channel")
+                if len(value) > 8:
+                    raise ValueError("MIDI label must be at most 8 characters")
+            elif target in ("in", "out"):
+                if (
+                    isinstance(channel, bool)
+                    or not isinstance(channel, int)
+                    or not 1 <= channel <= 16
+                ):
+                    raise ValueError("MIDI channel must be between 1 and 16")
+                if not value.strip():
+                    raise ValueError("MIDI device name must not be empty")
+            else:
+                raise ValueError("MIDI_CONFIG target must be in, out, or label")
         if intent.kind is GuiIntentKind.BPM_CHANGE and not isinstance(
-            intent.value, str
+            intent.value, (str, float)
         ):
-            raise TypeError("BPM_CHANGE requires a command string")
-        if intent.kind is GuiIntentKind.LOOP_LENGTH and not isinstance(
-            intent.value, str
+            raise TypeError("BPM_CHANGE requires text or a parsed value")
+        if intent.kind is GuiIntentKind.LOOP_LENGTH and not (
+            isinstance(intent.value, str)
+            or (
+                isinstance(intent.value, int)
+                and not isinstance(intent.value, bool)
+            )
         ):
-            raise TypeError("LOOP_LENGTH requires a command string")
+            raise TypeError("LOOP_LENGTH requires text or a parsed value")
         if intent.kind in (GuiIntentKind.PROGRAM, GuiIntentKind.BANK_PROGRAM):
             if isinstance(intent.value, bool) or not isinstance(intent.value, int):
                 raise TypeError(f"{intent.kind.name} requires an integer value")

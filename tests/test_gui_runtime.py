@@ -25,7 +25,11 @@ from py_seq.gui_runtime import (
     GuiIntentKind,
     _MidiClockTempo,
 )
-from py_seq.pygame_gui import _project_recording_toggle, _reconcile_projected_state
+from py_seq.pygame_gui import (
+    _project_recording_toggle,
+    _reconcile_projected_state,
+    parse_gui_command,
+)
 from py_seq import pygame_gui
 from tape import IntervalInsert
 
@@ -152,6 +156,23 @@ def test_projection_waits_for_latest_request_even_if_old_snapshot_matches():
     runtime._process_pending()
     _reconcile_projected_state(projected, pending, runtime.get_snapshot())
     assert not projected and not pending
+    runtime.close()
+
+
+def test_runtime_applies_parsed_gui_command_without_reparsing(monkeypatch):
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    parsed = parse_gui_command("clock on", selected_channel_id="channel-1")
+    intent = GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value)
+    monkeypatch.setattr(
+        "py_seq.gui_runtime.parse_midi_output_command",
+        lambda _command: pytest.fail("parsed GUI command should not be reparsed"),
+    )
+
+    runtime._apply_intent(intent, 0)
+
+    assert runtime._midi_realtime.clock_mode.name == "ON"
+    assert runtime._success_message(intent) == "MIDI clock on"
     runtime.close()
 
 
@@ -1351,7 +1372,7 @@ def test_gui_routes_bpm_and_tempo_commands(monkeypatch):
     bpm_commands = [
         kwargs["value"] for kind, kwargs in submitted if kind is GuiIntentKind.BPM_CHANGE
     ]
-    assert bpm_commands == ["bpm 120.5", "te 60"]
+    assert bpm_commands == [120.5, 60.0]
     real_runtime.close()
 
 

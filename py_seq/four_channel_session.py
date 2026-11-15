@@ -95,6 +95,18 @@ class MidiRoute:
             raise ValueError("port_index must be a nonnegative integer or None")
 
 
+@dataclass(frozen=True)
+class _RecordingSyncConfig:
+    start_mode: RecordingStartMode
+    stop_mode: RecordingStopMode
+    reference_channel: int | None
+    start_beat_count: int | None
+    start_gesture_count: int | None
+    stop_gesture_count: int | None
+    stop_gesture_cycle: bool
+    stop_after_ticks: int | None
+
+
 class FourChannelSession:
     """Four tape loops with one focused input, transport, and record mode."""
 
@@ -267,6 +279,27 @@ class FourChannelSession:
 
     def phase_origin_tick(self, channel: int) -> int:
         return self.schedulers[self._channel_index(channel)].phase_origin_tick
+
+    def replace_output_route(self, channel: int, route: MidiRoute) -> None:
+        channel = self._channel_index(channel)
+        if not isinstance(route, MidiRoute):
+            raise TypeError("route must be a MidiRoute")
+
+        output = MidiOutputAdapter(route.sink, route.midi_channel)
+        routes = list(self.routes)
+        routes[channel] = route
+        self.routes = (routes[0], routes[1], routes[2], routes[3])
+        self.coordinator.channels[channel].output = output
+
+    def set_output_label(self, channel: int, label: str) -> None:
+        channel = self._channel_index(channel)
+        route = self.routes[channel]
+        updated_route = MidiRoute(
+            label, route.midi_channel, route.sink, route.port_index
+        )
+        routes = list(self.routes)
+        routes[channel] = updated_route
+        self.routes = (routes[0], routes[1], routes[2], routes[3])
 
     def advance(
         self,
@@ -448,15 +481,18 @@ class FourChannelSession:
         try:
             channel, tape = self._require_defined_reference()
         except ValueError:
-            self._reset_mode = ResetMode.OFF
-            self._reset_interval_ticks = None
-            self._next_reset_tick = None
-            self._reset_reference_signature = None
+            self._disable_loop_reset()
             return
 
         signature = (channel, tape.length_ticks, self.phase_origin_tick(channel))
         if signature != self._reset_reference_signature:
             self._schedule_next_reset(self.current_tick)
+
+    def _disable_loop_reset(self) -> None:
+        self._reset_mode = ResetMode.OFF
+        self._reset_interval_ticks = None
+        self._next_reset_tick = None
+        self._reset_reference_signature = None
 
     def toggle_transport(self) -> None:
         if self.transport_running:
@@ -527,8 +563,7 @@ class FourChannelSession:
                 self._stop_mode,
                 self._reference_channel,
             )
-            self._record_armed = True
-            self._recording_channel = self.active_channel
+            self._set_recording_target(self.active_channel)
             try:
                 if self.transport_running:
                     self._begin_recording_request(self.current_tick)
@@ -540,8 +575,10 @@ class FourChannelSession:
                         is RecordingStartMode.NEXT_REFERENCE_LOOP_START
                     ):
                         self._require_defined_reference()
-                    self._recording_state = RecordingState.WAITING_START
-                    self._initialize_start_gesture_count()
+                    self._wait_for_recording_start(
+                        self.current_tick,
+                        schedule_boundary=False,
+                    )
             except Exception:
                 self._clear_recording_request()
                 raise
@@ -570,6 +607,35 @@ class FourChannelSession:
         stop_gesture_cycle: bool | None = None,
         stop_after_ticks: int | None = None,
     ) -> None:
+        config = self._derive_recording_sync_config(
+            start_mode=start_mode,
+            stop_mode=stop_mode,
+            reference_channel=reference_channel,
+            start_beat_count=start_beat_count,
+            start_gesture_count=start_gesture_count,
+            stop_gesture_count=stop_gesture_count,
+            stop_gesture_cycle=stop_gesture_cycle,
+            stop_after_ticks=stop_after_ticks,
+        )
+        self._apply_recording_sync_config(
+            config,
+            restart_stop_gesture_count=(
+                stop_mode is not None or stop_gesture_count is not None
+            ),
+        )
+
+    def _derive_recording_sync_config(
+        self,
+        *,
+        start_mode: RecordingStartMode | None,
+        stop_mode: RecordingStopMode | None,
+        reference_channel: int | None,
+        start_beat_count: int | None,
+        start_gesture_count: int | None,
+        stop_gesture_count: int | None,
+        stop_gesture_cycle: bool | None,
+        stop_after_ticks: int | None,
+    ) -> _RecordingSyncConfig:
         if start_mode is not None and not isinstance(start_mode, RecordingStartMode):
             raise TypeError("start_mode must be a RecordingStartMode")
         if stop_mode is not None and not isinstance(stop_mode, RecordingStopMode):
@@ -665,18 +731,35 @@ class FourChannelSession:
                 next_stop_mode,
                 next_reference_channel,
             )
-        self._start_mode = next_start_mode
-        self._stop_mode = next_stop_mode
-        self._start_beat_count = next_start_beat_count
-        self._stop_after_ticks = next_stop_after_ticks
-        self._start_gesture_count = next_start_gesture_count
-        self._stop_gesture_count = next_stop_gesture_count
-        self._stop_gesture_cycle = next_stop_gesture_cycle
-        self._reference_channel = next_reference_channel
+        return _RecordingSyncConfig(
+            start_mode=next_start_mode,
+            stop_mode=next_stop_mode,
+            reference_channel=next_reference_channel,
+            start_beat_count=next_start_beat_count,
+            start_gesture_count=next_start_gesture_count,
+            stop_gesture_count=next_stop_gesture_count,
+            stop_gesture_cycle=next_stop_gesture_cycle,
+            stop_after_ticks=next_stop_after_ticks,
+        )
+
+    def _apply_recording_sync_config(
+        self,
+        config: _RecordingSyncConfig,
+        *,
+        restart_stop_gesture_count: bool,
+    ) -> None:
+        self._start_mode = config.start_mode
+        self._stop_mode = config.stop_mode
+        self._start_beat_count = config.start_beat_count
+        self._stop_after_ticks = config.stop_after_ticks
+        self._start_gesture_count = config.start_gesture_count
+        self._stop_gesture_count = config.stop_gesture_count
+        self._stop_gesture_cycle = config.stop_gesture_cycle
+        self._reference_channel = config.reference_channel
         if self._recording_state is RecordingState.RECORDING:
             if self._stop_mode is not RecordingStopMode.NEXT_GESTURE:
                 self._stop_gestures_remaining = None
-            elif stop_mode is not None or stop_gesture_count is not None:
+            elif restart_stop_gesture_count:
                 self._stop_gestures_remaining = self._stop_gesture_count
             if self._stop_mode is RecordingStopMode.AFTER_DURATION:
                 if self._recording_start_tick is None:
@@ -687,11 +770,9 @@ class FourChannelSession:
                 if stop_tick <= self.current_tick:
                     self._finish_recording_window(self.current_tick)
                 else:
-                    self._pending_boundary_tick = stop_tick
-                    self._pending_reference_signature = None
+                    self._set_pending_recording_boundary(stop_tick)
             else:
-                self._pending_boundary_tick = None
-                self._pending_reference_signature = None
+                self._clear_pending_recording_boundary()
         if self._reset_mode is ResetMode.LOOP:
             self._schedule_next_reset(self.current_tick)
 
@@ -709,30 +790,12 @@ class FourChannelSession:
         ):
             self._finish_recording_window(self.current_tick)
             return
-        self._recording_state = RecordingState.WAITING_STOP
-        try:
-            if self._stop_mode is RecordingStopMode.NEXT_REFERENCE_LOOP_START:
-                self._schedule_stop_boundary(self.current_tick)
-            else:
-                self._pending_boundary_tick = self._next_global_boundary(
-                    self.current_tick,
-                    self._stop_mode,
-                    None,
-                )
-        except Exception:
-            self._recording_state = RecordingState.RECORDING
-            self._pending_boundary_tick = None
-            self._pending_reference_signature = None
-            self._stop_gestures_remaining = None
-            raise
+        self._wait_for_recording_stop(self.current_tick)
 
     def cancel_pending_stop(self) -> None:
         if self._recording_state is not RecordingState.WAITING_STOP:
             raise RuntimeError("there is no pending recording stop")
-        self._recording_state = RecordingState.RECORDING
-        self._pending_boundary_tick = None
-        self._pending_reference_signature = None
-        self._stop_gestures_remaining = None
+        self._resume_recording_after_pending_stop(reset_gesture_count=True)
 
     def select_channel(self, channel: int) -> None:
         channel = self._channel_index(channel)
@@ -759,15 +822,16 @@ class FourChannelSession:
             self._set_mode(RecordMode.OVERDUB)
         self.coordinator.set_focus(channel, self.current_tick)
         if was_armed:
-            self._record_armed = True
-            self._recording_channel = channel
+            self._set_recording_target(channel)
             if self.transport_running:
                 self._begin_recording_request(self.current_tick)
             elif self._start_mode is RecordingStartMode.IMMEDIATE:
                 self._begin_recording_window(self.current_tick)
             else:
-                self._recording_state = RecordingState.WAITING_START
-                self._initialize_start_gesture_count()
+                self._wait_for_recording_start(
+                    self.current_tick,
+                    schedule_boundary=False,
+                )
 
     @staticmethod
     def _validate_recording_reference(
@@ -798,48 +862,23 @@ class FourChannelSession:
 
     def clear_tape(self, channel: int) -> None:
         channel = self._channel_index(channel)
-        if (
-            (
-                (
-                    self._recording_state is RecordingState.WAITING_START
-                    and self._start_mode
-                    is not RecordingStartMode.MIDI_TRANSPORT
-                )
-                or (
-                    self._recording_state is RecordingState.WAITING_STOP
-                    and not self._cycle_waiting_for_start
-                )
-            )
-            and self._reference_channel == channel
-        ):
-            self._cancel_due_to_reference_change()
+        self._cancel_pending_recording_for_cleared_reference(channel)
         tape = self.tapes[channel]
         had_intervals = bool(tape.intervals())
         was_defining = self._definition_channel == channel
         was_armed = channel == self.active_channel and self._record_armed
         was_transport_running = self.transport_running
         if was_defining:
-            self._definition_channel = None
-            self._definition_start_tick = None
+            self._clear_loop_definition()
         self.coordinator.clear_tape(channel, self.current_tick)
         if was_defining and had_intervals:
             tape.finalize_length()
         reset_length = not had_intervals and tape.length_ticks > 0
         if reset_length:
-            if self.schedulers[channel].running:
-                self.coordinator.suspend_playback(channel, self.current_tick)
-        if reset_length:
-            tape.truncate()
-            self.coordinator.set_phase_origin(
-                channel, self.current_tick, self.current_tick
-            )
+            self._truncate_cleared_empty_tape(channel)
         elif was_defining and had_intervals and was_transport_running:
             self.coordinator.resume_playback(channel, self.current_tick)
-        if (
-            was_armed
-            and was_transport_running
-            and tape.length_ticks == 0
-        ):
+        if was_armed and was_transport_running and tape.length_ticks == 0:
             self._prepare_loop_definition(channel, self.current_tick)
             self.coordinator.suspend_playback(channel, self.current_tick)
         elif reset_length and was_transport_running:
@@ -849,10 +888,30 @@ class FourChannelSession:
             and self._reference_channel == channel
             and tape.length_ticks <= 0
         ):
-            self._reset_mode = ResetMode.OFF
-            self._reset_interval_ticks = None
-            self._next_reset_tick = None
-            self._reset_reference_signature = None
+            self._disable_loop_reset()
+
+    def _cancel_pending_recording_for_cleared_reference(
+        self, channel: int
+    ) -> None:
+        waiting_start = (
+            self._recording_state is RecordingState.WAITING_START
+            and self._start_mode is not RecordingStartMode.MIDI_TRANSPORT
+        )
+        waiting_stop = (
+            self._recording_state is RecordingState.WAITING_STOP
+            and not self._cycle_waiting_for_start
+        )
+        if self._reference_channel == channel and (waiting_start or waiting_stop):
+            self._cancel_due_to_reference_change()
+
+    def _truncate_cleared_empty_tape(self, channel: int) -> None:
+        if self.schedulers[channel].running:
+            self.coordinator.suspend_playback(channel, self.current_tick)
+        tape = self.tapes[channel]
+        tape.truncate()
+        self.coordinator.set_phase_origin(
+            channel, self.current_tick, self.current_tick
+        )
 
     def set_loop_length(self, channel: int, length_ticks: int) -> None:
         channel = self._channel_index(channel)
@@ -1019,16 +1078,72 @@ class FourChannelSession:
         if self._start_mode is RecordingStartMode.IMMEDIATE:
             self._begin_recording_window(tick)
             return
+        self._wait_for_recording_start(tick)
+
+    def _set_recording_target(self, channel: int) -> None:
+        self._record_armed = True
+        self._recording_channel = channel
+
+    def _wait_for_recording_start(
+        self,
+        tick: int,
+        *,
+        schedule_boundary: bool = True,
+    ) -> None:
         self._recording_state = RecordingState.WAITING_START
         self._initialize_start_gesture_count()
-        if self._start_mode is not RecordingStartMode.NEXT_GESTURE:
+        if (
+            schedule_boundary
+            and self._start_mode is not RecordingStartMode.NEXT_GESTURE
+        ):
             self._schedule_start_boundary(tick)
+
+    def _wait_for_recording_stop(self, tick: int) -> None:
+        self._recording_state = RecordingState.WAITING_STOP
+        try:
+            if self._stop_mode is RecordingStopMode.NEXT_REFERENCE_LOOP_START:
+                self._schedule_stop_boundary(tick)
+            else:
+                self._set_pending_recording_boundary(
+                    self._next_global_boundary(
+                        tick,
+                        self._stop_mode,
+                        None,
+                    )
+                )
+        except Exception:
+            self._resume_recording_after_pending_stop(reset_gesture_count=True)
+            raise
+
+    def _wait_for_cycle_gesture_start(self) -> None:
+        self._recording_state = RecordingState.WAITING_STOP
+        self._cycle_waiting_for_start = True
+
+    def _resume_recording_after_pending_stop(
+        self, *, reset_gesture_count: bool
+    ) -> None:
+        self._recording_state = RecordingState.RECORDING
+        self._clear_pending_recording_boundary()
+        if reset_gesture_count:
+            self._stop_gestures_remaining = None
+
+    def _set_pending_recording_boundary(
+        self,
+        tick: int,
+        *,
+        reference_signature: tuple[int, int] | None = None,
+    ) -> None:
+        self._pending_boundary_tick = tick
+        self._pending_reference_signature = reference_signature
+
+    def _clear_pending_recording_boundary(self) -> None:
+        self._pending_boundary_tick = None
+        self._pending_reference_signature = None
 
     def _begin_recording_window(self, tick: int) -> None:
         channel = self._require_recording_channel()
         self._recording_start_tick = tick
-        self._pending_boundary_tick = None
-        self._pending_reference_signature = None
+        self._clear_pending_recording_boundary()
         self._start_gestures_remaining = None
         self._cycle_waiting_for_start = False
         if self._stop_mode is RecordingStopMode.NEXT_GESTURE:
@@ -1038,7 +1153,9 @@ class FourChannelSession:
         if self._stop_mode is RecordingStopMode.AFTER_DURATION:
             if self._stop_after_ticks is None:
                 raise RuntimeError("duration-synchronized stop has no duration")
-            self._pending_boundary_tick = tick + self._stop_after_ticks
+            self._set_pending_recording_boundary(
+                tick + self._stop_after_ticks
+            )
         if self.transport_running:
             self._prepare_loop_definition(channel, tick)
             self.coordinator.set_record_armed(channel, True, tick)
@@ -1061,8 +1178,7 @@ class FourChannelSession:
         self._recording_state = RecordingState.IDLE
         self._recording_channel = None
         self._recording_start_tick = None
-        self._pending_boundary_tick = None
-        self._pending_reference_signature = None
+        self._clear_pending_recording_boundary()
         self._start_gestures_remaining = None
         self._stop_gestures_remaining = None
         self._cycle_waiting_for_start = False
@@ -1086,10 +1202,12 @@ class FourChannelSession:
         if self._start_mode is RecordingStartMode.NEXT_REFERENCE_LOOP_START:
             self._schedule_reference_boundary(tick)
         elif self._start_mode is RecordingStartMode.NEXT_BEAT:
-            self._pending_boundary_tick = self._next_global_boundary(
-                tick,
-                self._start_mode,
-                self._start_beat_count,
+            self._set_pending_recording_boundary(
+                self._next_global_boundary(
+                    tick,
+                    self._start_mode,
+                    self._start_beat_count,
+                )
             )
         elif self._start_mode not in (
             RecordingStartMode.NEXT_GESTURE,
@@ -1111,8 +1229,10 @@ class FourChannelSession:
             raise ValueError(f"reference channel {channel + 1} is not running")
         origin = self.phase_origin_tick(channel)
         length = tape.length_ticks
-        self._pending_boundary_tick = origin + ((tick - origin) // length + 1) * length
-        self._pending_reference_signature = (length, origin)
+        self._set_pending_recording_boundary(
+            origin + ((tick - origin) // length + 1) * length,
+            reference_signature=(length, origin),
+        )
 
     def _require_defined_reference(self) -> tuple[int, Tape]:
         channel = self._reference_channel
@@ -1167,8 +1287,7 @@ class FourChannelSession:
         self._stop_gestures_remaining -= 1
         if self._stop_gestures_remaining == 0:
             if self._stop_gesture_cycle:
-                self._recording_state = RecordingState.WAITING_STOP
-                self._cycle_waiting_for_start = True
+                self._wait_for_cycle_gesture_start()
             else:
                 self._finish_recording_window(tick)
 
@@ -1292,19 +1411,20 @@ class FourChannelSession:
         if self._recording_state is RecordingState.WAITING_START:
             self._clear_recording_request()
         elif self._recording_state is RecordingState.WAITING_STOP:
-            self._recording_state = RecordingState.RECORDING
-            self._pending_boundary_tick = None
-            self._pending_reference_signature = None
+            self._resume_recording_after_pending_stop(reset_gesture_count=False)
 
     def _finalize_loop_definition(self, *, resume_playback: bool) -> None:
         channel = self._definition_channel
         if channel is None:
             return
         self.tapes[channel].finalize_length()
-        self._definition_channel = None
-        self._definition_start_tick = None
+        self._clear_loop_definition()
         if resume_playback and self.transport_running:
             self.coordinator.resume_playback(channel, self.current_tick)
+
+    def _clear_loop_definition(self) -> None:
+        self._definition_channel = None
+        self._definition_start_tick = None
 
     @staticmethod
     def _channel_index(channel: int) -> int:

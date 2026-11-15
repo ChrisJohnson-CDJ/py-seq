@@ -23,6 +23,8 @@ from .four_channel_session import (
     MidiRoute,
 )
 from .recording_commands import (
+    MidiConfigCommand,
+    MidiOutputCommand,
     parse_bpm_command,
     parse_length_command,
     parse_midi_output_command,
@@ -38,6 +40,7 @@ from .gui_runtime import (
     GuiCommandQueueFull,
     GuiHostUnavailable,
     GuiIntentKind,
+    GuiIntentValue,
     GuiNotification,
     GuiSnapshot,
 )
@@ -62,6 +65,19 @@ CHANNEL_COLORS = (
 )
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 _PROGRAM_COMMAND = re.compile(r"[pP](\d{3})(?::(\d{3}))?\Z")
+_COMMAND_HISTORY_LIMIT = 50
+_GUI_COMMAND_KEYWORDS = (
+    "reset",
+    "length",
+    "start",
+    "stop",
+    "reference",
+    "transport",
+    "clock",
+    "bpm",
+    "tempo",
+    "midi",
+)
 _RECORDING_MODE_LABELS = {
     "IMMEDIATE": "NOW",
     "NEXT_BEAT": "BEAT",
@@ -81,6 +97,14 @@ class GuiCommandError(ValueError):
 class ParsedProgramCommand:
     bank_msb: int | None
     program: int
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedGuiCommand:
+    kind: GuiIntentKind
+    channel_id: str | None = None
+    value: GuiIntentValue = None
+    bank_msb: int | None = None
 
 
 class CommandHistory:
@@ -104,7 +128,7 @@ class CommandHistory:
         if self._commands and self._commands[-1] == command:
             return
         self._commands.append(command)
-        if len(self._commands) > 50:
+        if len(self._commands) > _COMMAND_HISTORY_LIMIT:
             del self._commands[0]
 
     def submitted(self, request_id: int, command: str) -> None:
@@ -152,10 +176,7 @@ class MidiDeviceCompletion:
         try:
             keyword = resolve_keyword(
                 match.group(1).lower(),
-                (
-                    "reset", "length", "start", "stop", "reference",
-                    "transport", "clock", "bpm", "tempo", "midi",
-                ),
+                _GUI_COMMAND_KEYWORDS,
             )
             if keyword != "midi":
                 return text, None
@@ -189,6 +210,76 @@ def parse_program_command(command: str) -> ParsedProgramCommand:
     if len(values) == 1:
         return ParsedProgramCommand(None, values[0])
     return ParsedProgramCommand(values[0], values[1])
+
+
+def parse_gui_command(
+    command: str,
+    *,
+    selected_channel_id: str,
+) -> ParsedGuiCommand:
+    command_parts = command.strip().lower().split(maxsplit=1)
+    command_word = command_parts[0] if command_parts else ""
+    is_program_command = (
+        command_word == "p"
+        or (
+            command_word.startswith("p")
+            and len(command_word) > 1
+            and command_word[1].isdigit()
+        )
+    )
+    if command_word and not is_program_command:
+        command_word = resolve_keyword(
+            command_word,
+            _GUI_COMMAND_KEYWORDS,
+        )
+
+    if command_word == "reset":
+        return ParsedGuiCommand(
+            GuiIntentKind.RESET_CONFIG,
+            value=parse_reset_command(command),
+        )
+    if command_word == "length":
+        return ParsedGuiCommand(
+            GuiIntentKind.LOOP_LENGTH,
+            selected_channel_id,
+            parse_length_command(command),
+        )
+    if command_word in ("start", "stop", "reference"):
+        return ParsedGuiCommand(
+            GuiIntentKind.RECORDING_SYNC,
+            value=parse_recording_sync_command(command),
+        )
+    if command_word in ("transport", "clock"):
+        target, mode = parse_midi_output_command(command)
+        return ParsedGuiCommand(
+            GuiIntentKind.MIDI_OUTPUT,
+            value=MidiOutputCommand(target, mode),
+        )
+    if command_word in ("bpm", "tempo"):
+        return ParsedGuiCommand(
+            GuiIntentKind.BPM_CHANGE,
+            value=parse_bpm_command(command),
+        )
+    if command_word == "midi":
+        target, channel, value = parse_midi_config_command(command)
+        return ParsedGuiCommand(
+            GuiIntentKind.MIDI_CONFIG,
+            selected_channel_id,
+            MidiConfigCommand(target, channel, value),
+        )
+
+    parsed = parse_program_command(command)
+    kind = (
+        GuiIntentKind.PROGRAM
+        if parsed.bank_msb is None
+        else GuiIntentKind.BANK_PROGRAM
+    )
+    return ParsedGuiCommand(
+        kind,
+        selected_channel_id,
+        parsed.program,
+        parsed.bank_msb,
+    )
 
 
 def interpolated_position_beats(snapshot: GuiSnapshot, now_ns: int) -> float:
@@ -871,7 +962,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
             *,
             state_changes: Mapping[str, object] | None = None,
             channel_id: str | None = None,
-            value: bool | int | str | None = None,
+            value: GuiIntentValue = None,
             bank_msb: int | None = None,
         ) -> int:
             request_id = runtime.submit(
@@ -972,104 +1063,22 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                 status_severity = "error"
                         elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                             try:
-                                command_parts = command_text.strip().lower().split(
-                                    maxsplit=1
+                                selected = projected.get(
+                                    "selected_channel_id",
+                                    snapshot.selected_channel_id,
                                 )
-                                command_word = command_parts[0] if command_parts else ""
-                                is_program_command = (
-                                    command_word == "p"
-                                    or (
-                                        command_word.startswith("p")
-                                        and len(command_word) > 1
-                                        and command_word[1].isdigit()
-                                    )
+                                if not isinstance(selected, str):
+                                    selected = snapshot.selected_channel_id
+                                command = parse_gui_command(
+                                    command_text,
+                                    selected_channel_id=selected,
                                 )
-                                if command_word and not is_program_command:
-                                    command_word = resolve_keyword(
-                                        command_word,
-                                        (
-                                            "reset",
-                                            "length",
-                                            "start",
-                                            "stop",
-                                            "reference",
-                                            "transport",
-                                            "clock",
-                                            "bpm",
-                                            "tempo",
-                                            "midi",
-                                        ),
-                                    )
-                                if command_word == "reset":
-                                    parse_reset_command(command_text)
-                                    request_id = submit_projected(
-                                        GuiIntentKind.RESET_CONFIG,
-                                        value=command_text,
-                                    )
-                                elif command_word == "length":
-                                    parse_length_command(command_text)
-                                    selected = projected.get(
-                                        "selected_channel_id",
-                                        snapshot.selected_channel_id,
-                                    )
-                                    if not isinstance(selected, str):
-                                        selected = snapshot.selected_channel_id
-                                    request_id = submit_projected(
-                                        GuiIntentKind.LOOP_LENGTH,
-                                        channel_id=selected,
-                                        value=command_text,
-                                    )
-                                elif command_word in ("start", "stop", "reference"):
-                                    parse_recording_sync_command(command_text)
-                                    request_id = submit_projected(
-                                        GuiIntentKind.RECORDING_SYNC,
-                                        value=command_text,
-                                    )
-                                elif command_word in ("transport", "clock"):
-                                    parse_midi_output_command(command_text)
-                                    request_id = submit_projected(
-                                        GuiIntentKind.MIDI_OUTPUT,
-                                        value=command_text,
-                                    )
-                                elif command_word in ("bpm", "tempo"):
-                                    parse_bpm_command(command_text)
-                                    request_id = submit_projected(
-                                        GuiIntentKind.BPM_CHANGE,
-                                        value=command_text,
-                                    )
-                                elif command_word == "midi":
-                                    parse_midi_config_command(command_text)
-                                    selected = projected.get(
-                                        "selected_channel_id", snapshot.selected_channel_id
-                                    )
-                                    if not isinstance(selected, str):
-                                        selected = snapshot.selected_channel_id
-                                    request_id = submit_projected(
-                                        GuiIntentKind.MIDI_CONFIG,
-                                        channel_id=selected,
-                                        value=command_text,
-                                    )
-                                else:
-                                    parsed = parse_program_command(command_text)
-                                    selected = projected.get(
-                                        "selected_channel_id",
-                                        snapshot.selected_channel_id,
-                                    )
-                                    if not isinstance(selected, str):
-                                        selected = snapshot.selected_channel_id
-                                    if parsed.bank_msb is None:
-                                        request_id = submit_projected(
-                                            GuiIntentKind.PROGRAM,
-                                            channel_id=selected,
-                                            value=parsed.program,
-                                        )
-                                    else:
-                                        request_id = submit_projected(
-                                            GuiIntentKind.BANK_PROGRAM,
-                                            channel_id=selected,
-                                            value=parsed.program,
-                                            bank_msb=parsed.bank_msb,
-                                        )
+                                request_id = submit_projected(
+                                    command.kind,
+                                    channel_id=command.channel_id,
+                                    value=command.value,
+                                    bank_msb=command.bank_msb,
+                                )
                                 command_history.submitted(request_id, command_text)
                             except (
                                 GuiCommandError,
@@ -1348,9 +1357,11 @@ def main(argv: list[str] | None = None) -> int:
 
 __all__ = [
     "GuiCommandError",
+    "ParsedGuiCommand",
     "ParsedProgramCommand",
     "interpolated_position_beats",
     "main",
+    "parse_gui_command",
     "parse_program_command",
     "run_gui",
 ]

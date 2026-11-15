@@ -60,6 +60,29 @@ def test_session_limits_initial_and_updated_bpm_to_300():
     session.close()
 
 
+def test_output_route_updates_adapter_but_label_only_keeps_it():
+    session, _ = make_session()
+    replacement_sink = CollectingMidiSink()
+    replacement_route = MidiRoute("NEW", 7, replacement_sink, 4)
+    original_output = session.coordinator.channels[0].output
+
+    session.replace_output_route(0, replacement_route)
+
+    assert session.routes[0] is replacement_route
+    output = session.coordinator.channels[0].output
+    assert output is not original_output
+    assert output.sink is replacement_sink
+    assert output.channel == 7
+
+    session.set_output_label(0, "LABEL")
+
+    assert session.routes[0].label == "LABEL"
+    assert session.routes[0].sink is replacement_sink
+    assert session.routes[0].port_index == 4
+    assert session.coordinator.channels[0].output is output
+    session.close()
+
+
 def test_midi_transport_starts_and_commits_recording_at_message_ticks():
     session, _ = make_session((0, 960, 960, 960))
     session.configure_recording_sync(
@@ -1950,6 +1973,48 @@ def test_reset_cancels_pending_start_and_commits_active_and_pending_stop_recordi
         (interval,) = session.tape(0).intervals()
         assert (interval.start, interval.duration) == (100, 200)
         session.close()
+
+
+def test_automatic_reset_wins_when_recording_start_is_due_at_the_same_tick():
+    session, _ = make_session((0, 960, 0, 0))
+    session.configure_reset(ResetMode.BEAT, interval_beats=1)
+    session.toggle_transport()
+    session.configure_recording_sync(start_mode=RecordingStartMode.NEXT_BEAT)
+    session.set_recording_armed(True)
+
+    session.advance(TICKS_PER_BEAT)
+
+    assert session.current_tick == TICKS_PER_BEAT
+    assert session.position_origin_tick == TICKS_PER_BEAT
+    assert session.recording_state is RecordingState.IDLE
+    assert not session.record_armed
+    assert not session.recorder(0).record_armed
+    assert session.tape(0).length_ticks == 0
+    session.close()
+
+
+def test_reset_during_cycle_stop_wait_commits_and_clears_recording_request():
+    session, _ = make_session((0, 960, 0, 0))
+    session.toggle_transport()
+    session.configure_recording_sync(
+        stop_mode=RecordingStopMode.NEXT_GESTURE,
+        stop_gesture_cycle=True,
+    )
+    session.set_recording_armed(True)
+    session.process_midi_message(
+        mido.Message("note_on", note=60, velocity=90), 10
+    )
+    session.process_midi_message(mido.Message("note_off", note=60), 20)
+    assert session.recording_state is RecordingState.WAITING_STOP
+
+    session.reset(30)
+
+    assert session.recording_state is RecordingState.IDLE
+    assert not session.record_armed
+    assert session.tape(0).length_ticks == 30
+    (interval,) = session.tape(0).intervals()
+    assert (interval.start, interval.duration, interval.pitch) == (10, 10, 60)
+    session.close()
 
 
 def test_reset_commits_actual_duration_of_a_new_loop_definition():

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from .four_channel_session import (
+    CHANNEL_COUNT,
     MAX_BPM,
     TICKS_PER_BEAT,
     RecordingStartMode,
@@ -59,6 +61,17 @@ class ResetCommand:
             if self.interval_beats is None
             else int(self.interval_beats * TICKS_PER_BEAT)
         )
+
+
+class MidiConfigCommand(NamedTuple):
+    target: str
+    channel: int | None
+    value: str
+
+
+class MidiOutputCommand(NamedTuple):
+    target: str
+    mode: str
 
 
 def parse_midi_config_command(command: str) -> tuple[str, int | None, str]:
@@ -196,9 +209,13 @@ def parse_recording_sync_command(command: str) -> RecordingSyncCommand:
         try:
             channel = int(parts[1])
         except ValueError as error:
-            raise ValueError("use 'reference 1' through 'reference 4'") from error
-        if not 1 <= channel <= 4:
-            raise ValueError("reference channel must be between 1 and 4")
+            raise ValueError(
+                f"use 'reference 1' through 'reference {CHANNEL_COUNT}'"
+            ) from error
+        if not 1 <= channel <= CHANNEL_COUNT:
+            raise ValueError(
+                f"reference channel must be between 1 and {CHANNEL_COUNT}"
+            )
         return RecordingSyncCommand(reference_channel=channel - 1)
 
     if parts[:2] == ["stop", "after"] and len(parts) == 3:
@@ -301,6 +318,8 @@ __all__ = [
     "parse_musical_length",
     "RecordingSyncCommand",
     "ResetCommand",
+    "MidiConfigCommand",
+    "MidiOutputCommand",
     "parse_recording_sync_command",
     "parse_reset_command",
     "resolve_keyword",

@@ -31,6 +31,7 @@ from py_seq.pygame_gui import (
     build_parser,
     interpolated_position_beats,
     list_midi_ports,
+    parse_gui_command,
     parse_program_command,
 )
 from py_seq.four_channel_session import (
@@ -40,8 +41,12 @@ from py_seq.four_channel_session import (
     RecordingStopMode,
     ResetMode,
 )
-from py_seq.gui_runtime import GuiNotification
+from py_seq.gui_runtime import GuiIntentKind, GuiNotification
 from py_seq.recording_commands import (
+    MidiConfigCommand,
+    MidiOutputCommand,
+    RecordingSyncCommand,
+    ResetCommand,
     parse_bpm_command,
     parse_length_command,
     parse_midi_output_command,
@@ -179,6 +184,46 @@ def test_program_command_parser_supports_program_and_bank_msb_only():
     for command in ("", "p12", "p128", "p000:128", "p001:1"):
         with pytest.raises(GuiCommandError):
             parse_program_command(command)
+
+
+def test_gui_command_parser_maps_text_to_typed_intents():
+    selected_channel = "channel-2"
+
+    sync = parse_gui_command("sta ges 6", selected_channel_id=selected_channel)
+    assert sync.kind is GuiIntentKind.RECORDING_SYNC
+    assert isinstance(sync.value, RecordingSyncCommand)
+    assert sync.value.start_gesture_count == 6
+    assert sync.channel_id is None
+
+    reset = parse_gui_command("reset beat 2", selected_channel_id=selected_channel)
+    assert reset.kind is GuiIntentKind.RESET_CONFIG
+    assert isinstance(reset.value, ResetCommand)
+    assert reset.value.interval_ticks == 2 * 960
+
+    length = parse_gui_command("length 3+3/8", selected_channel_id=selected_channel)
+    assert length.kind is GuiIntentKind.LOOP_LENGTH
+    assert length.channel_id == selected_channel
+    assert length.value == 3240
+
+    midi_output = parse_gui_command("clock auto", selected_channel_id=selected_channel)
+    assert midi_output.kind is GuiIntentKind.MIDI_OUTPUT
+    assert midi_output.value == MidiOutputCommand("clock", "auto")
+
+    midi_config = parse_gui_command(
+        "midi out 3 Other Device", selected_channel_id=selected_channel
+    )
+    assert midi_config.kind is GuiIntentKind.MIDI_CONFIG
+    assert midi_config.channel_id == selected_channel
+    assert midi_config.value == MidiConfigCommand("out", 3, "Other Device")
+
+    program = parse_gui_command("p007:042", selected_channel_id=selected_channel)
+    assert program.kind is GuiIntentKind.BANK_PROGRAM
+    assert program.channel_id == selected_channel
+    assert program.value == 42
+    assert program.bank_msb == 7
+
+    with pytest.raises(ValueError, match="Ambiguous"):
+        parse_gui_command("st beat", selected_channel_id=selected_channel)
 
 
 def test_command_history_tracks_only_applied_commands_and_suppresses_adjacent_duplicates():
