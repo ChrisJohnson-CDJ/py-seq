@@ -135,6 +135,7 @@ class GuiIntentKind(Enum):
     MIDI_CONFIG = auto()
     SESSION_SAVE = auto()
     SESSION_LOAD = auto()
+    MUTE = auto()
     SHUTDOWN = auto()
 
 
@@ -208,6 +209,8 @@ class GuiSnapshot:
     midi_transport_start_pending: bool = False
     midi_clock_mode: str = "OFF"
     midi_clock_active: bool = False
+    mute_channel_id: str | None = None
+    mute_all: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -926,6 +929,13 @@ class FourChannelGuiRuntime:
             previous_reset_mode = self.session.reset_mode
             self.session.clear_tape(channel_index)
             self._report_invalidated_loop_reset(previous_reset_mode)
+        elif intent.kind is GuiIntentKind.MUTE:
+            value = intent.value
+            assert isinstance(value, bool)
+            if value:
+                self.session.set_mute(None, mute_all=True)
+            else:
+                self.session.set_mute(None, mute_all=False)
         elif intent.kind is GuiIntentKind.PROGRAM:
             if self.session.routes[channel_index].port_index is None:
                 raise ValueError("selected channel has no MIDI output route")
@@ -1115,6 +1125,12 @@ class FourChannelGuiRuntime:
             ),
             midi_clock_mode=self._midi_realtime.clock_mode.name,
             midi_clock_active=self._midi_realtime.clock_active,
+            mute_channel_id=(
+                None
+                if self.session.muted_channel is None
+                else _CHANNEL_IDS[self.session.muted_channel]
+            ),
+            mute_all=self.session.mute_all,
         )
 
     def _channel_snapshot(self, index: int) -> GuiChannelSnapshot:

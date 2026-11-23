@@ -63,6 +63,8 @@ class PlaybackCoordinator:
             raise ValueError("all recorders must start at the same tick")
         self._input_gesture_id: int | None = None
         self._suppressed_recording_gesture_id: int | None = None
+        self._muted_channel: int | None = None
+        self._mute_all = False
 
     @property
     def current_tick(self) -> int:
@@ -71,6 +73,20 @@ class PlaybackCoordinator:
     @property
     def focused_channel(self) -> int:
         return self._focused_channel
+
+    @property
+    def muted_channel(self) -> int | None:
+        return self._muted_channel
+
+    @property
+    def mute_all(self) -> bool:
+        return self._mute_all
+
+    def set_mute(self, channel: int | None, mute_all: bool = False) -> None:
+        if channel is not None:
+            self._channel_index(channel)
+        self._muted_channel = channel
+        self._mute_all = mute_all
 
     def start(self, tick: int) -> None:
         tick = _tick(tick)
@@ -97,7 +113,7 @@ class PlaybackCoordinator:
             actions.extend(self._reconcile_actions(channel, tick))
             actions.extend(channel.articulator.silence())
             try:
-                self._emit(channel, tuple(actions))
+                self._emit_for_channel(channel, tuple(actions))
             except MidiOutputError as error:
                 errors.append(error)
         self._current_tick = tick
@@ -150,7 +166,7 @@ class PlaybackCoordinator:
         for channel in self.channels:
             actions = channel.articulator.reset_playback()
             try:
-                self._emit(channel, actions)
+                self._emit_for_channel(channel, actions)
             except MidiOutputError as error:
                 errors.append(error)
 
@@ -228,7 +244,7 @@ class PlaybackCoordinator:
         old_channel = self.channels[self._focused_channel]
         old_channel.recorder.reset_input(tick)
         self._reconcile(old_channel, tick)
-        self._emit(old_channel, old_channel.articulator.set_live_voice(None))
+        self._emit_for_channel(old_channel, old_channel.articulator.set_live_voice(None))
 
         self._suppressed_recording_gesture_id = self._input_gesture_id
         self._focused_channel = target
@@ -268,7 +284,7 @@ class PlaybackCoordinator:
             actions = list(self._reconcile_actions(channel, tick))
             actions.extend(channel.articulator.silence())
             try:
-                self._emit(channel, tuple(actions))
+                self._emit_for_channel(channel, tuple(actions))
             except MidiOutputError as error:
                 errors.append(error)
         self._input_gesture_id = None
@@ -283,7 +299,7 @@ class PlaybackCoordinator:
         channel = self.channels[self._focused_channel]
         channel.recorder.reset_input(tick)
         self._reconcile(channel, tick)
-        self._emit(channel, channel.articulator.set_live_voice(None))
+        self._emit_for_channel(channel, channel.articulator.set_live_voice(None))
         self._input_gesture_id = None
         self._suppressed_recording_gesture_id = None
 
@@ -316,7 +332,7 @@ class PlaybackCoordinator:
     def _apply_events(
         self, channel: PlaybackChannel, events: tuple[PlaybackEvent, ...]
     ) -> None:
-        self._emit(channel, self._actions_for_events(channel, events))
+        self._emit_for_channel(channel, self._actions_for_events(channel, events))
 
     @staticmethod
     def _actions_for_events(
@@ -333,12 +349,22 @@ class PlaybackCoordinator:
         return self._actions_for_events(channel, channel.scheduler.reconcile(tick))
 
     def _set_live(self, channel: PlaybackChannel, voice: LiveVoice | None) -> None:
-        self._emit(channel, channel.articulator.set_live_voice(voice))
+        self._emit_for_channel(channel, channel.articulator.set_live_voice(voice))
+
+    def _emit_for_channel(self, channel: PlaybackChannel, actions: tuple[NoteAction, ...]) -> None:
+        muted = self._mute_all
+        if not muted:
+            for index, ch in enumerate(self.channels):
+                if ch is channel:
+                    muted = self._muted_channel == index
+                    break
+        self._emit(channel, actions, muted)
 
     @staticmethod
-    def _emit(channel: PlaybackChannel, actions: tuple[NoteAction, ...]) -> None:
+    def _emit(channel: PlaybackChannel, actions: tuple[NoteAction, ...], muted: bool = False) -> None:
         try:
-            channel.output.send_actions(actions)
+            if not muted:
+                channel.output.send_actions(actions)
         except MidiOutputError:
             channel.articulator.forget_output_state()
             raise

@@ -14,6 +14,7 @@ commands and renders snapshots. The display is not the playback clock.
 | Backspace | Toggle overwrite for the selected channel; enabling overwrite also arms recording |
 | Delete | Clear the selected channel's tape |
 | D | Toggle loop-length display between beats and seconds |
+| M | Toggle mute for the selected channel; muted channels stop sending output but recording and playback continue |
 | R | Reset the global beat origin, grid, and all loop phases to zero |
 | Esc | Open command entry; Esc in the prompt cancels |
 | Q / close window | Shut down the host and release MIDI resources |
@@ -71,6 +72,8 @@ lengths, channel numbers, or MIDI port names. `t` is ambiguous between
 | `midi out {channel} {device}` | Configure the selected loop's output device and MIDI channel |
 | `midi label {text}` | Set the selected loop's display label (up to 8 characters) |
 | `midi label clear` | Clear the selected loop's display label |
+| `mute all` | Mute all channels; output is suppressed but recording and playback continue internally |
+| `mute off` | Unmute all channels |
 
 MIDI command channels are numbered 1–16 and are independent of loop selection.
 Device names are exact Mido names and may contain spaces. Command keywords

@@ -352,6 +352,26 @@ def parse_session_command(command: str) -> SessionCommand:
     return SessionCommand(operation, name)
 
 
+@dataclass(frozen=True)
+class MuteCommand:
+    mute_all: bool
+
+
+def parse_mute_command(command: str) -> MuteCommand:
+    if not isinstance(command, str):
+        raise TypeError("command must be a string")
+    parts = command.strip().lower().split()
+    if not parts:
+        raise ValueError("mute command cannot be empty")
+    resolve_keyword(parts[0], ("mute",))
+    if len(parts) == 1:
+        raise ValueError("use 'mute all' or 'mute off'")
+    mute_target = resolve_keyword(parts[1], ("all", "off"))
+    if len(parts) > 2:
+        raise ValueError("unexpected arguments after mute command")
+    return MuteCommand(mute_all=(mute_target == "all"))
+
+
 __all__ = [
     "parse_bpm_command",
     "parse_length_command",
@@ -362,8 +382,10 @@ __all__ = [
     "MidiConfigCommand",
     "MidiOutputCommand",
     "SessionCommand",
+    "MuteCommand",
     "parse_recording_sync_command",
     "parse_reset_command",
     "parse_session_command",
+    "parse_mute_command",
     "resolve_keyword",
 ]

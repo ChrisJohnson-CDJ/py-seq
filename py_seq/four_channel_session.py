@@ -182,6 +182,8 @@ class FourChannelSession:
         self._reset_reference_signature: tuple[int, int, int] | None = None
         self._last_automatic_reset_tick: int | None = None
         self._last_processed_beat_boundary_tick: int | None = None
+        self._muted_channel: int | None = None
+        self._mute_all = False
 
     @property
     def current_tick(self) -> int:
@@ -270,6 +272,21 @@ class FourChannelSession:
             if self._reset_interval_ticks is None
             else self._reset_interval_ticks / TICKS_PER_BEAT
         )
+
+    @property
+    def muted_channel(self) -> int | None:
+        return self._muted_channel
+
+    @property
+    def mute_all(self) -> bool:
+        return self._mute_all
+
+    def set_mute(self, channel: int | None, mute_all: bool = False) -> None:
+        if channel is not None:
+            channel = self._channel_index(channel)
+        self._muted_channel = channel
+        self._mute_all = mute_all
+        self.coordinator.set_mute(channel, mute_all)
 
     def tape(self, channel: int) -> Tape:
         return self.tapes[self._channel_index(channel)]

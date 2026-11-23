@@ -31,6 +31,7 @@ from .recording_commands import (
     parse_midi_config_command,
     parse_recording_sync_command,
     parse_reset_command,
+    parse_mute_command,
     resolve_keyword,
 )
 from .midi_config import MidiConfig, UnassignedMidiSink, config_path, load_config
@@ -77,6 +78,7 @@ _GUI_COMMAND_KEYWORDS = (
     "bpm",
     "tempo",
     "midi",
+    "mute",
 )
 _RECORDING_MODE_LABELS = {
     "IMMEDIATE": "NOW",
@@ -266,6 +268,12 @@ def parse_gui_command(
             GuiIntentKind.MIDI_CONFIG,
             selected_channel_id,
             MidiConfigCommand(target, channel, value),
+        )
+    if command_word == "mute":
+        mute_cmd = parse_mute_command(command)
+        return ParsedGuiCommand(
+            GuiIntentKind.MUTE,
+            value=mute_cmd.mute_all,
         )
 
     parsed = parse_program_command(command)
@@ -685,12 +693,13 @@ def _draw_ui(
     width, height = screen.get_size()
     screen.fill(BACKGROUND)
     _draw_text(screen, "PY-SEQ", fonts["title"], PRIMARY, (20, 12))
-    state_text = "PLAYING" if snapshot.transport.playing else "PAUSED"
+    mute_indicator = " [MUTE ALL]" if snapshot.mute_all else ""
+    state_text = ("PLAYING" if snapshot.transport.playing else "PAUSED") + mute_indicator
     _draw_text(
         screen,
         state_text,
         fonts["small_bold"],
-        PLAY if snapshot.transport.playing else SECONDARY,
+        LOOP_BOUNDARY if snapshot.mute_all else (PLAY if snapshot.transport.playing else SECONDARY),
         (150, 21),
     )
     tempo_text = f"{snapshot.transport.tempo_bpm:g} BPM"
@@ -790,6 +799,10 @@ def _draw_ui(
             state_label = "OVERWRITE"
         elif selected and snapshot.recording_state == "RECORDING":
             state_label = "RECORDING"
+        if channel.channel_id == snapshot.mute_channel_id:
+            state_label = (
+                "MUTED / " + state_label if state_label else "MUTED"
+            )
         if state_label:
             _draw_text(
                 screen,
@@ -1228,6 +1241,30 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                             )
                         elif event.key == pygame.K_d:
                             show_seconds = not show_seconds
+                        elif event.key == pygame.K_m:
+                            selected = projected.get(
+                                "selected_channel_id",
+                                snapshot.selected_channel_id,
+                            )
+                            if not isinstance(selected, str):
+                                selected = snapshot.selected_channel_id
+                            is_muted = (
+                                projected.get(
+                                    "mute_channel_id",
+                                    snapshot.mute_channel_id,
+                                )
+                                == selected
+                            )
+                            new_mute = None if is_muted else selected
+                            changes: dict[str, object] = {
+                                "mute_channel_id": new_mute
+                            }
+                            submit_projected(
+                                GuiIntentKind.MUTE,
+                                state_changes=changes,
+                                channel_id=selected,
+                                value=new_mute is not None,
+                            )
                     except GuiCommandQueueFull as error:
                         status_text = str(error)
                         status_until = time.monotonic() + 5
