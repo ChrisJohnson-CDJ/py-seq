@@ -32,12 +32,19 @@ from .recording_commands import (
     MidiOutputCommand,
     RecordingSyncCommand,
     ResetCommand,
+    SessionCommand,
     parse_bpm_command,
     parse_length_command,
     parse_midi_output_command,
     parse_midi_config_command,
     parse_recording_sync_command,
     parse_reset_command,
+    parse_session_command,
+)
+from .session_persistence import (
+    load_session,
+    save_session,
+    session_file_path,
 )
 from tape import VoiceInterval
 
@@ -53,6 +60,7 @@ GuiIntentValue = (
     | MidiOutputCommand
     | RecordingSyncCommand
     | ResetCommand
+    | SessionCommand
     | None
 )
 _MIDI_CLOCKS_PER_BEAT = 24
@@ -125,6 +133,8 @@ class GuiIntentKind(Enum):
     BANK_PROGRAM = auto()
     MIDI_OUTPUT = auto()
     MIDI_CONFIG = auto()
+    SESSION_SAVE = auto()
+    SESSION_LOAD = auto()
     SHUTDOWN = auto()
 
 
@@ -841,6 +851,56 @@ class FourChannelGuiRuntime:
                 self._channel_index(intent.channel_id),
                 length_ticks,
             )
+            return
+        if intent.kind is GuiIntentKind.SESSION_SAVE:
+            if isinstance(intent.value, str):
+                command = parse_session_command(f"session save {intent.value}")
+            elif isinstance(intent.value, SessionCommand):
+                command = intent.value
+            else:
+                raise TypeError("session save command must be text or a parsed command")
+            if command.operation != "save":
+                raise ValueError("SESSION_SAVE intent must specify save operation")
+            try:
+                file_path = session_file_path(command.name)
+                save_session(self.session, file_path)
+                self._notify(GuiNotification(
+                    request_id=intent.request_id,
+                    kind="session_saved",
+                    message=f"Session '{command.name}' saved successfully",
+                ))
+            except (ValueError, OSError) as e:
+                self._notify(GuiNotification(
+                    request_id=intent.request_id,
+                    kind="session_save_failed",
+                    message=f"Session save failed: {e}",
+                    severity="error",
+                ))
+            return
+        if intent.kind is GuiIntentKind.SESSION_LOAD:
+            if isinstance(intent.value, str):
+                command = parse_session_command(f"session load {intent.value}")
+            elif isinstance(intent.value, SessionCommand):
+                command = intent.value
+            else:
+                raise TypeError("session load command must be text or a parsed command")
+            if command.operation != "load":
+                raise ValueError("SESSION_LOAD intent must specify load operation")
+            try:
+                file_path = session_file_path(command.name)
+                load_session(self.session, file_path)
+                self._notify(GuiNotification(
+                    request_id=intent.request_id,
+                    kind="session_loaded",
+                    message=f"Session '{command.name}' loaded successfully",
+                ))
+            except (ValueError, FileNotFoundError, OSError) as e:
+                self._notify(GuiNotification(
+                    request_id=intent.request_id,
+                    kind="session_load_failed",
+                    message=f"Session load failed: {e}",
+                    severity="error",
+                ))
             return
 
         channel_index = self._channel_index(intent.channel_id)

@@ -77,6 +77,11 @@ class MidiOutputCommand(NamedTuple):
     mode: str
 
 
+class SessionCommand(NamedTuple):
+    operation: str
+    name: str
+
+
 def parse_midi_config_command(command: str) -> tuple[str, int | None, str]:
     parts = command.strip().split(maxsplit=2)
     if len(parts) < 3:
@@ -331,6 +336,22 @@ def parse_recording_sync_command(command: str) -> RecordingSyncCommand:
     raise ValueError(f"invalid {parts[0]} mode; choose {choices}")
 
 
+def parse_session_command(command: str) -> SessionCommand:
+    if not isinstance(command, str):
+        raise TypeError("command must be a string")
+    parts = command.strip().lower().split(maxsplit=2)
+    if len(parts) < 3:
+        raise ValueError("use 'session save {name}' or 'session load {name}'")
+    resolve_keyword(parts[0], ("session",))
+    operation = resolve_keyword(parts[1], ("save", "load"))
+    name = command.strip().split(maxsplit=2)[2].strip()
+    if not name:
+        raise ValueError("session name cannot be empty")
+    if len(name) > 255:
+        raise ValueError("session name must be at most 255 characters")
+    return SessionCommand(operation, name)
+
+
 __all__ = [
     "parse_bpm_command",
     "parse_length_command",
@@ -340,7 +361,9 @@ __all__ = [
     "ResetCommand",
     "MidiConfigCommand",
     "MidiOutputCommand",
+    "SessionCommand",
     "parse_recording_sync_command",
     "parse_reset_command",
+    "parse_session_command",
     "resolve_keyword",
 ]
