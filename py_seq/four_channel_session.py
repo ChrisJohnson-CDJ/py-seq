@@ -49,6 +49,7 @@ class ResetMode(Enum):
     OFF = auto()
     BEAT = auto()
     LOOP = auto()
+    TRANSPORT = auto()
 
 
 def _validate_tick(tick: object) -> int:
@@ -443,6 +444,7 @@ class FourChannelSession:
         tick: int,
         *,
         automatic: bool = False,
+        preserve_transport_start: bool = False,
         on_reset: Callable[[int], None] | None = None,
     ) -> None:
         disarm_channels: tuple[int, ...] = ()
@@ -459,7 +461,12 @@ class FourChannelSession:
                 self._finalize_loop_definition(resume_playback=False)
 
         self._position_origin_tick = tick
-        self._clear_recording_request()
+        if not (
+            preserve_transport_start
+            and self._recording_state is RecordingState.WAITING_START
+            and self._start_mode is RecordingStartMode.MIDI_TRANSPORT
+        ):
+            self._clear_recording_request()
         if automatic:
             self._last_automatic_reset_tick = tick
         before_reset = None
@@ -1007,8 +1014,17 @@ class FourChannelSession:
         *,
         on_reset: Callable[[int], None] | None = None,
     ) -> None:
-        self.advance(tick, on_reset=on_reset)
         message_type = getattr(message, "type", None)
+        if message_type == "start" and self._reset_mode is ResetMode.TRANSPORT:
+            tick = _validate_tick(tick)
+            if tick < self.current_tick:
+                raise ValueError("tick must be nondecreasing")
+            self._process_boundaries(tick, inclusive=False, on_reset=on_reset)
+            self._execute_reset(
+                tick, preserve_transport_start=True, on_reset=on_reset
+            )
+        else:
+            self.advance(tick, on_reset=on_reset)
         if (
             message_type == "start"
             and self._recording_state is RecordingState.WAITING_START

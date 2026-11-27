@@ -198,11 +198,13 @@ def parse_reset_command(command: str) -> ResetCommand:
     if parts:
         parts[0] = resolve_keyword(parts[0], ("reset",))
     if len(parts) > 1:
-        parts[1] = resolve_keyword(parts[1], ("off", "beat", "loop"))
+        parts[1] = resolve_keyword(parts[1], ("off", "beat", "loop", "transport"))
     if parts == ["reset", "off"]:
         return ResetCommand(ResetMode.OFF)
     if parts == ["reset", "loop"]:
         return ResetCommand(ResetMode.LOOP)
+    if parts == ["reset", "transport"]:
+        return ResetCommand(ResetMode.TRANSPORT)
     if parts[:2] == ["reset", "beat"] and len(parts) in (2, 3):
         interval = (
             TICKS_PER_BEAT
@@ -214,7 +216,9 @@ def parse_reset_command(command: str) -> ResetCommand:
         if interval <= 0:
             raise ValueError("reset beat interval must be greater than zero")
         return ResetCommand(ResetMode.BEAT, interval / TICKS_PER_BEAT)
-    raise ValueError("use 'reset off', 'reset beat [length]', or 'reset loop'")
+    raise ValueError(
+        "use 'reset off', 'reset beat [length]', 'reset loop', or 'reset transport'"
+    )
 
 
 def parse_recording_sync_command(command: str) -> RecordingSyncCommand:

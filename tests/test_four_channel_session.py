@@ -97,6 +97,7 @@ def test_midi_transport_starts_and_commits_recording_at_message_ticks():
     session.process_midi_message(mido.Message.from_bytes([0xFA]), 100)
     assert session.recording_state is RecordingState.RECORDING
     assert session.phase_origin_tick(0) == 100
+    assert tuple(session.phase_origin_tick(i) for i in range(1, 4)) == (0,) * 3
     session.process_midi_message(mido.Message("note_on", note=62, velocity=90), 120)
     session.process_midi_message(mido.Message("start"), 130)
     session.process_midi_message(mido.Message.from_bytes([0xFC]), 160)
@@ -106,6 +107,82 @@ def test_midi_transport_starts_and_commits_recording_at_message_ticks():
     assert session.tape(0).length_ticks == 60
     (interval,) = session.tape(0).intervals()
     assert (interval.start, interval.duration, interval.pitch) == (20, 40, 62)
+    session.close()
+
+
+def test_transport_reset_rephases_before_starting_armed_recording():
+    session, sinks = make_session((0, 1000, 1200, 800))
+    session.tape(1).insert(IntervalInsert(0, 300, 64, 80, 1))
+    session.tape(2).insert(IntervalInsert(100, 100, 65, 80, 2))
+    session.configure_recording_sync(
+        start_mode=RecordingStartMode.MIDI_TRANSPORT,
+        stop_mode=RecordingStopMode.MIDI_TRANSPORT,
+    )
+    session.configure_reset(ResetMode.TRANSPORT)
+    session.toggle_transport()
+    session.advance(100)
+    session.toggle_recording()
+    resets = []
+
+    session.process_midi_message(mido.Message("start"), 1000, on_reset=resets.append)
+
+    assert resets == [1000]
+    assert session.recording_state is RecordingState.RECORDING
+    assert session.record_armed and session.recorder(0).record_armed
+    assert session.musical_tick == 0
+    assert tuple(session.phase_origin_tick(i) for i in range(4)) == (1000,) * 4
+    assert [getattr(message, "type") for message in sinks[1].messages] == [
+        "note_on", "note_off", "note_on",
+    ]
+    session.process_midi_message(mido.Message("note_on", note=60, velocity=90), 1020)
+    session.process_midi_message(mido.Message("stop"), 1100)
+    assert session.tape(0).length_ticks == 100
+    (interval,) = session.tape(0).intervals()
+    assert (interval.start, interval.duration) == (20, 80)
+    session.close()
+
+
+def test_transport_reset_only_triggers_on_start_and_works_while_paused():
+    session, _ = make_session()
+    session.configure_reset(ResetMode.TRANSPORT)
+    session.configure_recording_sync(start_mode=RecordingStartMode.MIDI_TRANSPORT)
+    session.toggle_transport()
+    session.advance(100)
+    session.toggle_transport()
+    session.toggle_recording()
+    session.process_midi_message(mido.Message("clock"), 100)
+    session.process_midi_message(mido.Message("continue"), 100)
+    session.process_midi_message(mido.Message("stop"), 100)
+    assert session.position_origin_tick == 0
+    session.process_midi_message(mido.Message("start"), 100)
+    assert not session.transport_running
+    assert session.position_origin_tick == 100
+    assert tuple(session.phase_origin_tick(i) for i in range(4)) == (100,) * 4
+    assert session.recording_state is RecordingState.RECORDING
+    assert session.reset_mode is ResetMode.TRANSPORT
+    session.configure_reset(ResetMode.OFF)
+    session.process_midi_message(mido.Message("start"), 100)
+    assert session.recording_state is RecordingState.RECORDING
+    session.close()
+
+
+def test_transport_reset_commits_active_recording_and_cancels_other_waits():
+    session, _ = make_session((0, 960, 960, 960))
+    session.configure_reset(ResetMode.TRANSPORT)
+    session.toggle_transport()
+    session.toggle_recording()
+    session.process_midi_message(mido.Message("note_on", note=60, velocity=90), 10)
+    session.process_midi_message(mido.Message("start"), 100)
+    assert session.recording_state is RecordingState.IDLE
+    assert session.tape(0).length_ticks == 100
+    (interval,) = session.tape(0).intervals()
+    assert (interval.start, interval.duration) == (10, 90)
+    session.configure_recording_sync(start_mode=RecordingStartMode.NEXT_GESTURE)
+    session.toggle_recording()
+    session.process_midi_message(mido.Message("start"), 120)
+    assert session.recording_state is RecordingState.IDLE
+    assert not session.record_armed
+    assert session.position_origin_tick == 120
     session.close()
 
 

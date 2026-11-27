@@ -460,6 +460,8 @@ def test_recording_sync_command_parser_supports_modes_and_reference_channel():
 def test_reset_command_parser_accepts_only_supported_modes_and_positive_beats():
     assert parse_reset_command("reset off").mode is ResetMode.OFF
     assert parse_reset_command("reset loop").mode is ResetMode.LOOP
+    assert parse_reset_command("reset transport").mode is ResetMode.TRANSPORT
+    assert parse_reset_command("reset tr").mode is ResetMode.TRANSPORT
     assert parse_reset_command("reset beat").interval_ticks == 960
     beat_reset = parse_reset_command("reset beat 8")
     assert beat_reset.mode is ResetMode.BEAT
@@ -485,6 +487,7 @@ def test_reset_command_parser_accepts_only_supported_modes_and_positive_beats():
         "reset beat nope",
         "reset unknown",
         "reset loop extra",
+        "reset transport extra",
     ):
         with pytest.raises(ValueError):
             parse_reset_command(command)

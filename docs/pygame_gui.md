@@ -66,6 +66,7 @@ lengths, channel numbers, or MIDI port names. `t` is ambiguous between
 | `reset off` | Disable automatic resets without changing position |
 | `reset beat [length]` | Reset at interval multiples from the current beat origin (default: 1 beat) |
 | `reset loop` | Reset at each future wrap of the reference channel |
+| `reset transport` | Reset on each incoming MIDI Start message |
 | `transport off\|on\|auto` | Set outgoing MIDI transport behavior |
 | `clock off\|on\|auto` | Set outgoing MIDI Clock behavior |
 | `midi in {channel} {device}` | Configure the MIDI input device and MIDI channel |
@@ -181,12 +182,18 @@ clock phase. Outgoing transport mode is independent of this restriction.
 
 The **R** key performs one immediate reset without changing the configured
 automatic reset mode. A reset commits active recording at the reset tick,
-cancels a waiting start, releases playback notes, preserves live MIDI input,
-tapes, tempo, and transport state, and rephases all lanes to zero. It also
+cancels a waiting start (except as noted below), releases playback notes,
+preserves live MIDI input, tapes, tempo, and transport state, and rephases all
+lanes to zero. It also
 establishes the new global beat origin: the beat grid and beat-synchronized
 recording align to the reset, regardless of earlier loop or recording offsets.
 An automatic beat reset repeats after its configured interval from each reset;
 a loop reset waits for a complete reference-loop traversal after each reset.
+With `reset transport`, an incoming MIDI Start resets all lanes and the beat
+origin, even when playback is paused. If recording is armed with
+`start transport`, it begins at that same reset; other waiting starts are
+canceled and active recordings are committed, as with a manual reset. MIDI
+Continue, Stop, and Clock do not trigger this reset.
 
 Outgoing MIDI transport and clock modes are independent, session-local
 settings that both default to `off`. `transport on` immediately sends MIDI

@@ -908,6 +908,37 @@ def test_queued_midi_transport_messages_trigger_recording_with_internal_ticks():
         runtime.close()
 
 
+def test_queued_transport_reset_command_aligns_recording_and_emits_auto_start():
+    now = [0]
+    session, sinks = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime._apply_intent(
+        GuiIntent(1, 0, GuiIntentKind.RESET_CONFIG, value="reset transport"), 0
+    )
+    runtime._apply_intent(
+        GuiIntent(2, 0, GuiIntentKind.RECORDING_SYNC, value="start transport"), 0
+    )
+    runtime._apply_intent(GuiIntent(3, 0, GuiIntentKind.TRANSPORT, value=True), 0)
+    runtime._apply_intent(
+        GuiIntent(4, 0, GuiIntentKind.MIDI_OUTPUT, value="transport auto"), 0
+    )
+    runtime._apply_intent(GuiIntent(5, 0, GuiIntentKind.RECORDING_ARM, value=True), 0)
+    now[0] = 50_000_000
+    runtime._process_pending()
+    assert sinks[0].messages == [mido.Message("start")]
+    now[0] = 100_000_000
+    runtime.enqueue_midi_message(mido.Message("start"))
+    runtime._process_pending()
+
+    snapshot = runtime._make_snapshot(now[0])
+    assert snapshot.reset_mode == "TRANSPORT"
+    assert snapshot.recording_state == "RECORDING"
+    assert snapshot.transport.position_ticks == 0
+    assert tuple(session.phase_origin_tick(i) for i in range(4)) == (192,) * 4
+    assert sinks[0].messages == [mido.Message("start")] * 2
+    runtime.close()
+
+
 def test_runtime_serializes_recording_overwrite_selection_and_clear():
     session, _ = make_session()
     session.tape(0).insert(IntervalInsert(0, 120, 60, 90, 1))
