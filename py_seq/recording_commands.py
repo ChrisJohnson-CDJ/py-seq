@@ -18,7 +18,7 @@ _MUSICAL_LENGTH = re.compile(
     r"|(?P<whole>[0-9]+)"
 )
 _NUMERIC_ARGUMENT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\Z")
-_SUPPORTED_LENGTH_DENOMINATORS = {2, 4, 8, 16, 32, 64}
+_SUPPORTED_LENGTH_DENOMINATORS = {8, 16, 32, 64}
 
 
 def resolve_keyword(token: str, keywords: tuple[str, ...]) -> str:
@@ -128,18 +128,21 @@ def parse_musical_length(
         raise ValueError("omit zero beats; use m/n for a fractional length")
     numerator = int(match.group("numerator"))
     denominator = int(match.group("denominator"))
+    if numerator == 0:
+        raise ValueError(
+            "fraction numerator must be nonzero; omit the fraction for whole beats"
+        )
     if denominator not in _SUPPORTED_LENGTH_DENOMINATORS:
         if not allow_exact_binary_denominators:
-            raise ValueError("denominator must be one of 2, 4, 8, 16, 32, or 64")
+            raise ValueError("denominator must be one of 8, 16, 32, or 64")
         if denominator < 2 or denominator & (denominator - 1):
             raise ValueError("denominator must be a power of two greater than one")
-    if numerator > 0:
-        max_numerator = denominator // 4
-        if numerator >= max_numerator:
-            raise ValueError(
-                f"numerator {numerator} must be less than {max_numerator} "
-                f"({denominator} / 4); fraction must be less than one beat"
-            )
+    max_numerator = denominator // 4
+    if numerator >= max_numerator:
+        raise ValueError(
+            f"numerator {numerator} must be less than {max_numerator} "
+            f"({denominator} / 4); fraction must be less than one beat"
+        )
     if numerator >= denominator:
         raise ValueError("fraction numerator must be less than its denominator")
 

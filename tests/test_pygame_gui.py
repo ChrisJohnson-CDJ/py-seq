@@ -402,10 +402,6 @@ def test_recording_sync_command_parser_supports_modes_and_reference_channel():
         == 4320
     )
     assert (
-        parse_recording_sync_command("stop after 4+0/16").stop_after_ticks
-        == 3840
-    )
-    assert (
         parse_recording_sync_command("stop after 4+1/16").stop_after_ticks
         == 4080
     )
@@ -520,7 +516,6 @@ def test_reset_command_parser_accepts_only_supported_modes_and_positive_beats():
     [
         ("4", 3840),
         ("0", 0),
-        ("4+0/16", 3840),
         ("1+1/8", 1440),
         ("1+3/16", 1680),
         ("3+3/16", 3600),
@@ -529,7 +524,6 @@ def test_reset_command_parser_accepts_only_supported_modes_and_positive_beats():
         ("1/64", 60),
         ("7/32", 840),
         ("15/64", 900),
-        ("0/16", 0),
     ],
 )
 def test_musical_length_parser_converts_supported_fractions_exactly(expression, ticks):
@@ -542,6 +536,7 @@ def test_musical_length_parser_converts_supported_fractions_exactly(expression, 
         "", "-1", "1.5", "4+", "4+0", "4+1", "1/8+1/16", "0+1/8",
         "4+1/3", "4+1/128", "4+16/16", "4+0/0", "3+3/8",
         "2+4/8", "8/16", "1+1/2", "2/8", "4/16", "8/32", "16/64",
+        "1/2", "1/4", "0/16", "4+0/16", "0/8",
     ),
 )
 def test_musical_length_parser_rejects_malformed_or_unsupported_expressions(expression):

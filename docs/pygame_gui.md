@@ -180,17 +180,18 @@ Beat intervals and lengths use the same notation:
 | Form | Meaning | Example |
 | --- | --- | --- |
 | `N` | Whole beats | `4` is 4 beats |
-| `m/n` | A whole-note fraction; must be less than one beat | `1/8` is 0.5 beats |
+| `m/n` | A nonzero whole-note fraction; must be less than one beat | `1/8` is 0.5 beats |
 | `N+m/n` | Whole beats plus a fraction | `3+3/16` is 3.75 beats |
 
-The denominator is required. For a nonzero numerator `m`, the fraction must
-satisfy `m < n/4`, so nonzero fractions need a denominator of 8 or more. A zero
-numerator is also accepted. For `length` and `stop after`, the denominator must
-be 2, 4, 8, 16, 32, or 64. Lengths are exact at 960 PPQN.
+The denominator is required. A fraction is of a whole note, which is 4 beats in
+4/4, so `m/n` means `4m/n` beats. The numerator must be nonzero and the fraction
+must be less than one beat, so the denominator must be 8 or more (`1/8`,
+`3/16`, `1/64`). `1/4` would be a full beat and `1/2` would be two beats, so
+they are rejected. For `length` and `stop after`, the allowed denominators are
+8, 16, 32, and 64. Lengths are exact at 960 PPQN.
 
-Fractions are whole-note fractions, so `1+1/8` is 1.5 beats, not 1.125 beats.
-Previously accepted `4+1` must now include a denominator, and `0+1/8` is now
-written `1/8`.
+`1+1/8` is 1.5 beats. A fraction always needs a denominator, so `4+1` is
+invalid. Omit zero beats: write `1/8`, not `0+1/8`.
 
 ## Transposition
 
