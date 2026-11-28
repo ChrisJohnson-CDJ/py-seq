@@ -17,7 +17,7 @@ commands and renders snapshots. The display is not the playback clock.
 | M | Toggle mute for the selected channel; muted channels stop sending output but recording and playback continue |
 | R | Reset the global beat origin, grid, and all loop phases to zero |
 | Esc | Open command entry; Esc in the prompt cancels |
-| Q / close window | Shut down the host and release MIDI resources |
+| Close window | Shut down the host and release MIDI resources |
 
 Changing channels exits overwrite mode. A recording that is armed remains
 armed on the newly selected channel. Transport and recording state are not
@@ -26,6 +26,7 @@ controlled by GUI redraws.
 ## Commands
 
 Press **Esc**, type a command, and press **Enter**.
+To shut down from the keyboard, enter the exact command `quit`.
 
 While entering a command, **Up** and **Down** browse commands successfully
 applied during the current application session. The history retains the most
@@ -45,6 +46,7 @@ lengths, channel numbers, or MIDI port names. `t` is ambiguous between
 
 | Command | Action |
 | --- | --- |
+| `quit` | Shut down the host and release MIDI resources |
 | `pNNN` | Send a program change, from `000` to `127` |
 | `pBBB:PPP` | Send bank MSB and program, each from `000` to `127` |
 | `length {beats\|m/n\|beats+m/n}` | Set the selected empty channel's loop length |

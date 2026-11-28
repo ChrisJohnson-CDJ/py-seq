@@ -214,6 +214,10 @@ def parse_program_command(command: str) -> ParsedProgramCommand:
     return ParsedProgramCommand(values[0], values[1])
 
 
+def _is_quit_command(command: str) -> bool:
+    return command.strip().lower() == "quit"
+
+
 def parse_gui_command(
     command: str,
     *,
@@ -1075,36 +1079,41 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                 status_until = time.monotonic() + 5
                                 status_severity = "error"
                         elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-                            try:
-                                selected = projected.get(
-                                    "selected_channel_id",
-                                    snapshot.selected_channel_id,
-                                )
-                                if not isinstance(selected, str):
-                                    selected = snapshot.selected_channel_id
-                                command = parse_gui_command(
-                                    command_text,
-                                    selected_channel_id=selected,
-                                )
-                                request_id = submit_projected(
-                                    command.kind,
-                                    channel_id=command.channel_id,
-                                    value=command.value,
-                                    bank_msb=command.bank_msb,
-                                )
-                                command_history.submitted(request_id, command_text)
-                            except (
-                                GuiCommandError,
-                                GuiCommandQueueFull,
-                                TypeError,
-                                ValueError,
-                            ) as error:
-                                status_text = str(error)
-                                status_until = time.monotonic() + 5
-                                status_severity = "error"
-                            except GuiHostUnavailable as error:
-                                status_text = str(error)
+                            if _is_quit_command(command_text):
                                 closing = True
+                            else:
+                                try:
+                                    selected = projected.get(
+                                        "selected_channel_id",
+                                        snapshot.selected_channel_id,
+                                    )
+                                    if not isinstance(selected, str):
+                                        selected = snapshot.selected_channel_id
+                                    command = parse_gui_command(
+                                        command_text,
+                                        selected_channel_id=selected,
+                                    )
+                                    request_id = submit_projected(
+                                        command.kind,
+                                        channel_id=command.channel_id,
+                                        value=command.value,
+                                        bank_msb=command.bank_msb,
+                                    )
+                                    command_history.submitted(
+                                        request_id, command_text
+                                    )
+                                except (
+                                    GuiCommandError,
+                                    GuiCommandQueueFull,
+                                    TypeError,
+                                    ValueError,
+                                ) as error:
+                                    status_text = str(error)
+                                    status_until = time.monotonic() + 5
+                                    status_severity = "error"
+                                except GuiHostUnavailable as error:
+                                    status_text = str(error)
+                                    closing = True
                             command_mode = False
                             command_text = ""
                             command_history.reset_navigation()
@@ -1120,8 +1129,6 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                             command_text = ""
                             command_history.reset_navigation()
                             midi_completion = MidiDeviceCompletion()
-                        elif event.key == pygame.K_q:
-                            closing = True
                         elif event.key == pygame.K_r:
                             runtime.submit(GuiIntentKind.RESET)
                         elif event.key == pygame.K_SPACE:

@@ -17,6 +17,7 @@ from py_seq.pygame_gui import (
     GuiCommandError,
     GRID,
     LOOP_BOUNDARY,
+    _is_quit_command,
     PLAYHEAD,
     _beat_to_x,
     _draw_note_lane,
@@ -224,6 +225,16 @@ def test_gui_command_parser_maps_text_to_typed_intents():
 
     with pytest.raises(ValueError, match="Ambiguous"):
         parse_gui_command("st beat", selected_channel_id=selected_channel)
+
+
+@pytest.mark.parametrize("command", ["quit", " QUIT ", "Quit"])
+def test_quit_command_requires_the_exact_command(command):
+    assert _is_quit_command(command)
+
+
+@pytest.mark.parametrize("command", ["q", "quit now", "quitter"])
+def test_quit_command_does_not_match_shortcuts_or_extra_arguments(command):
+    assert not _is_quit_command(command)
 
 
 def test_command_history_tracks_only_applied_commands_and_suppresses_adjacent_duplicates():
