@@ -286,6 +286,10 @@ def parse_gui_command(
 
     if is_transpose_command:
         transpose_cmd = parse_transpose_command(command_stripped)
+        if transpose_cmd.direction is not None:
+            raise GuiCommandError(
+                "Press + or - to arm MIDI transposition, then play a note (Esc cancels)"
+            )
         return ParsedGuiCommand(
             GuiIntentKind.TRANSPOSE,
             selected_channel_id,
@@ -1301,29 +1305,17 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                             event.key == pygame.K_EQUALS
                             and pygame.key.get_mods() & pygame.KMOD_SHIFT
                         ):
-                            selected = next(
-                                channel
-                                for channel in snapshot.channels
-                                if channel.channel_id == snapshot.selected_channel_id
+                            runtime.submit(
+                                GuiIntentKind.TRANSPOSE,
+                                channel_id=snapshot.selected_channel_id,
+                                value=parse_transpose_command("+"),
                             )
-                            if selected.pending_transpose_direction is not None:
-                                runtime.submit(
-                                    GuiIntentKind.TRANSPOSE,
-                                    channel_id=snapshot.selected_channel_id,
-                                    value=parse_transpose_command("+"),
-                                )
                         elif event.key == pygame.K_MINUS:
-                            selected = next(
-                                channel
-                                for channel in snapshot.channels
-                                if channel.channel_id == snapshot.selected_channel_id
+                            runtime.submit(
+                                GuiIntentKind.TRANSPOSE,
+                                channel_id=snapshot.selected_channel_id,
+                                value=parse_transpose_command("-"),
                             )
-                            if selected.pending_transpose_direction is not None:
-                                runtime.submit(
-                                    GuiIntentKind.TRANSPOSE,
-                                    channel_id=snapshot.selected_channel_id,
-                                    value=parse_transpose_command("-"),
-                                )
                     except GuiCommandQueueFull as error:
                         status_text = str(error)
                         status_until = time.monotonic() + 5

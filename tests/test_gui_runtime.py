@@ -2064,3 +2064,49 @@ def test_note_off_passes_through_after_selection_completes(monkeypatch):
         assert received == [("note_on", 62), ("note_off", 62)]
     finally:
         runtime.close()
+
+
+def test_numerical_transpose_zero_resets_offset_and_reports_status():
+    from py_seq.recording_commands import parse_transpose_command
+
+    session, _sinks = make_session()
+    runtime = FourChannelGuiRuntime(session)
+    runtime.start()
+    try:
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=parse_transpose_command("+3"),
+        )
+        applied = wait_for_notification(runtime, "command_applied")
+        assert applied.message == "channel-1 transpose +3"
+        assert session.transpose_offset(0) == 3
+
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=parse_transpose_command("-0"),
+        )
+        applied = wait_for_notification(runtime, "command_applied")
+        assert applied.message == "channel-1 transpose +0"
+        assert session.transpose_offset(0) == 0
+    finally:
+        runtime.close()
+
+
+def test_hotkey_transpose_arming_reports_pending_status():
+    from py_seq.recording_commands import parse_transpose_command
+
+    session, _sinks = make_session()
+    runtime = FourChannelGuiRuntime(session)
+    runtime.start()
+    try:
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=parse_transpose_command("-"),
+        )
+        applied = wait_for_notification(runtime, "command_applied")
+        assert applied.message == "Transpose -: play a note (Esc cancels)"
+    finally:
+        runtime.close()

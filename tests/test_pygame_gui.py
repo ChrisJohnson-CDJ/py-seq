@@ -187,6 +187,17 @@ def test_program_command_parser_supports_program_and_bank_msb_only():
             parse_program_command(command)
 
 
+def test_gui_command_rejects_bare_transpose_arming_text():
+    with pytest.raises(GuiCommandError, match="hotkeys|Press \\+ or -"):
+        parse_gui_command("+", selected_channel_id="channel-1")
+    with pytest.raises(GuiCommandError):
+        parse_gui_command("-", selected_channel_id="channel-1")
+
+    offset = parse_gui_command("+3", selected_channel_id="channel-1")
+    assert offset.kind is GuiIntentKind.TRANSPOSE
+    assert offset.value.offset == 3
+
+
 def test_gui_command_parser_maps_text_to_typed_intents():
     selected_channel = "channel-2"
 

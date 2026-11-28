@@ -999,7 +999,9 @@ class FourChannelGuiRuntime:
                 command = intent.value
             else:
                 raise TypeError("transpose command must be text or a parsed command")
-            if command.offset is not None:
+            if command.offset == 0:
+                self.session.set_transpose_offset(channel_index, 0)
+            elif command.offset is not None:
                 self.session.adjust_transpose_offset(channel_index, command.offset)
             elif command.direction is not None:
                 self._pending_transpose_direction = command.direction
@@ -1369,6 +1371,24 @@ class FourChannelGuiRuntime:
             ):
                 raise RuntimeError("validated bank/program intent has incomplete values")
             return f"Bank {intent.bank_msb:03d}, program {value:03d} sent"
+        if intent.kind is GuiIntentKind.MUTE:
+            return "Mute all" if intent.value else "Mute off"
+        if intent.kind is GuiIntentKind.TRANSPOSE_CANCEL:
+            return "Transpose selection cancelled"
+        if intent.kind is GuiIntentKind.TRANSPOSE:
+            command = (
+                intent.value
+                if isinstance(intent.value, TransposeCommand)
+                else parse_transpose_command(str(intent.value))
+            )
+            if command.offset is None:
+                return (
+                    f"Transpose {command.direction}: play a note (Esc cancels)"
+                )
+            offset = self.session.transpose_offset(
+                self._channel_index(intent.channel_id)
+            )
+            return f"{intent.channel_id} transpose {offset:+d}"
         return "Host shutdown requested"
 
     @staticmethod
