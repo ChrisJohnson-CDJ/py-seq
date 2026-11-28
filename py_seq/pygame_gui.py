@@ -32,6 +32,7 @@ from .recording_commands import (
     parse_recording_sync_command,
     parse_reset_command,
     parse_mute_command,
+    parse_transpose_command,
     resolve_keyword,
 )
 from .midi_config import MidiConfig, UnassignedMidiSink, config_path, load_config
@@ -223,7 +224,10 @@ def parse_gui_command(
     *,
     selected_channel_id: str,
 ) -> ParsedGuiCommand:
-    command_parts = command.strip().lower().split(maxsplit=1)
+    command_stripped = command.strip()
+    is_transpose_command = command_stripped and command_stripped[0] in "+-"
+
+    command_parts = command_stripped.lower().split(maxsplit=1)
     command_word = command_parts[0] if command_parts else ""
     is_program_command = (
         command_word == "p"
@@ -233,7 +237,7 @@ def parse_gui_command(
             and command_word[1].isdigit()
         )
     )
-    if command_word and not is_program_command:
+    if command_word and not is_program_command and not is_transpose_command:
         command_word = resolve_keyword(
             command_word,
             _GUI_COMMAND_KEYWORDS,
@@ -278,6 +282,14 @@ def parse_gui_command(
         return ParsedGuiCommand(
             GuiIntentKind.MUTE,
             value=mute_cmd.mute_all,
+        )
+
+    if is_transpose_command:
+        transpose_cmd = parse_transpose_command(command_stripped)
+        return ParsedGuiCommand(
+            GuiIntentKind.TRANSPOSE,
+            selected_channel_id,
+            transpose_cmd,
         )
 
     parsed = parse_program_command(command)
@@ -774,8 +786,13 @@ def _draw_ui(
             if channel.loop_definition_active
             else _loop_label(relative_position, loop_beats)
         )
+        if channel.pending_transpose_direction is not None:
+            offset_display = f"TRANSPOSE {channel.pending_transpose_direction}?"
+        else:
+            offset_display = f"{channel.transpose_offset:+d}" if channel.transpose_offset != 0 else "+0"
         metadata = (
-            f"{chr(ord('A') + index)} {channel.name}   MIDI CH {channel.midi_channel + 1:02d}   "
+            f"{chr(ord('A') + index)} {channel.name}   {offset_display}   "
+            f"MIDI CH {channel.midi_channel + 1:02d}   "
             f"BANK {channel.bank_msb:03d}  PRG {channel.program:03d}   "
             f"LOOP {length_label}   {loop_label}"
         )
@@ -1125,10 +1142,18 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
 
                     try:
                         if event.key == pygame.K_ESCAPE:
-                            command_mode = True
-                            command_text = ""
-                            command_history.reset_navigation()
-                            midi_completion = MidiDeviceCompletion()
+                            selected = next(
+                                channel
+                                for channel in snapshot.channels
+                                if channel.channel_id == snapshot.selected_channel_id
+                            )
+                            if selected.pending_transpose_direction is not None:
+                                runtime.submit(GuiIntentKind.TRANSPOSE_CANCEL)
+                            else:
+                                command_mode = True
+                                command_text = ""
+                                command_history.reset_navigation()
+                                midi_completion = MidiDeviceCompletion()
                         elif event.key == pygame.K_r:
                             runtime.submit(GuiIntentKind.RESET)
                         elif event.key == pygame.K_SPACE:
@@ -1272,6 +1297,33 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                 channel_id=selected,
                                 value=new_mute is not None,
                             )
+                        elif event.key == pygame.K_PLUS or (
+                            event.key == pygame.K_EQUALS
+                            and pygame.key.get_mods() & pygame.KMOD_SHIFT
+                        ):
+                            selected = next(
+                                channel
+                                for channel in snapshot.channels
+                                if channel.channel_id == snapshot.selected_channel_id
+                            )
+                            if selected.pending_transpose_direction is not None:
+                                runtime.submit(
+                                    GuiIntentKind.TRANSPOSE,
+                                    channel_id=snapshot.selected_channel_id,
+                                    value=parse_transpose_command("+"),
+                                )
+                        elif event.key == pygame.K_MINUS:
+                            selected = next(
+                                channel
+                                for channel in snapshot.channels
+                                if channel.channel_id == snapshot.selected_channel_id
+                            )
+                            if selected.pending_transpose_direction is not None:
+                                runtime.submit(
+                                    GuiIntentKind.TRANSPOSE,
+                                    channel_id=snapshot.selected_channel_id,
+                                    value=parse_transpose_command("-"),
+                                )
                     except GuiCommandQueueFull as error:
                         status_text = str(error)
                         status_until = time.monotonic() + 5

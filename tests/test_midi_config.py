@@ -262,14 +262,14 @@ def test_invalid_commands_do_not_change_config(tmp_path, midi, text):
 
 def test_completion_and_literal_arguments(midi):
     complete = MidiDeviceCompletion()
-    text, error = complete.complete("m i 1")
-    assert (text, error) == ("m i 1 Arturia KeyStep", None)
+    text, error = complete.complete("mi i 1")
+    assert (text, error) == ("mi i 1 Arturia KeyStep", None)
     text, _ = complete.complete(text)
-    assert text == "m i 1 Second Input"
+    assert text == "mi i 1 Second Input"
     text, _ = complete.complete(text)
-    assert text == "m i 1 Arturia KeyStep"
+    assert text == "mi i 1 Arturia KeyStep"
     assert parse_midi_config_command(text) == ("in", 1, "Arturia KeyStep")
-    assert parse_midi_config_command("m lab Soft Pad") == ("label", None, "Soft Pad")
+    assert parse_midi_config_command("mi lab Soft Pad") == ("label", None, "Soft Pad")
     midi[1].clear()
     assert complete.complete("midi out 3") == ("midi out 3", "No MIDI out devices available")
     assert complete.complete("midi label 3") == ("midi label 3", None)

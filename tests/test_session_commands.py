@@ -4,7 +4,9 @@ import pytest
 
 from py_seq.recording_commands import (
     SessionCommand,
+    TransposeCommand,
     parse_session_command,
+    parse_transpose_command,
 )
 
 
@@ -89,3 +91,76 @@ class TestParseSessionCommand:
         assert isinstance(command, SessionCommand)
         assert command.operation == "save"
         assert command.name == "test"
+
+
+class TestParseTransposeCommand:
+    def test_parse_transpose_plus_direction(self) -> None:
+        command = parse_transpose_command("+")
+        assert command.offset is None
+        assert command.direction == "+"
+
+    def test_parse_transpose_minus_direction(self) -> None:
+        command = parse_transpose_command("-")
+        assert command.offset is None
+        assert command.direction == "-"
+
+    def test_parse_transpose_positive_offset(self) -> None:
+        command = parse_transpose_command("+5")
+        assert command.offset == 5
+        assert command.direction is None
+
+    def test_parse_transpose_negative_offset(self) -> None:
+        command = parse_transpose_command("-3")
+        assert command.offset == -3
+        assert command.direction is None
+
+    def test_parse_transpose_reset_plus(self) -> None:
+        command = parse_transpose_command("+0")
+        assert command.offset == 0
+        assert command.direction is None
+
+    def test_parse_transpose_reset_minus(self) -> None:
+        command = parse_transpose_command("-0")
+        assert command.offset == 0
+        assert command.direction is None
+
+    def test_parse_transpose_large_offset(self) -> None:
+        command = parse_transpose_command("+24")
+        assert command.offset == 24
+
+    def test_parse_transpose_large_negative_offset(self) -> None:
+        command = parse_transpose_command("-36")
+        assert command.offset == -36
+
+    def test_parse_transpose_whitespace(self) -> None:
+        command = parse_transpose_command("  +7  ")
+        assert command.offset == 7
+
+    def test_parse_transpose_invalid_format(self) -> None:
+        with pytest.raises(ValueError, match="transpose command must be"):
+            parse_transpose_command("7")
+
+    def test_parse_transpose_invalid_format_no_sign(self) -> None:
+        with pytest.raises(ValueError, match="transpose command must be"):
+            parse_transpose_command("5")
+
+    def test_parse_transpose_empty_string(self) -> None:
+        with pytest.raises(ValueError, match="cannot be empty"):
+            parse_transpose_command("")
+
+    def test_parse_transpose_whitespace_only(self) -> None:
+        with pytest.raises(ValueError, match="cannot be empty"):
+            parse_transpose_command("   ")
+
+    def test_parse_transpose_invalid_text(self) -> None:
+        with pytest.raises(ValueError, match="transpose command must be"):
+            parse_transpose_command("+abc")
+
+    def test_parse_transpose_not_string(self) -> None:
+        with pytest.raises(TypeError):
+            parse_transpose_command(5)  # type: ignore
+
+    def test_transpose_command_is_dataclass(self) -> None:
+        command = parse_transpose_command("+7")
+        assert isinstance(command, TransposeCommand)
+        assert command.offset == 7

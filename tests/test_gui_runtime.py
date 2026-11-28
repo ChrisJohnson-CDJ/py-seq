@@ -33,7 +33,6 @@ from py_seq.pygame_gui import (
 from py_seq import pygame_gui
 from tape import IntervalInsert
 
-
 def make_session() -> tuple[
     FourChannelSession,
     tuple[
@@ -57,7 +56,6 @@ def make_session() -> tuple[
     )
     return FourChannelSession((3840, 4800, 5760, 6720), 120, routes), sinks
 
-
 def test_midi_backlog_is_processed_before_later_recording_stop():
     now = [0]
     session, _ = make_session()
@@ -78,7 +76,6 @@ def test_midi_backlog_is_processed_before_later_recording_stop():
     (interval,) = session.tape(0).intervals()
     assert (interval.start, interval.duration, interval.pitch) == (19, 19, 60)
     runtime.close()
-
 
 def test_snapshot_acknowledges_command_even_when_midi_advances_past_projected_state():
     now = [0]
@@ -109,7 +106,6 @@ def test_snapshot_acknowledges_command_even_when_midi_advances_past_projected_st
     )
     runtime.close()
 
-
 def test_snapshot_acknowledges_rejected_command_even_if_notification_overflows():
     now = [0]
     session, _ = make_session()
@@ -131,7 +127,6 @@ def test_snapshot_acknowledges_rejected_command_even_if_notification_overflows()
     _reconcile_projected_state(projected, pending, snapshot)
     assert not projected and not pending
     runtime.close()
-
 
 def test_projection_waits_for_latest_request_even_if_old_snapshot_matches():
     session, _ = make_session()
@@ -158,7 +153,6 @@ def test_projection_waits_for_latest_request_even_if_old_snapshot_matches():
     assert not projected and not pending
     runtime.close()
 
-
 def test_runtime_applies_parsed_gui_command_without_reparsing(monkeypatch):
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
@@ -174,7 +168,6 @@ def test_runtime_applies_parsed_gui_command_without_reparsing(monkeypatch):
     assert runtime._midi_realtime.clock_mode.name == "ON"
     assert runtime._success_message(intent) == "MIDI clock on"
     runtime.close()
-
 
 @pytest.mark.parametrize(
     ("stop_mode", "expected"),
@@ -193,7 +186,6 @@ def test_recording_projection_matches_manual_stop_semantics(stop_mode, expected)
     snapshot = replace(runtime.get_snapshot(), recording_stop_mode=stop_mode)
     assert _project_recording_toggle("RECORDING", snapshot) == expected
     runtime.close()
-
 
 def test_gui_discards_projection_when_automatic_transition_skips_waiting_state(
     monkeypatch,
@@ -274,7 +266,6 @@ def test_gui_discards_projection_when_automatic_transition_skips_waiting_state(
     assert states == ["IDLE", "IDLE"]
     real_runtime.close()
 
-
 def test_command_backlog_is_processed_before_later_midi_start():
     now = [0]
     session, _ = make_session()
@@ -299,7 +290,6 @@ def test_command_backlog_is_processed_before_later_midi_start():
 
     assert session.recording_state.name == "RECORDING"
     runtime.close()
-
 
 def test_batch_capture_waits_for_inflight_midi_timestamp_and_enqueue():
     timestamp_started = threading.Event()
@@ -350,7 +340,6 @@ def test_batch_capture_waits_for_inflight_midi_timestamp_and_enqueue():
     assert (interval.start, interval.duration) == (19, 19)
     runtime.close()
 
-
 def test_arrivals_during_batch_are_not_overtaken_by_clock_advancement(monkeypatch):
     now = [0]
     session, _ = make_session()
@@ -366,7 +355,7 @@ def test_arrivals_during_batch_are_not_overtaken_by_clock_advancement(monkeypatc
         if message.type == "clock":
             now[0] = 20_000_000
             runtime.enqueue_midi_message(
-                mido.Message("note_on", note=60, velocity=90)
+            mido.Message("note_on", note=60, velocity=90)
             )
             now[0] = 30_000_000
 
@@ -379,7 +368,6 @@ def test_arrivals_during_batch_are_not_overtaken_by_clock_advancement(monkeypatc
     assert (interval.start, interval.duration) == (38, 19)
     runtime.close()
 
-
 @pytest.mark.parametrize(("tempo", "expected"), [(119.4, 119), (120.6, 121)])
 def test_midi_clock_tracks_whole_bpm_after_four_beats(tempo, expected):
     estimate = _MidiClockTempo()
@@ -389,7 +377,6 @@ def test_midi_clock_tracks_whole_bpm_after_four_beats(tempo, expected):
     estimate.observe(round(96 * 60_000_000_000 / (24 * tempo)))
     assert estimate.bpm == expected
     assert isinstance(estimate.bpm, int)
-
 
 def test_midi_clock_four_beat_average_suppresses_slow_callback_jitter():
     estimate = _MidiClockTempo()
@@ -410,7 +397,6 @@ def test_midi_clock_four_beat_average_suppresses_slow_callback_jitter():
             )
     assert readings == [120] * 97
     assert min(two_beat_readings) < 120 < max(two_beat_readings)
-
 
 def test_midi_clock_estimate_uses_callback_timestamps_without_changing_transport():
     now = [1_000_000_000]
@@ -435,7 +421,6 @@ def test_midi_clock_estimate_uses_callback_timestamps_without_changing_transport
     assert not snapshot.transport.playing
     assert session.current_tick == 0
     runtime.close()
-
 
 def test_midi_clock_loss_retains_lock_and_reacquires_without_counting_gap():
     now = [0]
@@ -464,7 +449,6 @@ def test_midi_clock_loss_retains_lock_and_reacquires_without_counting_gap():
     assert runtime.get_snapshot().midi_in_bpm == 150
     runtime.close()
 
-
 def test_midi_clock_requires_consistent_beat_windows_before_lock():
     now = [0]
     session, _ = make_session()
@@ -480,7 +464,6 @@ def test_midi_clock_requires_consistent_beat_windows_before_lock():
     assert runtime.get_snapshot().midi_in_bpm is None
     assert not runtime.get_snapshot().midi_in_no_clock
     runtime.close()
-
 
 def test_non_clock_messages_and_simultaneous_clock_bursts_do_not_create_a_lock():
     now = [0]
@@ -502,7 +485,6 @@ def test_non_clock_messages_and_simultaneous_clock_bursts_do_not_create_a_lock()
     assert not runtime.get_snapshot().midi_in_no_clock
     runtime.close()
 
-
 def test_midi_clock_follows_tempo_changes_with_internal_transport_running():
     now = [0]
     session, _ = make_session()
@@ -522,7 +504,6 @@ def test_midi_clock_follows_tempo_changes_with_internal_transport_running():
     assert snapshot.transport.tempo_bpm == 120
     assert session.current_tick == 6912
     runtime.close()
-
 
 def test_midi_clock_loss_is_published_without_further_input():
     now = [0]
@@ -549,7 +530,6 @@ def test_midi_clock_loss_is_published_without_further_input():
     finally:
         runtime.close()
 
-
 def wait_for_notification(runtime: FourChannelGuiRuntime, kind: str):
     deadline = time.monotonic() + 1
     while time.monotonic() < deadline:
@@ -558,7 +538,6 @@ def wait_for_notification(runtime: FourChannelGuiRuntime, kind: str):
                 return notification
         time.sleep(0.002)
     raise AssertionError(f"timed out waiting for {kind}")
-
 
 def test_worker_orders_backlogged_midi_and_active_gesture_stop_command(monkeypatch):
     class ManualClock:
@@ -626,7 +605,6 @@ def test_worker_orders_backlogged_midi_and_active_gesture_stop_command(monkeypat
         release.set()
         runtime.close()
 
-
 def test_gui_reconciles_real_worker_automatic_midi_transitions(monkeypatch):
     session, _ = make_session()
     session.configure_recording_sync(
@@ -682,7 +660,6 @@ def test_gui_reconciles_real_worker_automatic_midi_transitions(monkeypatch):
     pygame_gui.run_gui(runtime)
     assert states == ["IDLE", "IDLE"]
 
-
 def test_runtime_publishes_all_four_lanes_and_transport_snapshot():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session)
@@ -705,7 +682,6 @@ def test_runtime_publishes_all_four_lanes_and_transport_snapshot():
         runtime.close()
     assert runtime.get_snapshot().lifecycle == "stopped"
 
-
 def test_runtime_snapshot_represents_uninitialized_loops():
     sinks = tuple(CollectingMidiSink() for _ in range(4))
     routes = tuple(
@@ -721,7 +697,6 @@ def test_runtime_snapshot_represents_uninitialized_loops():
         channel.loop_length_ticks
         for channel in runtime.get_snapshot().channels
     ) == (0, 0, 0, 0)
-
 
 def test_runtime_snapshot_marks_a_loop_until_its_definition_is_finalized():
     sinks = tuple(CollectingMidiSink() for _ in range(4))
@@ -751,7 +726,6 @@ def test_runtime_snapshot_marks_a_loop_until_its_definition_is_finalized():
         channel.loop_definition_active for channel in finalized_snapshot.channels
     )
     session.toggle_transport()
-
 
 def test_host_worker_schedules_tape_without_gui_frame_updates():
     class ManualClock:
@@ -801,7 +775,6 @@ def test_host_worker_schedules_tape_without_gui_frame_updates():
     finally:
         runtime.close()
 
-
 def test_recorder_edits_publish_tape_changes_for_recent_note_feedback():
     class ManualClock:
         def __init__(self) -> None:
@@ -847,7 +820,6 @@ def test_recorder_edits_publish_tape_changes_for_recent_note_feedback():
         assert channel.tape_revision == notification.tape_revision
     finally:
         runtime.close()
-
 
 def test_queued_midi_transport_messages_trigger_recording_with_internal_ticks():
     class ManualClock:
@@ -907,7 +879,6 @@ def test_queued_midi_transport_messages_trigger_recording_with_internal_ticks():
     finally:
         runtime.close()
 
-
 def test_queued_transport_reset_command_aligns_recording_and_emits_auto_start():
     now = [0]
     session, sinks = make_session()
@@ -937,7 +908,6 @@ def test_queued_transport_reset_command_aligns_recording_and_emits_auto_start():
     assert tuple(session.phase_origin_tick(i) for i in range(4)) == (192,) * 4
     assert sinks[0].messages == [mido.Message("start")] * 2
     runtime.close()
-
 
 def test_runtime_serializes_recording_overwrite_selection_and_clear():
     session, _ = make_session()
@@ -1007,7 +977,6 @@ def test_runtime_serializes_recording_overwrite_selection_and_clear():
     finally:
         runtime.close()
 
-
 def test_runtime_applies_sync_configuration_and_reports_armed_state():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session)
@@ -1028,7 +997,6 @@ def test_runtime_applies_sync_configuration_and_reports_armed_state():
         assert not session.recorder(0).record_armed
     finally:
         runtime.close()
-
 
 def test_runtime_applies_counted_recording_and_fractional_reset_configuration():
     session, _ = make_session()
@@ -1055,7 +1023,6 @@ def test_runtime_applies_counted_recording_and_fractional_reset_configuration():
     finally:
         runtime.close()
 
-
 def test_runtime_applies_stop_after_and_publishes_duration():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
@@ -1074,7 +1041,6 @@ def test_runtime_applies_stop_after_and_publishes_duration():
         )
     finally:
         runtime.close()
-
 
 def test_runtime_applies_counted_gesture_sync_and_publishes_snapshot():
     session, _ = make_session()
@@ -1102,7 +1068,6 @@ def test_runtime_applies_counted_gesture_sync_and_publishes_snapshot():
         assert snapshot.recording_stop_gesture_count == 1
     finally:
         runtime.close()
-
 
 def test_runtime_reports_self_reference_arm_as_an_error():
     session, _ = make_session()
@@ -1135,7 +1100,6 @@ def test_runtime_reports_self_reference_arm_as_an_error():
     finally:
         runtime.close()
 
-
 def test_runtime_reset_intents_preserve_automatic_mode_and_publish_musical_position():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
@@ -1166,7 +1130,6 @@ def test_runtime_reset_intents_preserve_automatic_mode_and_publish_musical_posit
         assert snapshot.transport.playing
     finally:
         runtime.close()
-
 
 def test_runtime_snapshot_rezeros_beat_position_and_loop_phases_after_resets():
     session, _ = make_session()
@@ -1204,7 +1167,6 @@ def test_runtime_snapshot_rezeros_beat_position_and_loop_phases_after_resets():
     )
     session.close()
 
-
 def test_runtime_loop_length_command_updates_only_its_channel():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
@@ -1227,7 +1189,6 @@ def test_runtime_loop_length_command_updates_only_its_channel():
         )
     finally:
         runtime.close()
-
 
 def test_bpm_command_preserves_loops_and_changes_subsequent_playback_rate():
     now = [0]
@@ -1263,7 +1224,6 @@ def test_bpm_command_preserves_loops_and_changes_subsequent_playback_rate():
     )
     runtime.close()
 
-
 @pytest.mark.parametrize("state", ["running", "RECORDING", "WAITING_START", "WAITING_STOP"])
 def test_bpm_command_rejects_running_or_nonidle_recording(state):
     session, _ = make_session()
@@ -1296,7 +1256,6 @@ def test_bpm_command_rejects_running_or_nonidle_recording(state):
     assert session.bpm == 120
     runtime.close()
 
-
 def test_bpm_command_preserves_continuous_midi_clock_phase():
     now = [0]
     session, sinks = make_session()
@@ -1319,7 +1278,6 @@ def test_bpm_command_preserves_continuous_midi_clock_phase():
     assert runtime.get_snapshot().midi_clock_active
     runtime.close()
 
-
 def test_bpm_command_updates_auto_clock_when_transport_resumes():
     now = [0]
     session, sinks = make_session()
@@ -1341,7 +1299,6 @@ def test_bpm_command_updates_auto_clock_when_transport_resumes():
     runtime._process_pending()
     assert sinks[0].messages == [mido.Message("clock")]
     runtime.close()
-
 
 def test_gui_routes_bpm_and_tempo_commands(monkeypatch):
     session, _ = make_session()
@@ -1406,7 +1363,6 @@ def test_gui_routes_bpm_and_tempo_commands(monkeypatch):
     assert bpm_commands == [120.5, 60.0]
     real_runtime.close()
 
-
 def test_runtime_displays_error_when_clearing_loop_reset_reference():
     session, _ = make_session()
     session.configure_recording_sync(reference_channel=0)
@@ -1425,7 +1381,6 @@ def test_runtime_displays_error_when_clearing_loop_reset_reference():
         assert runtime.get_snapshot().reset_mode == ResetMode.OFF.name
     finally:
         runtime.close()
-
 
 def test_bank_program_sends_cc0_then_program_change_without_cc32():
     session, sinks = make_session()
@@ -1449,7 +1404,6 @@ def test_bank_program_sends_cc0_then_program_change_without_cc32():
     assert session.bank_msbs[2] == 7
     assert session.programs[2] == 42
     session.close()
-
 
 def test_bank_program_intent_is_acknowledged_and_program_only_retains_bank():
     session, sinks = make_session()
@@ -1484,7 +1438,6 @@ def test_bank_program_intent_is_acknowledged_and_program_only_retains_bank():
     finally:
         runtime.close()
 
-
 def test_program_intent_rejects_unrouted_output_instead_of_claiming_success():
     sink = CollectingMidiSink()
     routes = (
@@ -1509,7 +1462,6 @@ def test_program_intent_rejects_unrouted_output_instead_of_claiming_success():
     finally:
         runtime.close()
 
-
 class BlockingSink(CollectingMidiSink):
     def __init__(self) -> None:
         super().__init__()
@@ -1521,7 +1473,6 @@ class BlockingSink(CollectingMidiSink):
             self.entered.set()
             self.release.wait(1)
         super().send(message)
-
 
 def test_full_command_queue_rejects_instead_of_dropping():
     sink = BlockingSink()
@@ -1561,7 +1512,6 @@ def test_full_command_queue_rejects_instead_of_dropping():
         sink.release.set()
         runtime.close()
 
-
 def test_notification_overflow_remains_visible_in_latest_snapshot():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, notification_capacity=1)
@@ -1585,15 +1535,14 @@ def test_notification_overflow_remains_visible_in_latest_snapshot():
     finally:
         runtime.close()
 
-
 def test_midi_input_queue_overflow_terminates_host_and_is_visible():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, input_capacity=1)
     runtime.enqueue_midi_message(
-        mido.Message("note_on", channel=0, note=60, velocity=90)
+            mido.Message("note_on", channel=0, note=60, velocity=90)
     )
     runtime.enqueue_midi_message(
-        mido.Message("note_off", channel=0, note=60, velocity=0)
+            mido.Message("note_off", channel=0, note=60, velocity=0)
     )
     runtime.start()
     try:
@@ -1606,7 +1555,6 @@ def test_midi_input_queue_overflow_terminates_host_and_is_visible():
         assert "queue overflow" in (snapshot.terminal_message or "")
     finally:
         runtime.close()
-
 
 def test_shutdown_panics_and_closes_each_unique_sink():
     class ClosingSink(CollectingMidiSink):
@@ -1639,7 +1587,6 @@ def test_shutdown_panics_and_closes_each_unique_sink():
     assert sink.closed
     assert runtime.get_snapshot().lifecycle == "stopped"
 
-
 def test_shutdown_cleanup_failure_is_reported_in_terminal_snapshot():
     class FailingCloseSink(CollectingMidiSink):
         def close(self):
@@ -1662,7 +1609,6 @@ def test_shutdown_cleanup_failure_is_reported_in_terminal_snapshot():
     assert "MIDI output close: port close failed" in (
         snapshot.terminal_message or ""
     )
-
 
 def test_runtime_midi_output_defaults_off_and_routes_realtime_once_per_sink():
     sink = CollectingMidiSink()
@@ -1687,7 +1633,6 @@ def test_runtime_midi_output_defaults_off_and_routes_realtime_once_per_sink():
     assert sink.messages == [mido.Message("start")]
     assert runtime._make_snapshot(0).midi_transport_mode == "ON"
     assert runtime._make_snapshot(0).midi_transport_active
-
 
 def test_runtime_auto_transport_emits_starts_for_recurring_resets():
     session, sinks = make_session()
@@ -1715,7 +1660,6 @@ def test_runtime_auto_transport_emits_starts_for_recurring_resets():
     )
     assert sinks[0].messages[-1] == mido.Message("stop")
 
-
 def test_runtime_auto_transport_does_not_start_for_a_stopped_reset():
     session, sinks = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
@@ -1725,7 +1669,6 @@ def test_runtime_auto_transport_does_not_start_for_a_stopped_reset():
     runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.RESET), 0)
 
     assert sinks[0].messages == [mido.Message("stop")]
-
 
 def test_runtime_sends_due_clock_before_note_on_at_shared_ppqn_boundary():
     now = [0]
@@ -1746,3 +1689,378 @@ def test_runtime_sends_due_clock_before_note_on_at_shared_ppqn_boundary():
         mido.Message("clock"),
         mido.Message("note_on", channel=0, note=60, velocity=90),
     ]
+
+# MIDI-Assisted Transposition Tests
+
+
+def test_midi_assisted_transpose_plus_direction_armed():
+    from py_seq.recording_commands import TransposeCommand
+
+    now = [0]
+    session, sinks = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime.start()
+    try:
+        # Arm positive transpose on channel 1
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=TransposeCommand(offset=None, direction="+"),
+        )
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # Check pending state
+        snapshot = runtime.get_snapshot()
+        assert snapshot.channels[0].pending_transpose_direction == "+"
+    finally:
+        runtime.close()
+
+
+def test_midi_assisted_transpose_minus_direction_armed():
+    from py_seq.recording_commands import TransposeCommand
+
+    now = [0]
+    session, sinks = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime.start()
+    try:
+        # Arm negative transpose on channel 1
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=TransposeCommand(offset=None, direction="-"),
+        )
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # Check pending state
+        snapshot = runtime.get_snapshot()
+        assert snapshot.channels[0].pending_transpose_direction == "-"
+    finally:
+        runtime.close()
+
+
+def test_midi_note_selection_with_plus_direction():
+    from py_seq.recording_commands import TransposeCommand
+
+    now = [0]
+    session, sinks = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime.start()
+    try:
+        # Arm positive transpose
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=TransposeCommand(offset=None, direction="+"),
+        )
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # Submit MIDI NoteOn for E (pitch 64, note_class 4)
+        runtime.enqueue_midi_message(mido.Message("note_on", note=64, velocity=90))
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # E should give offset +4
+        assert session.transpose_offset(0) == 4
+    finally:
+        runtime.close()
+
+
+def test_midi_note_selection_with_minus_direction():
+    from py_seq.recording_commands import TransposeCommand
+
+    now = [0]
+    session, sinks = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime.start()
+    try:
+        # Arm negative transpose
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=TransposeCommand(offset=None, direction="-"),
+        )
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # Submit MIDI NoteOn for D (pitch 62, note_class 2)
+        runtime.enqueue_midi_message(mido.Message("note_on", note=62, velocity=90))
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # D with - should give offset -2
+        assert session.transpose_offset(0) == -2
+    finally:
+        runtime.close()
+
+
+def test_midi_note_selection_c_resets_offset():
+    from py_seq.recording_commands import TransposeCommand
+
+    now = [0]
+    session, sinks = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime.start()
+    try:
+        # Set initial offset
+        session.set_transpose_offset(0, 7)
+
+        # Arm positive transpose
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=TransposeCommand(offset=None, direction="+"),
+        )
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # Submit MIDI NoteOn for C (pitch 60, note_class 0)
+        runtime.enqueue_midi_message(mido.Message("note_on", note=60, velocity=90))
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # C should reset offset to 0 regardless of direction
+        assert session.transpose_offset(0) == 0
+    finally:
+        runtime.close()
+
+
+def test_transpose_cancel_via_escape():
+    from py_seq.recording_commands import TransposeCommand
+
+    now = [0]
+    session, sinks = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime.start()
+    try:
+        # Arm positive transpose
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=TransposeCommand(offset=None, direction="+"),
+        )
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # Verify pending
+        snapshot = runtime.get_snapshot()
+        assert snapshot.channels[0].pending_transpose_direction == "+"
+
+        # Cancel transpose
+        runtime.submit(GuiIntentKind.TRANSPOSE_CANCEL, channel_id="channel-1")
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # Verify no longer pending
+        snapshot = runtime.get_snapshot()
+        assert snapshot.channels[0].pending_transpose_direction is None
+    finally:
+        runtime.close()
+
+
+def test_channel_change_cancels_pending_transpose():
+    from py_seq.recording_commands import TransposeCommand
+
+    now = [0]
+    session, sinks = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime.start()
+    try:
+        # Arm positive transpose on channel 1
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=TransposeCommand(offset=None, direction="+"),
+        )
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # Verify pending
+        snapshot = runtime.get_snapshot()
+        assert snapshot.channels[0].pending_transpose_direction == "+"
+
+        # Change to channel 2
+        runtime.submit(GuiIntentKind.SELECT_CHANNEL, channel_id="channel-2")
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # Verify pending cancelled on channel 1
+        snapshot = runtime.get_snapshot()
+        assert snapshot.channels[0].pending_transpose_direction is None
+    finally:
+        runtime.close()
+
+
+def test_direction_change_while_pending():
+    from py_seq.recording_commands import TransposeCommand
+
+    now = [0]
+    session, sinks = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime.start()
+    try:
+        # Arm positive transpose
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=TransposeCommand(offset=None, direction="+"),
+        )
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # Verify pending
+        snapshot = runtime.get_snapshot()
+        assert snapshot.channels[0].pending_transpose_direction == "+"
+
+        # Change to negative direction
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=TransposeCommand(offset=None, direction="-"),
+        )
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # Verify direction changed
+        snapshot = runtime.get_snapshot()
+        assert snapshot.channels[0].pending_transpose_direction == "-"
+    finally:
+        runtime.close()
+
+
+def test_midi_note_selection_b_with_negative_direction():
+    from py_seq.recording_commands import TransposeCommand
+
+    now = [0]
+    session, sinks = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime.start()
+    try:
+        # Arm negative transpose
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=TransposeCommand(offset=None, direction="-"),
+        )
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # Submit MIDI NoteOn for B (pitch 71, note_class 11)
+        runtime.enqueue_midi_message(mido.Message("note_on", note=71, velocity=90))
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # B with - should give offset -11
+        assert session.transpose_offset(0) == -11
+    finally:
+        runtime.close()
+
+
+def test_transpose_offset_visibility_while_pending():
+    from py_seq.recording_commands import TransposeCommand
+
+    now = [0]
+    session, sinks = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime.start()
+    try:
+        # Set initial offset
+        session.set_transpose_offset(0, 5)
+
+        # Arm positive transpose
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=TransposeCommand(offset=None, direction="+"),
+        )
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # Verify offset is still visible while pending
+        snapshot = runtime.get_snapshot()
+        assert snapshot.channels[0].transpose_offset == 5
+        assert snapshot.channels[0].pending_transpose_direction == "+"
+    finally:
+        runtime.close()
+
+
+def test_midi_assisted_transpose_note_off_consumed(monkeypatch):
+    from py_seq.recording_commands import TransposeCommand
+
+    now = [0]
+    session, _ = make_session()
+    received = []
+    original = session.process_midi_message
+
+    def record(message, tick, **kwargs):
+        received.append(message)
+        original(message, tick, **kwargs)
+
+    monkeypatch.setattr(session, "process_midi_message", record)
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime.start()
+    try:
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=TransposeCommand(offset=None, direction="+"),
+        )
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        runtime.enqueue_midi_message(mido.Message("note_on", note=64, velocity=90))
+        now[0] += 10_000_000
+        runtime._process_pending()
+        assert session.transpose_offset(0) == 4
+
+        runtime.enqueue_midi_message(mido.Message("note_off", note=64, velocity=0))
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        assert received == []
+    finally:
+        runtime.close()
+
+
+def test_note_off_passes_through_after_selection_completes(monkeypatch):
+    from py_seq.recording_commands import TransposeCommand
+
+    now = [0]
+    session, _ = make_session()
+    received = []
+    original = session.process_midi_message
+
+    def record(message, tick, **kwargs):
+        received.append((message.type, message.note))
+        original(message, tick, **kwargs)
+
+    monkeypatch.setattr(session, "process_midi_message", record)
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime.start()
+    try:
+        runtime.submit(
+            GuiIntentKind.TRANSPOSE,
+            channel_id="channel-1",
+            value=TransposeCommand(offset=None, direction="-"),
+        )
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        # Selection NoteOn is left unreleased; a fresh strike of the same
+        # pitch must pass through, and so must its NoteOff.
+        runtime.enqueue_midi_message(mido.Message("note_on", note=62, velocity=90))
+        now[0] += 10_000_000
+        runtime._process_pending()
+        assert session.transpose_offset(0) == -2
+
+        runtime.enqueue_midi_message(mido.Message("note_on", note=62, velocity=90))
+        runtime.enqueue_midi_message(mido.Message("note_off", note=62, velocity=0))
+        now[0] += 10_000_000
+        runtime._process_pending()
+
+        assert received == [("note_on", 62), ("note_off", 62)]
+    finally:
+        runtime.close()

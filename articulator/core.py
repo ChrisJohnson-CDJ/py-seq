@@ -78,6 +78,11 @@ class Articulator:
         self._playback_eligible = False
         self._live_voice: LiveVoice | None = None
         self._sounding: _SoundingVoice | None = None
+        self._transpose_offset = 0
+
+    @property
+    def transpose_offset(self) -> int:
+        return self._transpose_offset
 
     @property
     def active_pitch(self) -> int | None:
@@ -94,6 +99,19 @@ class Articulator:
     @property
     def playback_interval(self) -> VoiceInterval | None:
         return self._playback_interval
+
+    def set_transpose_offset(self, offset: int) -> None:
+        """Set the transposition offset in semitones."""
+        if isinstance(offset, bool) or not isinstance(offset, int):
+            raise TypeError("transpose offset must be an integer")
+        self._transpose_offset = offset
+
+    def _apply_transposition(self, pitch: int) -> int | None:
+        """Apply transposition to a pitch, returning None if out of valid MIDI range."""
+        transposed = pitch + self._transpose_offset
+        if 0 <= transposed <= 127:
+            return transposed
+        return None
 
     def handle(self, event: PlaybackEvent) -> tuple[NoteAction, ...]:
         if not isinstance(event, PlaybackEvent):
@@ -152,8 +170,13 @@ class Articulator:
             self._playback_eligible = False
             return tuple(actions)
 
-        self._sounding = _SoundingVoice(voice.pitch, voice.velocity, "live")
-        actions.append(NoteAction(NoteActionKind.NOTE_ON, voice.pitch, voice.velocity))
+        transposed_pitch = self._apply_transposition(voice.pitch)
+        if transposed_pitch is None:
+            self._live_voice = None
+            return tuple(actions)
+
+        self._sounding = _SoundingVoice(transposed_pitch, voice.velocity, "live")
+        actions.append(NoteAction(NoteActionKind.NOTE_ON, transposed_pitch, voice.velocity))
         return tuple(actions)
 
     def silence(self) -> tuple[NoteAction, ...]:
@@ -200,18 +223,22 @@ class Articulator:
         ):
             return []
 
+        transposed_pitch = self._apply_transposition(interval.pitch)
+        if transposed_pitch is None:
+            return []
+
         actions: list[NoteAction] = []
         if self._sounding is not None:
             if not retrigger and (
                 self._sounding.source == "playback"
-                and self._sounding.pitch == interval.pitch
+                and self._sounding.pitch == transposed_pitch
                 and self._sounding.velocity == interval.velocity
             ):
                 return []
             actions.extend(self._release_sounding())
-        self._sounding = _SoundingVoice(interval.pitch, interval.velocity, "playback")
+        self._sounding = _SoundingVoice(transposed_pitch, interval.velocity, "playback")
         actions.append(
-            NoteAction(NoteActionKind.NOTE_ON, interval.pitch, interval.velocity)
+            NoteAction(NoteActionKind.NOTE_ON, transposed_pitch, interval.velocity)
         )
         return actions
 

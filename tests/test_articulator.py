@@ -95,3 +95,77 @@ def test_note_actions_validate_midi_fields():
         NoteAction(NoteActionKind.NOTE_OFF, 60, 1)
     with pytest.raises(ValueError):
         LiveVoice(60, 0)
+
+
+def test_transposition_offset_applied_to_live_voice():
+    articulator = Articulator()
+    articulator.set_transpose_offset(5)
+
+    actions = articulator.set_live_voice(LiveVoice(60, 90))
+    assert actions == (NoteAction(NoteActionKind.NOTE_ON, 65, 90),)
+    assert articulator.active_pitch == 65
+
+    actions = articulator.set_live_voice(None)
+    assert actions == (NoteAction(NoteActionKind.NOTE_OFF, 65),)
+
+
+def test_transposition_offset_applied_to_playback():
+    articulator = Articulator()
+    interval = VoiceInterval(1, 0, 10, 60, 90, 1)
+    articulator.set_transpose_offset(7)
+
+    actions = articulator.handle(event(PlaybackEventKind.ONSET, interval))
+    assert actions == (NoteAction(NoteActionKind.NOTE_ON, 67, 90),)
+    assert articulator.active_pitch == 67
+
+
+def test_negative_transposition_offset():
+    articulator = Articulator()
+    articulator.set_transpose_offset(-3)
+
+    actions = articulator.set_live_voice(LiveVoice(60, 90))
+    assert actions == (NoteAction(NoteActionKind.NOTE_ON, 57, 90),)
+
+
+def test_transposition_suppresses_out_of_range_pitches():
+    articulator = Articulator()
+    articulator.set_transpose_offset(70)
+
+    actions = articulator.set_live_voice(LiveVoice(60, 90))
+    assert actions == ()
+    assert articulator.active_pitch is None
+
+
+def test_transposition_suppresses_negative_out_of_range_pitches():
+    articulator = Articulator()
+    articulator.set_transpose_offset(-10)
+
+    actions = articulator.set_live_voice(LiveVoice(5, 90))
+    assert actions == ()
+    assert articulator.active_pitch is None
+
+
+def test_transposition_offset_change_does_not_affect_sounding_note():
+    articulator = Articulator()
+    interval = VoiceInterval(1, 0, 20, 60, 90, 1)
+
+    actions = articulator.handle(event(PlaybackEventKind.ONSET, interval))
+    assert actions == (NoteAction(NoteActionKind.NOTE_ON, 60, 90),)
+
+    articulator.set_transpose_offset(5)
+
+    actions = articulator.handle(event(PlaybackEventKind.END, interval, 10))
+    assert actions == (NoteAction(NoteActionKind.NOTE_OFF, 60),)
+
+    new_interval = VoiceInterval(1, 10, 10, 60, 90, 1)
+    actions = articulator.handle(event(PlaybackEventKind.ONSET, new_interval, 10))
+    assert actions == (NoteAction(NoteActionKind.NOTE_ON, 65, 90),)
+
+
+def test_transposition_offset_validates_type():
+    articulator = Articulator()
+
+    with pytest.raises(TypeError):
+        articulator.set_transpose_offset("5")
+    with pytest.raises(TypeError):
+        articulator.set_transpose_offset(True)

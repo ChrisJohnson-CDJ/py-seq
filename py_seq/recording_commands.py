@@ -361,6 +361,12 @@ class MuteCommand:
     mute_all: bool
 
 
+@dataclass(frozen=True)
+class TransposeCommand:
+    offset: int | None = None
+    direction: str | None = None
+
+
 def parse_mute_command(command: str) -> MuteCommand:
     if not isinstance(command, str):
         raise TypeError("command must be a string")
@@ -376,6 +382,36 @@ def parse_mute_command(command: str) -> MuteCommand:
     return MuteCommand(mute_all=(mute_target == "all"))
 
 
+def parse_transpose_command(command: str) -> TransposeCommand:
+    """Parse transposition commands: +N, -N, +, or -.
+
+    Numerical commands (+N, -N) set an absolute offset.
+    Direction-only commands (+, -) arm MIDI-assisted selection.
+    """
+    if not isinstance(command, str):
+        raise TypeError("command must be a string")
+    command = command.strip()
+    if not command:
+        raise ValueError("transpose command cannot be empty")
+
+    if command == "+":
+        return TransposeCommand(direction="+")
+    if command == "-":
+        return TransposeCommand(direction="-")
+
+    if command[0] in "+-":
+        try:
+            return TransposeCommand(offset=int(command))
+        except ValueError:
+            raise ValueError(
+                "transpose command must be +, -, +N, or -N (where N is an integer)"
+            )
+
+    raise ValueError(
+        "transpose command must be +, -, +N, or -N (where N is an integer)"
+    )
+
+
 __all__ = [
     "parse_bpm_command",
     "parse_length_command",
@@ -387,9 +423,11 @@ __all__ = [
     "MidiOutputCommand",
     "SessionCommand",
     "MuteCommand",
+    "TransposeCommand",
     "parse_recording_sync_command",
     "parse_reset_command",
     "parse_session_command",
     "parse_mute_command",
+    "parse_transpose_command",
     "resolve_keyword",
 ]

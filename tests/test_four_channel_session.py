@@ -2266,3 +2266,56 @@ def test_loop_reset_accepts_empty_defined_reference_and_disables_when_cleared():
 
     assert session.reset_mode is ResetMode.OFF
     session.close()
+
+
+def test_transpose_offset_initialization_and_retrieval():
+    session, _ = make_session()
+    for channel in range(4):
+        assert session.transpose_offset(channel) == 0
+    session.close()
+
+
+def test_transpose_offset_set_and_persist_per_channel():
+    session, _ = make_session()
+    session.set_transpose_offset(0, 5)
+    session.set_transpose_offset(1, -3)
+    session.set_transpose_offset(2, 12)
+
+    assert session.transpose_offset(0) == 5
+    assert session.transpose_offset(1) == -3
+    assert session.transpose_offset(2) == 12
+    assert session.transpose_offset(3) == 0
+    session.close()
+
+
+def test_transpose_offset_adjust_delta():
+    session, _ = make_session()
+    assert session.adjust_transpose_offset(0, 7) == 7
+    assert session.adjust_transpose_offset(0, -3) == 4
+    assert session.adjust_transpose_offset(0, -4) == 0
+    assert session.adjust_transpose_offset(0, 1) == 1
+    assert session.transpose_offset(0) == 1
+    session.close()
+
+
+def test_transpose_offset_syncs_to_articulator():
+    session, _ = make_session()
+    session.set_transpose_offset(0, 5)
+
+    assert session.articulators[0].transpose_offset == 5
+
+    session.set_transpose_offset(0, -7)
+    assert session.articulators[0].transpose_offset == -7
+    session.close()
+
+
+def test_transpose_offset_validation():
+    session, _ = make_session()
+
+    with pytest.raises(TypeError):
+        session.set_transpose_offset(0, "5")
+
+    with pytest.raises(TypeError):
+        session.adjust_transpose_offset(0, 3.5)
+
+    session.close()

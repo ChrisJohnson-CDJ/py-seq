@@ -185,6 +185,7 @@ class FourChannelSession:
         self._last_processed_beat_boundary_tick: int | None = None
         self._muted_channel: int | None = None
         self._mute_all = False
+        self._transpose_offsets = [0] * CHANNEL_COUNT
 
     @property
     def current_tick(self) -> int:
@@ -288,6 +289,28 @@ class FourChannelSession:
         self._muted_channel = channel
         self._mute_all = mute_all
         self.coordinator.set_mute(channel, mute_all)
+
+    def transpose_offset(self, channel: int) -> int:
+        """Get the transposition offset for a channel in semitones."""
+        channel = self._channel_index(channel)
+        return self._transpose_offsets[channel]
+
+    def set_transpose_offset(self, channel: int, offset: int) -> None:
+        """Set the transposition offset for a channel in semitones."""
+        channel = self._channel_index(channel)
+        if isinstance(offset, bool) or not isinstance(offset, int):
+            raise TypeError("transpose offset must be an integer")
+        self._transpose_offsets[channel] = offset
+        self.articulators[channel].set_transpose_offset(offset)
+
+    def adjust_transpose_offset(self, channel: int, delta: int) -> int:
+        """Adjust the transposition offset by a delta. Returns the new offset."""
+        channel = self._channel_index(channel)
+        if isinstance(delta, bool) or not isinstance(delta, int):
+            raise TypeError("transpose delta must be an integer")
+        new_offset = self._transpose_offsets[channel] + delta
+        self.set_transpose_offset(channel, new_offset)
+        return new_offset
 
     def tape(self, channel: int) -> Tape:
         return self.tapes[self._channel_index(channel)]

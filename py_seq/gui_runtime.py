@@ -33,6 +33,7 @@ from .recording_commands import (
     RecordingSyncCommand,
     ResetCommand,
     SessionCommand,
+    TransposeCommand,
     parse_bpm_command,
     parse_length_command,
     parse_midi_output_command,
@@ -40,6 +41,7 @@ from .recording_commands import (
     parse_recording_sync_command,
     parse_reset_command,
     parse_session_command,
+    parse_transpose_command,
 )
 from .session_persistence import (
     load_session,
@@ -61,6 +63,7 @@ GuiIntentValue = (
     | RecordingSyncCommand
     | ResetCommand
     | SessionCommand
+    | TransposeCommand
     | None
 )
 _MIDI_CLOCKS_PER_BEAT = 24
@@ -136,6 +139,8 @@ class GuiIntentKind(Enum):
     SESSION_SAVE = auto()
     SESSION_LOAD = auto()
     MUTE = auto()
+    TRANSPOSE = auto()
+    TRANSPOSE_CANCEL = auto()
     SHUTDOWN = auto()
 
 
@@ -170,11 +175,13 @@ class GuiChannelSnapshot:
     phase_origin_tick: int
     tape_revision: int
     intervals: tuple[VoiceInterval, ...]
+    transpose_offset: int = 0
     live_pitch: int | None = None
     live_velocity: int | None = None
     live_start_tick: int | None = None
     output_connected: bool = False
     loop_definition_active: bool = False
+    pending_transpose_direction: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,6 +334,9 @@ class FourChannelGuiRuntime:
         self._lifecycle = _GuiLifecycle.READY
         self._terminal_message: str | None = None
         self._thread: threading.Thread | None = None
+        self._pending_transpose_direction: str | None = None
+        self._pending_transpose_channel: int | None = None
+        self._pending_transpose_note_on_pitch: int | None = None
         self._snapshot = self._make_snapshot(self._clock_origin_ns)
 
     @property
@@ -651,6 +661,49 @@ class FourChannelGuiRuntime:
                     != self.midi_config.input.channel - 1
                 ):
                     continue
+
+                # Handle MIDI-assisted transposition
+                if (
+                    self._pending_transpose_direction is not None
+                    and self._pending_transpose_channel is not None
+                    and getattr(message, "type", None) == "note_on"
+                    and getattr(message, "velocity", 0) > 0
+                ):
+                    pitch = getattr(message, "note", 0)
+                    note_class = pitch % 12
+                    if note_class == 0:
+                        offset = 0
+                    elif self._pending_transpose_direction == "+":
+                        offset = note_class
+                    else:
+                        offset = -note_class
+                    self.session.set_transpose_offset(
+                        self._pending_transpose_channel, offset
+                    )
+                    self._pending_transpose_note_on_pitch = pitch
+                    self._pending_transpose_direction = None
+                    self._pending_transpose_channel = None
+                    continue
+                # Consume the NoteOff closing the selection note. This runs
+                # outside the pending state because selection has already ended.
+                if self._pending_transpose_note_on_pitch is not None:
+                    message_type = getattr(message, "type", None)
+                    message_pitch = getattr(message, "note", None)
+                    if (
+                        message_type == "note_off"
+                        and message_pitch == self._pending_transpose_note_on_pitch
+                    ):
+                        self._pending_transpose_note_on_pitch = None
+                        continue
+                    if (
+                        message_type == "note_on"
+                        and getattr(message, "velocity", 0) > 0
+                        and message_pitch == self._pending_transpose_note_on_pitch
+                    ):
+                        # A new strike of the same pitch means the selection
+                        # NoteOff is no longer pending, so later NoteOffs pass through.
+                        self._pending_transpose_note_on_pitch = None
+
                 if getattr(message, "type", None) == "clock":
                     self._midi_clock_tempo.observe(timestamp_ns)
                 try:
@@ -909,6 +962,9 @@ class FourChannelGuiRuntime:
         channel_index = self._channel_index(intent.channel_id)
         if intent.kind is GuiIntentKind.SELECT_CHANNEL:
             self.session.select_channel(channel_index)
+            self._pending_transpose_direction = None
+            self._pending_transpose_channel = None
+            self._pending_transpose_note_on_pitch = None
             self._sync_live_voices(tick)
         elif channel_index != self.session.active_channel:
             raise ValueError("selected channel changed before command was applied")
@@ -936,6 +992,23 @@ class FourChannelGuiRuntime:
                 self.session.set_mute(None, mute_all=True)
             else:
                 self.session.set_mute(None, mute_all=False)
+        elif intent.kind is GuiIntentKind.TRANSPOSE:
+            if isinstance(intent.value, str):
+                command = parse_transpose_command(intent.value)
+            elif isinstance(intent.value, TransposeCommand):
+                command = intent.value
+            else:
+                raise TypeError("transpose command must be text or a parsed command")
+            if command.offset is not None:
+                self.session.adjust_transpose_offset(channel_index, command.offset)
+            elif command.direction is not None:
+                self._pending_transpose_direction = command.direction
+                self._pending_transpose_channel = channel_index
+                self._pending_transpose_note_on_pitch = None
+        elif intent.kind is GuiIntentKind.TRANSPOSE_CANCEL:
+            self._pending_transpose_direction = None
+            self._pending_transpose_channel = None
+            self._pending_transpose_note_on_pitch = None
         elif intent.kind is GuiIntentKind.PROGRAM:
             if self.session.routes[channel_index].port_index is None:
                 raise ValueError("selected channel has no MIDI output route")
@@ -1137,6 +1210,11 @@ class FourChannelGuiRuntime:
         route = self.session.routes[index]
         live_voice = self.session.coordinator.channels[index].articulator.live_voice
         live_start_tick = self._live_start_ticks[index]
+        pending_direction = (
+            self._pending_transpose_direction
+            if self._pending_transpose_channel == index
+            else None
+        )
         return GuiChannelSnapshot(
             channel_id=_CHANNEL_IDS[index],
             name=route.label,
@@ -1150,6 +1228,7 @@ class FourChannelGuiRuntime:
             ),
             tape_revision=self._tape_revisions[index],
             intervals=self._intervals[index],
+            transpose_offset=self.session.transpose_offset(index),
             live_pitch=None if live_voice is None else live_voice.pitch,
             live_velocity=None if live_voice is None else live_voice.velocity,
             live_start_tick=(
@@ -1159,6 +1238,7 @@ class FourChannelGuiRuntime:
             ),
             output_connected=route.port_index is not None,
             loop_definition_active=self.session.loop_definition_channel == index,
+            pending_transpose_direction=pending_direction,
         )
 
     def _publish_snapshot(self, now_ns: int) -> None:

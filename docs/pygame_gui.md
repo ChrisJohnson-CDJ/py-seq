@@ -77,6 +77,11 @@ lengths, channel numbers, or MIDI port names. `t` is ambiguous between
 | `midi label clear` | Clear the selected loop's display label |
 | `mute all` | Mute all channels; output is suppressed but recording and playback continue internally |
 | `mute off` | Unmute all channels |
+| `+N` | Transpose the selected channel up by N semitones |
+| `-N` | Transpose the selected channel down by N semitones |
+| `+0` or `-0` | Reset the selected channel's transposition to zero |
+| `+` | Arm positive transposition and await MIDI note to set interval |
+| `-` | Arm negative transposition and await MIDI note to set interval |
 
 MIDI command channels are numbered 1–16 and are independent of loop selection.
 Device names are exact Mido names and may contain spaces. Command keywords
@@ -148,6 +153,24 @@ Enter cancels a waiting start or immediately commits a recording waiting for
 MIDI Stop. These messages do not start or stop playback, and MIDI Continue and
 Clock do not control recording or timing. Recording notes still requires the
 internal playback transport to be running.
+
+**Transposition** adjusts the pitch of all live and playback notes for the
+selected channel without altering recordings or loop lengths. Each channel
+maintains an independent signed semitone offset, initially zero. Numerical
+commands (`+N`, `-N`) set an absolute offset. Positive offsets transpose up;
+negative offsets transpose down. `+0` or `-0` resets to zero. Already-sounding
+notes retain their transmitted pitch until their normal note-off; subsequent
+notes use the updated offset. Transposed pitches outside the valid MIDI range
+of 0–127 are suppressed. Numerical commands accept any integer value, not just
+the MIDI interval range of ±11 semitones.
+
+MIDI-assisted transposition allows selecting an interval using an incoming note:
+press `+` to arm positive transposition or `-` to arm negative transposition.
+The next MIDI note determines the interval using `note % 12`; octave and velocity
+are ignored. Pressing C resets the offset to zero. The selection note is consumed
+and does not enter playback, recording, or other processing. Pressing `Esc` or
+changing channels cancels pending selection without opening the command prompt.
+Pressing `+` or `-` again while awaiting selection changes the pending direction.
 
 Beat reset intervals use the same notation as `length`, for example
 `reset beat 1/8` or `reset beat 1+1/16` (1.25 beats); `reset beat` and
@@ -248,6 +271,14 @@ The configuration line shows zero-based musical beat position rounded to a
 stop modes and beat counts, reference channel, and reset mode. Rounding is
 display-only; the internal tick position remains precise. The second line
 shows status messages or the active command prompt.
+
+Each channel's label line displays its letter identifier, name, current
+transposition offset (displayed as a signed semitone value like `+0`, `+7`, or
+`-12`), MIDI channel, bank/program numbers, loop length, and playback position.
+The transposition offset reflects the current semitone shift applied to all
+live and playback notes for that channel; recorded notes remain at their
+original pitches. The offset is updated immediately when modified via
+transposition commands and is session-local (not persisted).
 
 Timeline beat grid lines follow the global beat origin used by `start beat` and
 `stop beat`. A reset places beat zero and every channel's loop phase zero under
