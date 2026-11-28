@@ -1301,7 +1301,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                 channel_id=selected,
                                 value=new_mute is not None,
                             )
-                        elif event.key == pygame.K_PLUS or (
+                        elif event.key in (pygame.K_PLUS, pygame.K_KP_PLUS) or (
                             event.key == pygame.K_EQUALS
                             and pygame.key.get_mods() & pygame.KMOD_SHIFT
                         ):
@@ -1310,7 +1310,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                 channel_id=snapshot.selected_channel_id,
                                 value=parse_transpose_command("+"),
                             )
-                        elif event.key == pygame.K_MINUS:
+                        elif event.key in (pygame.K_MINUS, pygame.K_KP_MINUS):
                             runtime.submit(
                                 GuiIntentKind.TRANSPOSE,
                                 channel_id=snapshot.selected_channel_id,
