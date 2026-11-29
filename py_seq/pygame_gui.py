@@ -27,6 +27,7 @@ from .recording_commands import (
     MidiOutputCommand,
     parse_bpm_command,
     parse_length_command,
+    parse_phase_command,
     parse_copy_command,
     parse_midi_output_command,
     parse_midi_config_command,
@@ -72,6 +73,7 @@ _COMMAND_HISTORY_LIMIT = 50
 _GUI_COMMAND_KEYWORDS = (
     "reset",
     "length",
+    "phase",
     "copy",
     "start",
     "stop",
@@ -255,6 +257,12 @@ def parse_gui_command(
             GuiIntentKind.LOOP_LENGTH,
             selected_channel_id,
             parse_length_command(command),
+        )
+    if command_word == "phase":
+        return ParsedGuiCommand(
+            GuiIntentKind.PHASE_SHIFT,
+            selected_channel_id,
+            parse_phase_command(command),
         )
     if command_word == "copy":
         return ParsedGuiCommand(

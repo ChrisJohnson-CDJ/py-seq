@@ -3,6 +3,7 @@ import pytest
 
 from interval_resolver import RecordMode
 from midi_output import CollectingMidiSink
+from pre_processor.core import VoiceEvent, VoiceEventType
 from py_seq.four_channel_session import (
     FourChannelSession,
     MidiRoute,
@@ -2381,4 +2382,187 @@ def test_copy_loop_mid_note_while_running_waits_for_next_note_start():
 
     session.advance(960)
     assert _note_ons(sinks[0]) == [64]
+    session.close()
+
+
+def test_shift_phase_is_cumulative_wraps_and_leaves_tapes_and_other_channels_unchanged():
+    session, _ = make_session((960, 960, 960, 960))
+    session.tape(0).insert(IntervalInsert(0, 240, 60, 90, 1))
+    session.tape(1).insert(IntervalInsert(100, 100, 62, 90, 2))
+    session.advance(1000)
+    tapes_before = tuple(tape.snapshot() for tape in session.tapes)
+    other_origins = tuple(session.phase_origin_tick(i) for i in (1, 2, 3))
+
+    session.shift_phase(0, 240)
+    assert session.phase_origin_tick(0) == -240
+    session.shift_phase(0, -480)
+    assert session.phase_origin_tick(0) == 240
+    session.shift_phase(0, 2160)
+    assert session.phase_origin_tick(0) == -1920
+
+    assert tuple(tape.snapshot() for tape in session.tapes) == tapes_before
+    assert tuple(session.phase_origin_tick(i) for i in (1, 2, 3)) == other_origins
+    session.close()
+
+
+def test_shift_phase_reconciles_running_note_without_retrigger():
+    session, sinks = make_session((960, 960, 960, 960))
+    session.tape(0).insert(IntervalInsert(0, 480, 60, 90, 1))
+    session.tape(0).insert(IntervalInsert(480, 480, 62, 90, 2))
+    session.toggle_transport()
+    session.advance(1000)
+    seen = len(sinks[0].messages)
+
+    session.shift_phase(0, 400)
+    assert len(sinks[0].messages) == seen
+
+    session.shift_phase(0, 100)
+    messages = [
+        (m.type, m.note)
+        for m in sinks[0].messages[seen:]
+        if m.type in ("note_on", "note_off")
+    ]
+    assert messages == [("note_off", 60)]
+
+    session.advance(1901)
+    assert [m.note for m in sinks[0].messages[seen:] if m.type == "note_on"] == [60, 62]
+    session.close()
+
+
+def test_shift_phase_rejects_undefined_loop_and_recording_channels():
+    session, _ = make_session((0, 960, 960, 960))
+    with pytest.raises(RuntimeError):
+        session.shift_phase(0, 240)
+
+    session, _ = make_session((960, 960, 960, 960))
+    session.set_recording_armed(True)
+    with pytest.raises(RuntimeError):
+        session.shift_phase(session.active_channel, 240)
+    session.set_recording_armed(False)
+    session.close()
+
+
+def test_global_reset_discards_phase_displacements():
+    session, _ = make_session((960, 960, 960, 960))
+    session.advance(1000)
+    session.shift_phase(0, 240)
+    session.shift_phase(1, -120)
+
+    session.reset(1000)
+
+    assert tuple(session.phase_origin_tick(i) for i in range(4)) == (1000,) * 4
+    session.close()
+
+
+def test_rephase_is_reversible_and_allowed_while_stopped_at_session_start():
+    reference, reference_sinks = make_session((960, 960, 960, 960))
+    reference.tape(0).insert(IntervalInsert(0, 240, 60, 90, 1))
+    reference.toggle_transport()
+    reference.advance(3000)
+
+    session, sinks = make_session((960, 960, 960, 960))
+    session.tape(0).insert(IntervalInsert(0, 240, 60, 90, 1))
+    session.shift_phase(0, 300)
+    session.shift_phase(0, -300)
+    assert session.phase_origin_tick(0) == 0
+    session.toggle_transport()
+    session.advance(3000)
+
+    assert _note_ons(sinks[0]) == _note_ons(reference_sinks[0])
+    session.close()
+    reference.close()
+
+
+def test_negative_and_future_origins_play_at_wrapped_phase():
+    session, sinks = make_session((960, 960, 960, 960))
+    session.tape(0).insert(IntervalInsert(0, 240, 60, 90, 1))
+    session.shift_phase(0, 240)
+    assert session.phase_origin_tick(0) == -240
+    session.toggle_transport()
+    session.advance(719)
+    assert _note_ons(sinks[0]) == []
+    session.advance(720)
+    assert _note_ons(sinks[0]) == [60]
+    session.close()
+
+    session, sinks = make_session((960, 960, 960, 960))
+    session.tape(0).insert(IntervalInsert(0, 240, 60, 90, 1))
+    session.shift_phase(0, -240)
+    assert session.phase_origin_tick(0) == 240
+    session.toggle_transport()
+    session.advance(239)
+    assert _note_ons(sinks[0]) == []
+    session.advance(240)
+    assert _note_ons(sinks[0]) == [60]
+    session.close()
+
+
+def _record_voice(session, pitch, gesture_id, start_tick, end_tick):
+    session.advance(start_tick)
+    session.coordinator.handle_voice_event(
+        VoiceEvent(VoiceEventType.VOICE_START, gesture_id, None, pitch, 90),
+        start_tick,
+    )
+    session.advance(end_tick)
+    session.coordinator.handle_voice_event(
+        VoiceEvent(VoiceEventType.VOICE_END, gesture_id, pitch, None, None),
+        end_tick,
+    )
+
+
+def test_overdub_across_future_origin_stores_wrapped_start_and_crosses_boundary():
+    session, _ = make_session((960, 960, 960, 960))
+    session.shift_phase(0, -240)
+    assert session.phase_origin_tick(0) == 240
+    session.toggle_transport()
+    session.set_recording_armed(True)
+    _record_voice(session, 64, 1, 100, 300)
+    session.set_recording_armed(False)
+    session.advance(400)
+
+    intervals = [
+        (interval.start, interval.duration, interval.pitch)
+        for interval in session.tape(0).snapshot().intervals
+    ]
+    assert intervals == [(820, 200, 64)]
+    session.close()
+
+
+def test_overwrite_across_rephased_boundary_erases_wrapped_region():
+    session, _ = make_session((960, 960, 960, 960))
+    session.tape(0).insert(IntervalInsert(900, 120, 60, 90, 1))
+    session.shift_phase(0, -240)
+    assert session.phase_origin_tick(0) == 240
+    session.toggle_transport()
+    session.advance(200)
+    session.toggle_mode()
+    session.set_recording_armed(True)
+    session.advance(500)
+    session.set_recording_armed(False)
+    session.advance(600)
+
+    remaining = [
+        (interval.start, interval.duration) for interval in session.tape(0).snapshot().intervals
+    ]
+    assert remaining == [(900, 20)]
+    session.close()
+
+
+def test_reference_loop_trigger_uses_rephased_reference_origin():
+    session, _ = make_session((0, 1200, 0, 0))
+    session.shift_phase(1, 300)
+    assert session.phase_origin_tick(1) == -300
+    session.toggle_transport()
+    session.advance(150)
+    session.configure_recording_sync(
+        start_mode=RecordingStartMode.NEXT_REFERENCE_LOOP_START,
+        reference_channel=1,
+    )
+    session.set_recording_armed(True)
+    assert session.recording_state is RecordingState.WAITING_START
+    session.advance(899)
+    assert session.recording_state is RecordingState.WAITING_START
+    session.advance(900)
+    assert session.recording_state is RecordingState.RECORDING
+    session.set_recording_armed(False)
     session.close()

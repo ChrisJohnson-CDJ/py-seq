@@ -21,6 +21,12 @@ def _tick(value: object, name: str = "tick") -> int:
     return value
 
 
+def _origin(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an integer")
+    return value
+
+
 @dataclass
 class PlaybackChannel:
     recorder: Recorder
@@ -203,7 +209,7 @@ class PlaybackCoordinator:
 
     def set_phase_origin(self, channel_index: int, tick: int, origin_tick: int) -> None:
         tick = _tick(tick)
-        origin_tick = _tick(origin_tick, "phase origin tick")
+        origin_tick = _origin(origin_tick, "phase origin tick")
         self._advance_to(tick)
         channel = self._channel(channel_index)
         channel.recorder.set_phase_origin_tick(origin_tick)

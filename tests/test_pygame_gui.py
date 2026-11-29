@@ -52,6 +52,7 @@ from py_seq.recording_commands import (
     parse_length_command,
     parse_midi_output_command,
     parse_musical_length,
+    parse_phase_command,
     parse_recording_sync_command,
     parse_reset_command,
     resolve_keyword,
@@ -221,6 +222,11 @@ def test_gui_command_parser_maps_text_to_typed_intents():
     assert copy.kind is GuiIntentKind.COPY_LOOP
     assert copy.channel_id == selected_channel
     assert copy.value == 2
+
+    phase = parse_gui_command("phase -1+1/16", selected_channel_id=selected_channel)
+    assert phase.kind is GuiIntentKind.PHASE_SHIFT
+    assert phase.channel_id == selected_channel
+    assert phase.value == -1200
     with pytest.raises(ValueError, match="1 to 4"):
         parse_gui_command("copy 5", selected_channel_id=selected_channel)
 
@@ -549,6 +555,20 @@ def test_musical_length_parser_converts_supported_fractions_exactly(expression, 
 def test_musical_length_parser_rejects_malformed_or_unsupported_expressions(expression):
     with pytest.raises(ValueError):
         parse_musical_length(expression)
+
+
+def test_phase_command_parses_signed_durations_and_rejects_bad_syntax():
+    assert parse_phase_command("phase +1") == 960
+    assert parse_phase_command(" PH -2 ") == -1920
+    assert parse_phase_command("phase +1/8") == 480
+    assert parse_phase_command("phase -1+1/16") == -1200
+
+    for command in (
+        "phase", "phase 1", "phase +0", "phase -0", "phase ++1",
+        "phase +1+1", "phase +1 2", "phase +3+1/2",
+    ):
+        with pytest.raises(ValueError):
+            parse_phase_command(command)
 
 
 def test_length_command_requires_a_positive_length_and_exact_syntax():

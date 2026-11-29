@@ -36,6 +36,7 @@ from .recording_commands import (
     TransposeCommand,
     parse_bpm_command,
     parse_length_command,
+    parse_phase_command,
     parse_copy_command,
     parse_midi_output_command,
     parse_midi_config_command,
@@ -130,6 +131,7 @@ class GuiIntentKind(Enum):
     RESET = auto()
     RESET_CONFIG = auto()
     LOOP_LENGTH = auto()
+    PHASE_SHIFT = auto()
     COPY_LOOP = auto()
     BPM_CHANGE = auto()
     OVERWRITE = auto()
@@ -910,6 +912,12 @@ class FourChannelGuiRuntime:
                 length_ticks,
             )
             return
+        if intent.kind is GuiIntentKind.PHASE_SHIFT:
+            self.session.shift_phase(
+                self._channel_index(intent.channel_id),
+                intent.value,
+            )
+            return
         if intent.kind is GuiIntentKind.COPY_LOOP:
             self.session.copy_loop(
                 intent.value,
@@ -1364,6 +1372,9 @@ class FourChannelGuiRuntime:
         if intent.kind is GuiIntentKind.COPY_LOOP:
             source = intent.value + 1
             return f"Copied loop {source} to {intent.channel_id}"
+        if intent.kind is GuiIntentKind.PHASE_SHIFT:
+            direction = "advanced" if intent.value > 0 else "retarded"
+            return f"Phase {direction} by {abs(intent.value)} ticks"
         if intent.kind is GuiIntentKind.OVERWRITE:
             return "Overwrite enabled" if intent.value else "Overwrite disabled"
         if intent.kind is GuiIntentKind.CLEAR_TAPE:
@@ -1419,6 +1430,7 @@ class FourChannelGuiRuntime:
             GuiIntentKind.PROGRAM,
             GuiIntentKind.BANK_PROGRAM,
             GuiIntentKind.LOOP_LENGTH,
+            GuiIntentKind.PHASE_SHIFT,
             GuiIntentKind.COPY_LOOP,
         ) and intent.channel_id is None:
             raise ValueError(f"{intent.kind.name} requires a channel ID")
@@ -1486,6 +1498,10 @@ class FourChannelGuiRuntime:
             )
         ):
             raise TypeError("LOOP_LENGTH requires text or a parsed value")
+        if intent.kind is GuiIntentKind.PHASE_SHIFT and (
+            isinstance(intent.value, bool) or not isinstance(intent.value, int)
+        ):
+            raise TypeError("PHASE_SHIFT requires a signed tick count")
         if intent.kind is GuiIntentKind.COPY_LOOP and (
             isinstance(intent.value, bool)
             or not isinstance(intent.value, int)

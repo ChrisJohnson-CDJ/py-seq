@@ -68,6 +68,7 @@ numbers, or MIDI device names.
 | `pBBB:PPP` | Send bank MSB and program, each from `000` to `127` |
 | `length {beats\|m/n\|beats+m/n}` | Set the selected empty channel's loop length |
 | `copy {1-4}` | Overwrite the selected channel's loop with another channel's length, notes, phase origin, and transpose |
+| `phase +{duration}` or `phase -{duration}` | Advance or retard the selected channel's playback phase |
 | `bpm {value}` or `tempo {value}` | Set playback tempo in beats per minute |
 | `start immediate` | Begin recording as soon as armed |
 | `start beat` | Begin at the next eligible beat boundary from the current origin |
@@ -276,6 +277,20 @@ notes. It works while transport is running or stopped. Copying is rejected when
 the source or destination channel is armed or has a pending or active recording,
 and when the source equals the destination. Copying from an empty channel clears
 the destination. The copy is not undoable.
+
+### Phase
+
+`phase +{duration}` advances the selected channel's playback phase, so its
+notes occur earlier. `phase -{duration}` retards it. Durations use the same
+notation as `length`, for example `phase +1`, `phase -2`, `phase +1/8`, or
+`phase -1+1/16`. Displacements are cumulative and may exceed the loop length,
+where they wrap. The change applies immediately whether transport is running or
+stopped, including muted channels. Recorded notes, loop lengths, other channels,
+and global timing are unchanged. Global reset discards phase displacements.
+
+Phase is rejected when the channel has an undefined loop length or an active or
+pending recording. It is never rejected because of elapsed session time or
+stopped transport.
 
 If transport is running and the source is in the middle of a note, the
 destination stays silent until the next note start in the copied timeline.

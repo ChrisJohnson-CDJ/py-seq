@@ -979,6 +979,40 @@ class FourChannelSession:
             channel, self.current_tick, self.current_tick
         )
 
+    def shift_phase(self, channel: int, displacement_ticks: int) -> None:
+        """Move a channel's playback phase without modifying its tape.
+
+        Positive displacements advance the playhead, so notes occur earlier.
+        Negative displacements retard it. The origin may be any integer; phase
+        is read modulo the loop length.
+        """
+        channel = self._channel_index(channel)
+        if isinstance(displacement_ticks, bool) or not isinstance(
+            displacement_ticks, int
+        ):
+            raise TypeError("phase displacement must be an integer tick count")
+        if self.tapes[channel].length_ticks == 0:
+            raise RuntimeError("cannot rephase a channel with an undefined loop length")
+        self._require_rephase_idle(channel)
+
+        tick = self.current_tick
+        origin = self.phase_origin_tick(channel) - displacement_ticks
+        self.coordinator.set_phase_origin(channel, tick, origin)
+
+    def _require_rephase_idle(self, channel: int) -> None:
+        recorder = self.recorders[channel]
+        if (
+            self._recording_state is not RecordingState.IDLE
+            and channel in (self._recording_channel, self._reference_channel)
+        ) or (
+            recorder.record_armed
+            or recorder.pending_segment is not None
+            or self._definition_channel == channel
+        ):
+            raise RuntimeError(
+                "cannot rephase a channel during an active or pending recording"
+            )
+
     def copy_loop(
         self, source_channel: int, destination_channel: int | None = None
     ) -> None:

@@ -166,6 +166,21 @@ def parse_length_command(command: str) -> int:
     return length_ticks
 
 
+def parse_phase_command(command: str) -> int:
+    """Parse ``phase +{length}`` or ``phase -{length}`` into signed ticks."""
+    if not isinstance(command, str):
+        raise TypeError("command must be a string")
+    parts = command.strip().lower().split()
+    if parts:
+        parts[0] = resolve_keyword(parts[0], ("phase",))
+    if len(parts) != 2 or parts[1][:1] not in ("+", "-"):
+        raise ValueError("use 'phase +{beats|m/n|beats+m/n}' or 'phase -{...}'")
+    displacement = parse_musical_length(parts[1][1:])
+    if displacement == 0:
+        raise ValueError("phase displacement must be greater than zero")
+    return -displacement if parts[1][0] == "-" else displacement
+
+
 def parse_copy_command(command: str) -> int:
     """Parse ``copy {1-4}`` and return the zero-based source channel."""
     if not isinstance(command, str):
@@ -432,6 +447,7 @@ def parse_transpose_command(command: str) -> TransposeCommand:
 __all__ = [
     "parse_bpm_command",
     "parse_length_command",
+    "parse_phase_command",
     "parse_copy_command",
     "parse_midi_output_command",
     "parse_musical_length",

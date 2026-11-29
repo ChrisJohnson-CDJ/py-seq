@@ -122,9 +122,7 @@ class Recorder:
         return self._phase_origin_tick
 
     def set_phase_origin_tick(self, tick: int) -> None:
-        tick = _integer(tick, "phase_origin_tick", minimum=0)
-        if tick > self._current_tick:
-            raise ValueError("phase origin cannot be in the future")
+        tick = _integer(tick, "phase_origin_tick")
         if (
             self._pending_segment is not None
             and (
@@ -135,6 +133,11 @@ class Recorder:
             raise RuntimeError("phase origin cannot change during a recording segment")
         self._phase_origin_tick = tick
         self._coverage_cursor = None
+
+    def _tape_start(self, tick: int) -> int:
+        offset = tick - self._phase_origin_tick
+        length = self.tape.length_ticks
+        return offset % length if length else offset
 
     def accept_voice(self, event: VoiceEvent, tick: int) -> None:
         self._validate_voice_event(event)
@@ -242,7 +245,7 @@ class Recorder:
                 edit = self.resolver.resolve(
                     self.tape.snapshot(),
                     EraseRegion(
-                        self._coverage_cursor - self._phase_origin_tick,
+                        self._tape_start(self._coverage_cursor),
                         min(elapsed, self.tape.length_ticks),
                     ),
                     RecordMode.OVERWRITE,
@@ -270,7 +273,7 @@ class Recorder:
             edit = self.resolver.resolve(
                 self.tape.snapshot(),
                 InsertCandidate(
-                    pending.start_tick - self._phase_origin_tick,
+                    self._tape_start(pending.start_tick),
                     duration,
                     pending.voice.pitch,
                     pending.voice.velocity,

@@ -41,6 +41,12 @@ def _require_tick(value: object, name: str) -> int:
     return value
 
 
+def _require_origin(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an integer")
+    return value
+
+
 def _at(snapshot: TapeSnapshot, tick: int) -> VoiceInterval | None:
     if snapshot.length_ticks == 0:
         return None
@@ -82,7 +88,7 @@ class PlaybackScheduler:
     def __init__(self, tape: Tape, *, phase_origin_tick: int = 0) -> None:
         if not isinstance(tape, Tape):
             raise TypeError("tape must be a Tape")
-        self._phase_origin_tick = _require_tick(
+        self._phase_origin_tick = _require_origin(
             phase_origin_tick, "phase_origin_tick"
         )
         self.tape = tape
@@ -108,9 +114,7 @@ class PlaybackScheduler:
         return self._phase_origin_tick
 
     def set_phase_origin_tick(self, tick: int) -> None:
-        tick = _require_tick(tick, "phase_origin_tick")
-        if self._running:
-            raise RuntimeError("phase origin can only change while stopped")
+        tick = _require_origin(tick, "phase_origin_tick")
         self._phase_origin_tick = tick
         self._snapshot = self.tape.snapshot()
 
