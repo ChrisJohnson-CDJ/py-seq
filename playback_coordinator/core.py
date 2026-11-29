@@ -69,8 +69,7 @@ class PlaybackCoordinator:
             raise ValueError("all recorders must start at the same tick")
         self._input_gesture_id: int | None = None
         self._suppressed_recording_gesture_id: int | None = None
-        self._muted_channel: int | None = None
-        self._mute_all = False
+        self._muted_channels: set[int] = set()
 
     @property
     def current_tick(self) -> int:
@@ -81,18 +80,18 @@ class PlaybackCoordinator:
         return self._focused_channel
 
     @property
-    def muted_channel(self) -> int | None:
-        return self._muted_channel
+    def muted_channels(self) -> frozenset[int]:
+        return frozenset(self._muted_channels)
 
-    @property
-    def mute_all(self) -> bool:
-        return self._mute_all
+    def set_mute(self, channel: int, muted: bool) -> None:
+        channel = self._channel_index(channel)
+        if muted:
+            self._muted_channels.add(channel)
+        else:
+            self._muted_channels.discard(channel)
 
-    def set_mute(self, channel: int | None, mute_all: bool = False) -> None:
-        if channel is not None:
-            self._channel_index(channel)
-        self._muted_channel = channel
-        self._mute_all = mute_all
+    def set_mute_all(self, muted: bool) -> None:
+        self._muted_channels = set(range(len(self.channels))) if muted else set()
 
     def start(self, tick: int) -> None:
         tick = _tick(tick)
@@ -358,12 +357,11 @@ class PlaybackCoordinator:
         self._emit_for_channel(channel, channel.articulator.set_live_voice(voice))
 
     def _emit_for_channel(self, channel: PlaybackChannel, actions: tuple[NoteAction, ...]) -> None:
-        muted = self._mute_all
-        if not muted:
-            for index, ch in enumerate(self.channels):
-                if ch is channel:
-                    muted = self._muted_channel == index
-                    break
+        muted = False
+        for index, ch in enumerate(self.channels):
+            if ch is channel:
+                muted = index in self._muted_channels
+                break
         self._emit(channel, actions, muted)
 
     @staticmethod

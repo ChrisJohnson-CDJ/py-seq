@@ -24,6 +24,16 @@ GUI redraws do not control transport or recording.
 Changing channels exits overwrite mode and cancels a pending transposition. A
 recording that is armed remains armed on the newly selected channel.
 
+The GUI does not predict host state. Toggle keys (Space, Tab, Enter, Backspace,
+and M) are resolved by the host when the request is applied, so repeated presses
+within one frame take effect in order. Keys that target the displayed channel
+(Delete, and channel-targeted command-entry commands) carry that channel's id. If
+Tab changes the channel before such a request is applied, the host rejects it
+with "selected channel changed before command was applied" rather than
+retargeting it. Mute is tracked per channel. Pressing M toggles only the selected
+channel, so after `mute all` pressing M unmutes that channel and leaves the others
+muted.
+
 ## Commands
 
 Press **Esc**, type a command, and press **Enter**. Type `quit` to shut down

@@ -4,7 +4,6 @@ import math
 import sys
 import threading
 import time
-from dataclasses import replace
 from types import SimpleNamespace
 
 import mido
@@ -12,6 +11,7 @@ import pytest
 
 from midi_output import CollectingMidiSink
 from py_seq.four_channel_session import (
+    CHANNEL_COUNT,
     FourChannelSession,
     MidiRoute,
     RecordingStartMode,
@@ -25,11 +25,7 @@ from py_seq.gui_runtime import (
     GuiIntentKind,
     _MidiClockTempo,
 )
-from py_seq.pygame_gui import (
-    _project_recording_toggle,
-    _reconcile_projected_state,
-    parse_gui_command,
-)
+from py_seq.pygame_gui import parse_gui_command
 from py_seq import pygame_gui
 from tape import IntervalInsert
 
@@ -77,82 +73,6 @@ def test_midi_backlog_is_processed_before_later_recording_stop():
     assert (interval.start, interval.duration, interval.pitch) == (19, 19, 60)
     runtime.close()
 
-def test_snapshot_acknowledges_command_even_when_midi_advances_past_projected_state():
-    now = [0]
-    session, _ = make_session()
-    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
-    session.configure_recording_sync(
-        start_mode=RecordingStartMode.MIDI_TRANSPORT,
-        stop_mode=RecordingStopMode.MIDI_TRANSPORT,
-    )
-    runtime._commands.put_nowait(GuiIntent(1, 10, GuiIntentKind.RECORDING_TOGGLE))
-    projected = {"recording_state": "WAITING_START", "recording_armed": True}
-    pending = {"recording_state": 1, "recording_armed": 1}
-    _reconcile_projected_state(projected, pending, runtime.get_snapshot())
-    assert projected["recording_state"] == "WAITING_START"
-    now[0] = 20
-    runtime.enqueue_midi_message(mido.Message("start"))
-    now[0] = 30
-    runtime.enqueue_midi_message(mido.Message("stop"))
-    runtime._process_pending()
-
-    snapshot = runtime.get_snapshot()
-    assert snapshot.recording_state == "IDLE"
-    assert snapshot.last_processed_request_id == 1
-    _reconcile_projected_state(projected, pending, snapshot)
-    assert not projected
-    assert (
-        _project_recording_toggle(snapshot.recording_state, snapshot) == "WAITING_START"
-    )
-    runtime.close()
-
-def test_snapshot_acknowledges_rejected_command_even_if_notification_overflows():
-    now = [0]
-    session, _ = make_session()
-    runtime = FourChannelGuiRuntime(
-        session, clock_ns=lambda: now[0], notification_capacity=1
-    )
-    runtime._commands.put_nowait(
-        GuiIntent(1, 0, GuiIntentKind.RECORDING_SYNC, value="start beat")
-    )
-    runtime._commands.put_nowait(
-        GuiIntent(2, 0, GuiIntentKind.RECORDING_SYNC, value="not a command")
-    )
-    runtime._process_pending()
-    snapshot = runtime.get_snapshot()
-    assert snapshot.last_processed_request_id == 2
-    assert snapshot.notification_overflow_count == 1
-    projected: dict[str, object] = {"recording_state": "WAITING_START"}
-    pending = {"recording_state": 2}
-    _reconcile_projected_state(projected, pending, snapshot)
-    assert not projected and not pending
-    runtime.close()
-
-def test_projection_waits_for_latest_request_even_if_old_snapshot_matches():
-    session, _ = make_session()
-    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
-    snapshot = runtime.get_snapshot()
-    projected = {
-        "recording_state": "IDLE",
-        "recording_armed": True,
-        "transport_playing": True,
-    }
-    pending = {"recording_state": 2, "recording_armed": 2, "transport_playing": 1}
-    _reconcile_projected_state(projected, pending, snapshot)
-    assert projected["recording_state"] == "IDLE"
-    runtime._commands.put_nowait(
-        GuiIntent(1, 0, GuiIntentKind.TRANSPORT, value=True)
-    )
-    runtime._process_pending()
-    _reconcile_projected_state(projected, pending, runtime.get_snapshot())
-    assert projected == {"recording_state": "IDLE", "recording_armed": True}
-    assert pending == {"recording_state": 2, "recording_armed": 2}
-    runtime._commands.put_nowait(GuiIntent(2, 0, GuiIntentKind.RECORDING_TOGGLE))
-    runtime._process_pending()
-    _reconcile_projected_state(projected, pending, runtime.get_snapshot())
-    assert not projected and not pending
-    runtime.close()
-
 def test_runtime_applies_parsed_gui_command_without_reparsing(monkeypatch):
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
@@ -169,102 +89,66 @@ def test_runtime_applies_parsed_gui_command_without_reparsing(monkeypatch):
     assert runtime._success_message(intent) == "MIDI clock on"
     runtime.close()
 
-@pytest.mark.parametrize(
-    ("stop_mode", "expected"),
-    [
-        ("IMMEDIATE", "IDLE"),
-        ("AFTER_DURATION", "IDLE"),
-        ("NEXT_GESTURE", "IDLE"),
-        ("MIDI_TRANSPORT", "IDLE"),
-        ("NEXT_BEAT", "WAITING_STOP"),
-        ("NEXT_REFERENCE_LOOP_START", "WAITING_STOP"),
-    ],
-)
-def test_recording_projection_matches_manual_stop_semantics(stop_mode, expected):
+
+def test_mute_toggle_mutes_and_unmutes_only_the_active_channel():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
-    snapshot = replace(runtime.get_snapshot(), recording_stop_mode=stop_mode)
-    assert _project_recording_toggle("RECORDING", snapshot) == expected
+    first = session.active_channel
+    second = (first + 1) % CHANNEL_COUNT
+
+    runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.MUTE_TOGGLE), 0)
+    runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.SELECT_NEXT_CHANNEL), 0)
+    runtime._apply_intent(GuiIntent(3, 0, GuiIntentKind.MUTE_TOGGLE), 0)
+    assert session.muted_channels == frozenset({first, second})
+    assert not session.mute_all
+
+    runtime._apply_intent(GuiIntent(4, 0, GuiIntentKind.MUTE_TOGGLE), 0)
+    assert session.muted_channels == frozenset({first})
     runtime.close()
 
-def test_gui_discards_projection_when_automatic_transition_skips_waiting_state(
-    monkeypatch,
-):
+
+def test_mute_all_then_toggle_unmutes_only_the_selected_channel():
     session, _ = make_session()
-    session.configure_recording_sync(start_mode=RecordingStartMode.MIDI_TRANSPORT)
-    real_runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
-    initial = real_runtime.get_snapshot()
-    after_command = replace(initial, last_processed_request_id=1)
-
-    class FakeRuntime:
-        lifecycle = "running"
-        shutdown_timeout = 1.0
-        frame = 0
-        next_request_id = 0
-
-        def start(self):
-            pass
-
-        def get_snapshot(self):
-            self.frame += 1
-            return initial if self.frame == 1 else after_command
-
-        def drain_notifications(self):
-            return ()
-
-        def submit(self, kind, **kwargs):
-            self.next_request_id += 1
-            if kind is GuiIntentKind.SHUTDOWN:
-                self.lifecycle = "stopped"
-            return self.next_request_id
-
-        def close(self, timeout=None):
-            pass
-
-    runtime = FakeRuntime()
-    enter = SimpleNamespace(type=1, key=13)
-    quit_event = SimpleNamespace(type=2)
-    events = iter(((enter,), (enter,), (quit_event,)))
-    fake_pygame = SimpleNamespace(
-        QUIT=2,
-        VIDEORESIZE=3,
-        KEYDOWN=1,
-        K_ESCAPE=27,
-        K_q=113,
-        K_r=114,
-        K_SPACE=32,
-        K_TAB=9,
-        K_RETURN=13,
-        K_KP_ENTER=271,
-        K_BACKSPACE=8,
-        K_DELETE=127,
-        K_d=100,
-        RESIZABLE=1,
-        init=lambda: None,
-        quit=lambda: None,
-        display=SimpleNamespace(
-            set_mode=lambda *args: object(),
-            set_caption=lambda text: None,
-            flip=lambda: None,
-        ),
-        font=SimpleNamespace(SysFont=lambda *args, **kwargs: object()),
-        time=SimpleNamespace(Clock=lambda: SimpleNamespace(tick=lambda fps: None)),
-        event=SimpleNamespace(get=lambda: next(events)),
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    parsed = parse_gui_command("mute all", selected_channel_id="channel-1")
+    runtime._apply_intent(
+        GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value), 0
     )
-    states = []
-    original = pygame_gui._project_recording_toggle
+    assert session.mute_all
 
-    def observe_toggle(state, snapshot):
-        states.append(state)
-        return original(state, snapshot)
+    runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.MUTE_TOGGLE), 0)
+    assert session.muted_channels == frozenset(range(CHANNEL_COUNT)) - {session.active_channel}
+    assert not session.mute_all
+    runtime.close()
 
-    monkeypatch.setitem(sys.modules, "pygame", fake_pygame)
-    monkeypatch.setattr(pygame_gui, "_draw_ui", lambda *args: None)
-    monkeypatch.setattr(pygame_gui, "_project_recording_toggle", observe_toggle)
-    pygame_gui.run_gui(runtime)  # pyright: ignore[reportArgumentType]
 
-    assert states == ["IDLE", "IDLE"]
-    real_runtime.close()
+def test_mute_all_command_applies_without_a_channel_target():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    parsed = parse_gui_command("mute all", selected_channel_id="channel-1")
+
+    runtime._apply_intent(
+        GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value), 0
+    )
+
+    assert session.mute_all
+    runtime.close()
+
+
+def test_transport_toggle_and_next_channel_resolve_against_host_state():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    start = session.active_channel
+
+    runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.TRANSPORT_TOGGLE), 0)
+    assert session.transport_running
+    runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.TRANSPORT_TOGGLE), 0)
+    assert not session.transport_running
+
+    runtime._apply_intent(GuiIntent(3, 0, GuiIntentKind.SELECT_NEXT_CHANNEL), 0)
+    assert session.active_channel == (start + 1) % 4
+    runtime.close()
+
 
 def test_command_backlog_is_processed_before_later_midi_start():
     now = [0]
@@ -613,9 +497,7 @@ def test_gui_reconciles_real_worker_automatic_midi_transitions(monkeypatch):
     )
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
     enter = SimpleNamespace(type=1, key=13)
-    events = iter(((enter,), (enter,), (SimpleNamespace(type=2),)))
-    states = []
-    original = pygame_gui._project_recording_toggle
+    events = iter(((enter,), (SimpleNamespace(type=2),)))
     frames = [0]
 
     def wait_for_state(state):
@@ -636,10 +518,6 @@ def test_gui_reconciles_real_worker_automatic_midi_transitions(monkeypatch):
             runtime.enqueue_midi_message(mido.Message("stop"))
             wait_for_state("IDLE")
 
-    def observe_toggle(state, snapshot):
-        states.append(state)
-        return original(state, snapshot)
-
     fake_pygame = SimpleNamespace(
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
@@ -656,9 +534,8 @@ def test_gui_reconciles_real_worker_automatic_midi_transitions(monkeypatch):
     )
     monkeypatch.setitem(sys.modules, "pygame", fake_pygame)
     monkeypatch.setattr(pygame_gui, "_draw_ui", lambda *args: None)
-    monkeypatch.setattr(pygame_gui, "_project_recording_toggle", observe_toggle)
     pygame_gui.run_gui(runtime)
-    assert states == ["IDLE", "IDLE"]
+    assert runtime.get_snapshot().recording_state == "IDLE"
 
 def test_runtime_publishes_all_four_lanes_and_transport_snapshot():
     session, _ = make_session()
@@ -815,6 +692,9 @@ def test_recorder_edits_publish_tape_changes_for_recent_note_feedback():
         interval = notification.changed_intervals[0]
         assert interval.pitch == 60
         assert interval.duration > 0
+        assert {interval_id for interval_id, _ in notification.changed_occurrences} == {
+            interval.id
+        }
         channel = runtime.get_snapshot().channels[0]
         assert channel.intervals == (interval,)
         assert channel.tape_revision == notification.tape_revision

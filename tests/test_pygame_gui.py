@@ -860,39 +860,6 @@ def test_uninitialized_loop_has_safe_display_label():
 
 
 def test_removed_intervals_clear_all_matching_recent_occurrences_safely():
-    channel = GuiChannelSnapshot(
-        channel_id="channel-1",
-        name="OUT",
-        midi_channel=0,
-        bank_msb=0,
-        program=0,
-        loop_length_ticks=3840,
-        phase_origin_tick=0,
-        tape_revision=0,
-        intervals=(),
-    )
-    snapshot = GuiSnapshot(
-        revision=1,
-        transport=GuiTransportSnapshot(
-            position_ticks=960,
-            tempo_bpm=120,
-            playing=True,
-            sampled_at_ns=1_000_000_000,
-            epoch=0,
-        ),
-        selected_channel_id="channel-1",
-        recording_armed=False,
-        recording_state="IDLE",
-        recording_start_mode="IMMEDIATE",
-        recording_stop_mode="IMMEDIATE",
-        recording_reference_channel_id=None,
-        overwrite_channel_id=None,
-        channels=(channel,),
-        input_connected=False,
-        lifecycle="running",
-        notification_overflow_count=0,
-        midi_input_overflow_count=0,
-    )
     recent = {
         ("channel-1", 10, 0),
         ("channel-1", 10, 1),
@@ -909,11 +876,28 @@ def test_removed_intervals_clear_all_matching_recent_occurrences_safely():
             tick=960,
             removed_interval_ids=(10, 11),
         ),
-        snapshot,
         recent,
     )
 
     assert recent == {("channel-2", 10, 0)}
+
+
+def test_changed_occurrences_are_recorded_from_host_cycle_indices():
+    recent: set[tuple[str, int, int]] = set()
+
+    _handle_notification(
+        GuiNotification(
+            request_id=1,
+            kind="tape_changed",
+            message="Channel 1 tape changed",
+            channel_id="channel-1",
+            tick=960,
+            changed_occurrences=((7, 2), (7, 3)),
+        ),
+        recent,
+    )
+
+    assert recent == {("channel-1", 7, 2), ("channel-1", 7, 3)}
 
 
 def test_uninitialized_pygame_lane_draws_grid_without_loop_arithmetic():

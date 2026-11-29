@@ -124,7 +124,11 @@ class _MidiClockTempo:
 
 class GuiIntentKind(Enum):
     TRANSPORT = auto()
+    TRANSPORT_TOGGLE = auto()
     SELECT_CHANNEL = auto()
+    SELECT_NEXT_CHANNEL = auto()
+    OVERWRITE_TOGGLE = auto()
+    MUTE_TOGGLE = auto()
     RECORDING_ARM = auto()
     RECORDING_TOGGLE = auto()
     RECORDING_SYNC = auto()
@@ -220,7 +224,7 @@ class GuiSnapshot:
     midi_transport_start_pending: bool = False
     midi_clock_mode: str = "OFF"
     midi_clock_active: bool = False
-    mute_channel_id: str | None = None
+    muted_channel_ids: tuple[str, ...] = ()
     mute_all: bool = False
 
 
@@ -235,6 +239,30 @@ class GuiNotification:
     tape_revision: int | None = None
     changed_intervals: tuple[VoiceInterval, ...] = ()
     removed_interval_ids: tuple[int, ...] = ()
+    changed_occurrences: tuple[tuple[int, int], ...] = ()
+
+
+def occurrence_cycle(
+    tick: int,
+    phase_origin_tick: int,
+    loop_length_ticks: int,
+    interval: VoiceInterval,
+) -> int:
+    return (tick - phase_origin_tick - interval.start) // loop_length_ticks
+
+
+def occurrence_end_tick(
+    phase_origin_tick: int,
+    loop_length_ticks: int,
+    cycle: int,
+    interval: VoiceInterval,
+) -> int:
+    return (
+        phase_origin_tick
+        + cycle * loop_length_ticks
+        + interval.start
+        + interval.duration
+    )
 
 
 class _InputPort(Protocol):
@@ -773,6 +801,43 @@ class FourChannelGuiRuntime:
                 self._publish_snapshot(cutoff_ns)
         return cutoff_ns
 
+    def _set_transport(self, desired: bool, submitted_at_ns: int) -> None:
+        if desired == self.session.transport_running:
+            return
+        self._midi_realtime.application_transport_changed(
+            desired,
+            now_ns=submitted_at_ns,
+            current_tick=self.session.current_tick,
+        )
+        self.session.toggle_transport()
+        self._clock_origin_ns = submitted_at_ns
+        self._tick_origin = float(self.session.current_tick)
+        self._transport_epoch += 1
+
+    def _select_channel(self, index: int, tick: int) -> None:
+        self.session.select_channel(index)
+        self._pending_transpose_direction = None
+        self._pending_transpose_channel = None
+        self._pending_transpose_note_on_pitch = None
+        self._sync_live_voices(tick)
+
+    def _is_overwrite_armed(self) -> bool:
+        return self.session.mode is RecordMode.OVERWRITE and self.session.record_armed
+
+    def _set_overwrite(self, should_overwrite: bool) -> None:
+        is_overwrite_armed = self._is_overwrite_armed()
+        if should_overwrite and not is_overwrite_armed:
+            if self.session.mode is RecordMode.OVERWRITE:
+                self.session.set_recording_armed(True)
+            else:
+                self.session.toggle_mode()
+        elif not should_overwrite and is_overwrite_armed:
+            self.session.toggle_mode()
+
+    def _toggle_selected_mute(self) -> None:
+        index = self.session.active_channel
+        self.session.set_mute(index, not self.session.is_muted(index))
+
     def _apply_intent(self, intent: GuiIntent, tick: int) -> None:
         if intent.kind is GuiIntentKind.RESET:
             previous_reset_mode = self.session.reset_mode
@@ -784,17 +849,10 @@ class FourChannelGuiRuntime:
             self._stop_requested.set()
             return
         if intent.kind is GuiIntentKind.TRANSPORT:
-            desired = bool(intent.value)
-            if desired != self.session.transport_running:
-                self._midi_realtime.application_transport_changed(
-                    desired,
-                    now_ns=intent.submitted_at_ns,
-                    current_tick=self.session.current_tick,
-                )
-                self.session.toggle_transport()
-                self._clock_origin_ns = intent.submitted_at_ns
-                self._tick_origin = float(self.session.current_tick)
-                self._transport_epoch += 1
+            self._set_transport(bool(intent.value), intent.submitted_at_ns)
+            return
+        if intent.kind is GuiIntentKind.TRANSPORT_TOGGLE:
+            self._set_transport(not self.session.transport_running, intent.submitted_at_ns)
             return
         if intent.kind is GuiIntentKind.MIDI_OUTPUT:
             if isinstance(intent.value, str):
@@ -975,39 +1033,34 @@ class FourChannelGuiRuntime:
                 ))
             return
 
+        if intent.kind is GuiIntentKind.SELECT_NEXT_CHANNEL:
+            self._select_channel(
+                (self.session.active_channel + 1) % CHANNEL_COUNT, tick
+            )
+            return
+        if intent.kind is GuiIntentKind.OVERWRITE_TOGGLE:
+            self._set_overwrite(not self._is_overwrite_armed())
+            return
+        if intent.kind is GuiIntentKind.MUTE_TOGGLE:
+            self._toggle_selected_mute()
+            return
+        if intent.kind is GuiIntentKind.MUTE:
+            value = intent.value
+            assert isinstance(value, bool)
+            self.session.set_mute_all(value)
+            return
+
         channel_index = self._channel_index(intent.channel_id)
         if intent.kind is GuiIntentKind.SELECT_CHANNEL:
-            self.session.select_channel(channel_index)
-            self._pending_transpose_direction = None
-            self._pending_transpose_channel = None
-            self._pending_transpose_note_on_pitch = None
-            self._sync_live_voices(tick)
+            self._select_channel(channel_index, tick)
         elif channel_index != self.session.active_channel:
             raise ValueError("selected channel changed before command was applied")
         elif intent.kind is GuiIntentKind.OVERWRITE:
-            should_overwrite = bool(intent.value)
-            is_overwrite_armed = (
-                self.session.mode is RecordMode.OVERWRITE
-                and self.session.record_armed
-            )
-            if should_overwrite and not is_overwrite_armed:
-                if self.session.mode is RecordMode.OVERWRITE:
-                    self.session.set_recording_armed(True)
-                else:
-                    self.session.toggle_mode()
-            elif not should_overwrite and is_overwrite_armed:
-                self.session.toggle_mode()
+            self._set_overwrite(bool(intent.value))
         elif intent.kind is GuiIntentKind.CLEAR_TAPE:
             previous_reset_mode = self.session.reset_mode
             self.session.clear_tape(channel_index)
             self._report_invalidated_loop_reset(previous_reset_mode)
-        elif intent.kind is GuiIntentKind.MUTE:
-            value = intent.value
-            assert isinstance(value, bool)
-            if value:
-                self.session.set_mute(None, mute_all=True)
-            else:
-                self.session.set_mute(None, mute_all=False)
         elif intent.kind is GuiIntentKind.TRANSPOSE:
             if isinstance(intent.value, str):
                 command = parse_transpose_command(intent.value)
@@ -1131,6 +1184,25 @@ class FourChannelGuiRuntime:
                 if old_by_id.get(interval.id) != interval
             )
             removed = tuple(sorted(old_by_id.keys() - new_by_id.keys()))
+            relative_tick = tick - self.session.position_origin_tick
+            loop_length = tape.length_ticks
+            phase_origin = (
+                self.session.phase_origin_tick(index)
+                - self.session.position_origin_tick
+            )
+            changed_occurrences = (
+                tuple(
+                    (
+                        interval.id,
+                        occurrence_cycle(
+                            relative_tick, phase_origin, loop_length, interval
+                        ),
+                    )
+                    for interval in changed
+                )
+                if loop_length > 0
+                else ()
+            )
             self._intervals = tuple(
                 new_intervals if channel == index else self._intervals[channel]
                 for channel in range(CHANNEL_COUNT)
@@ -1142,10 +1214,11 @@ class FourChannelGuiRuntime:
                     kind="tape_changed",
                     message=f"Channel {index + 1} tape changed",
                     channel_id=_CHANNEL_IDS[index],
-                    tick=tick - self.session.position_origin_tick,
+                    tick=relative_tick,
                     tape_revision=self._tape_revisions[index],
                     changed_intervals=changed,
                     removed_interval_ids=removed,
+                    changed_occurrences=changed_occurrences,
                 )
             )
 
@@ -1216,10 +1289,8 @@ class FourChannelGuiRuntime:
             ),
             midi_clock_mode=self._midi_realtime.clock_mode.name,
             midi_clock_active=self._midi_realtime.clock_active,
-            mute_channel_id=(
-                None
-                if self.session.muted_channel is None
-                else _CHANNEL_IDS[self.session.muted_channel]
+            muted_channel_ids=tuple(
+                _CHANNEL_IDS[index] for index in sorted(self.session.muted_channels)
             ),
             mute_all=self.session.mute_all,
         )
@@ -1315,10 +1386,20 @@ class FourChannelGuiRuntime:
                 self._lifecycle = _GuiLifecycle.FAILED
 
     def _success_message(self, intent: GuiIntent) -> str:
-        if intent.kind is GuiIntentKind.TRANSPORT:
-            return "Transport playing" if intent.value else "Transport stopped"
-        if intent.kind is GuiIntentKind.SELECT_CHANNEL:
-            return f"Selected channel {intent.channel_id}"
+        if intent.kind in (GuiIntentKind.TRANSPORT, GuiIntentKind.TRANSPORT_TOGGLE):
+            return (
+                "Transport playing"
+                if self.session.transport_running
+                else "Transport stopped"
+            )
+        if intent.kind in (GuiIntentKind.SELECT_CHANNEL, GuiIntentKind.SELECT_NEXT_CHANNEL):
+            return f"Selected channel {_CHANNEL_IDS[self.session.active_channel]}"
+        if intent.kind is GuiIntentKind.OVERWRITE_TOGGLE:
+            return "Overwrite enabled" if self._is_overwrite_armed() else "Overwrite disabled"
+        if intent.kind is GuiIntentKind.MUTE_TOGGLE:
+            selected = _CHANNEL_IDS[self.session.active_channel]
+            state = "Muted" if self.session.is_muted(self.session.active_channel) else "Unmuted"
+            return f"{state} {selected}"
         if intent.kind is GuiIntentKind.RECORDING_ARM:
             return "Recording armed" if intent.value else "Recording off"
         if intent.kind is GuiIntentKind.RECORDING_TOGGLE:

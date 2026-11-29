@@ -6,7 +6,7 @@ import argparse
 import logging
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from math import ceil, floor, isfinite
 from typing import Any, cast
@@ -47,6 +47,7 @@ from .gui_runtime import (
     GuiIntentValue,
     GuiNotification,
     GuiSnapshot,
+    occurrence_end_tick,
 )
 
 WINDOW_SIZE = (1024, 600)
@@ -840,7 +841,7 @@ def _draw_ui(
             state_label = "OVERWRITE"
         elif selected and snapshot.recording_state == "RECORDING":
             state_label = "RECORDING"
-        if channel.channel_id == snapshot.mute_channel_id:
+        if channel.channel_id in snapshot.muted_channel_ids:
             state_label = (
                 "MUTED / " + state_label if state_label else "MUTED"
             )
@@ -913,67 +914,26 @@ def _truncate_text(text, font, available_width: int) -> str:
 
 def _handle_notification(
     notification: GuiNotification,
-    snapshot: GuiSnapshot,
     recent_occurrences: set[tuple[str, int, int]],
 ) -> tuple[str, float, str]:
     channel_id = notification.channel_id
     if notification.kind == "tape_changed" and channel_id is not None:
-        channel = next(
-            (item for item in snapshot.channels if item.channel_id == channel_id),
-            None,
-        )
-        if channel is not None and notification.tick is not None:
-            loop_length = channel.loop_length_ticks
-            for interval in notification.changed_intervals if loop_length else ():
-                cycle = (
-                    notification.tick - channel.phase_origin_tick - interval.start
-                ) // loop_length
-                recent_occurrences.add((channel_id, interval.id, cycle))
-            removed_interval_ids = frozenset(notification.removed_interval_ids)
-            removed_occurrences = {
+        for interval_id, cycle in notification.changed_occurrences:
+            recent_occurrences.add((channel_id, interval_id, cycle))
+        removed_interval_ids = frozenset(notification.removed_interval_ids)
+        recent_occurrences.difference_update(
+            {
                 key
                 for key in recent_occurrences
                 if key[0] == channel_id and key[1] in removed_interval_ids
             }
-            recent_occurrences.difference_update(removed_occurrences)
+        )
         return "Tape updated", time.monotonic() + 2, "info"
     return (
         notification.message,
         time.monotonic() + (5 if notification.severity == "error" else 2),
         notification.severity,
     )
-
-
-def _reconcile_projected_state(
-    projected: dict[str, object],
-    pending_request_ids: dict[str, int],
-    snapshot: GuiSnapshot,
-) -> None:
-    for field, request_id in tuple(pending_request_ids.items()):
-        if request_id <= snapshot.last_processed_request_id:
-            projected.pop(field, None)
-            pending_request_ids.pop(field)
-
-
-def _project_recording_toggle(state: str, snapshot: GuiSnapshot) -> str:
-    if state == "IDLE":
-        return (
-            "RECORDING"
-            if snapshot.recording_start_mode == "IMMEDIATE"
-            else "WAITING_START"
-        )
-    if state == "WAITING_START":
-        return "IDLE"
-    if state == "RECORDING":
-        return (
-            "IDLE"
-            if snapshot.recording_stop_mode
-            in ("IMMEDIATE", "AFTER_DURATION", "NEXT_GESTURE", "MIDI_TRANSPORT")
-            else "WAITING_STOP"
-        )
-    if state == "WAITING_STOP":
-        return "IDLE" if snapshot.recording_stop_gesture_cycle else "RECORDING"
-    raise ValueError(f"unknown recording state: {state}")
 
 
 def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
@@ -1008,27 +968,6 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
         status_severity = "info"
         recent_occurrences: set[tuple[str, int, int]] = set()
         shutdown_sent = False
-        projected: dict[str, object] = {}
-        pending_request_ids: dict[str, int] = {}
-
-        def submit_projected(
-            kind: GuiIntentKind,
-            *,
-            state_changes: Mapping[str, object] | None = None,
-            channel_id: str | None = None,
-            value: GuiIntentValue = None,
-            bank_msb: int | None = None,
-        ) -> int:
-            request_id = runtime.submit(
-                kind,
-                channel_id=channel_id,
-                value=value,
-                bank_msb=bank_msb,
-            )
-            for field, projected_value in (state_changes or {}).items():
-                projected[field] = projected_value
-                pending_request_ids[field] = request_id
-            return request_id
 
         running = True
         while running:
@@ -1041,7 +980,6 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                     command_history.rejected(notification.request_id)
                 candidate_text, candidate_until, candidate_severity = _handle_notification(
                     notification,
-                    snapshot,
                     recent_occurrences,
                 )
                 severity_order = {"info": 0, "warning": 1, "error": 2}
@@ -1053,7 +991,6 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                     status_text = candidate_text
                     status_until = candidate_until
                     status_severity = candidate_severity
-            _reconcile_projected_state(projected, pending_request_ids, snapshot)
             display_beats = interpolated_position_beats(snapshot, now_ns)
             view_start = display_beats - VISIBLE_BEATS * PLAYHEAD_POSITION
             intervals_by_id = {
@@ -1061,26 +998,21 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                 for channel in snapshot.channels
                 for interval in channel.intervals
             }
-            visible_occurrences = {
-                key
-                for key in recent_occurrences
-                if key[:2] in intervals_by_id
-                and (
-                    snapshot_channel := next(
-                        item
-                        for item in snapshot.channels
-                        if item.channel_id == key[0]
-                    )
+            channels_by_id = {channel.channel_id: channel for channel in snapshot.channels}
+            visible_occurrences: set[tuple[str, int, int]] = set()
+            for key in recent_occurrences:
+                interval = intervals_by_id.get(key[:2])
+                channel = channels_by_id[key[0]]
+                if interval is None or channel.loop_length_ticks <= 0:
+                    continue
+                end_tick = occurrence_end_tick(
+                    channel.phase_origin_tick,
+                    channel.loop_length_ticks,
+                    key[2],
+                    interval,
                 )
-                and snapshot_channel.loop_length_ticks > 0
-                and (
-                    snapshot_channel.phase_origin_tick + key[2] * snapshot_channel.loop_length_ticks
-                    + intervals_by_id[key[:2]].start
-                    + intervals_by_id[key[:2]].duration
-                )
-                / TICKS_PER_BEAT
-                >= view_start
-            }
+                if end_tick / TICKS_PER_BEAT >= view_start:
+                    visible_occurrences.add(key)
             recent_occurrences.intersection_update(visible_occurrences)
 
             for event in pygame.event.get():
@@ -1120,17 +1052,11 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                 closing = True
                             else:
                                 try:
-                                    selected = projected.get(
-                                        "selected_channel_id",
-                                        snapshot.selected_channel_id,
-                                    )
-                                    if not isinstance(selected, str):
-                                        selected = snapshot.selected_channel_id
                                     command = parse_gui_command(
                                         command_text,
-                                        selected_channel_id=selected,
+                                        selected_channel_id=snapshot.selected_channel_id,
                                     )
-                                    request_id = submit_projected(
+                                    request_id = runtime.submit(
                                         command.kind,
                                         channel_id=command.channel_id,
                                         value=command.value,
@@ -1177,146 +1103,22 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                         elif event.key == pygame.K_r:
                             runtime.submit(GuiIntentKind.RESET)
                         elif event.key == pygame.K_SPACE:
-                            desired_playing = not bool(
-                                projected.get(
-                                    "transport_playing",
-                                    snapshot.transport.playing,
-                                )
-                            )
-                            submit_projected(
-                                GuiIntentKind.TRANSPORT,
-                                state_changes={
-                                    "transport_playing": desired_playing
-                                },
-                                value=desired_playing,
-                            )
+                            runtime.submit(GuiIntentKind.TRANSPORT_TOGGLE)
                         elif event.key == pygame.K_TAB:
-                            selected_id = projected.get(
-                                "selected_channel_id",
-                                snapshot.selected_channel_id,
-                            )
-                            if not isinstance(selected_id, str):
-                                selected_id = snapshot.selected_channel_id
-                            selected_index = next(
-                                index
-                                for index, channel in enumerate(snapshot.channels)
-                                if channel.channel_id == selected_id
-                            )
-                            next_channel = snapshot.channels[
-                                (selected_index + 1) % len(snapshot.channels)
-                            ]
-                            changes: dict[str, object] = {
-                                "selected_channel_id": next_channel.channel_id
-                            }
-                            effective_overwrite = projected.get(
-                                "overwrite_channel_id",
-                                snapshot.overwrite_channel_id,
-                            )
-                            if effective_overwrite is not None:
-                                changes["overwrite_channel_id"] = None
-                            submit_projected(
-                                GuiIntentKind.SELECT_CHANNEL,
-                                state_changes=changes,
-                                channel_id=next_channel.channel_id,
-                            )
+                            runtime.submit(GuiIntentKind.SELECT_NEXT_CHANNEL)
                         elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-                            state = str(
-                                projected.get(
-                                    "recording_state",
-                                    snapshot.recording_state,
-                                )
-                            )
-                            next_state = _project_recording_toggle(state, snapshot)
-                            changes: dict[str, object] = {
-                                "recording_state": next_state,
-                                "recording_armed": next_state != "IDLE",
-                            }
-                            if next_state == "IDLE" and (
-                                projected.get(
-                                    "overwrite_channel_id",
-                                    snapshot.overwrite_channel_id,
-                                )
-                                is not None
-                            ):
-                                changes["overwrite_channel_id"] = None
-                            submit_projected(
-                                GuiIntentKind.RECORDING_TOGGLE,
-                                state_changes=changes,
-                            )
+                            runtime.submit(GuiIntentKind.RECORDING_TOGGLE)
                         elif event.key == pygame.K_BACKSPACE:
-                            selected = projected.get(
-                                "selected_channel_id",
-                                snapshot.selected_channel_id,
-                            )
-                            if not isinstance(selected, str):
-                                selected = snapshot.selected_channel_id
-                            active_overwrite = (
-                                projected.get(
-                                    "overwrite_channel_id",
-                                    snapshot.overwrite_channel_id,
-                                )
-                                == selected
-                            )
-                            enable_overwrite = not active_overwrite
-                            changes: dict[str, object] = {
-                                "overwrite_channel_id": (
-                                    selected if enable_overwrite else None
-                                )
-                            }
-                            if enable_overwrite:
-                                was_armed = bool(
-                                    projected.get(
-                                        "recording_armed", snapshot.recording_armed
-                                    )
-                                )
-                                changes["recording_armed"] = True
-                                if not was_armed:
-                                    changes["recording_state"] = (
-                                        _project_recording_toggle("IDLE", snapshot)
-                                    )
-                            submit_projected(
-                                GuiIntentKind.OVERWRITE,
-                                state_changes=changes,
-                                channel_id=selected,
-                                value=enable_overwrite,
-                            )
+                            runtime.submit(GuiIntentKind.OVERWRITE_TOGGLE)
                         elif event.key == pygame.K_DELETE:
-                            selected = projected.get(
-                                "selected_channel_id",
-                                snapshot.selected_channel_id,
-                            )
-                            if not isinstance(selected, str):
-                                selected = snapshot.selected_channel_id
-                            submit_projected(
+                            runtime.submit(
                                 GuiIntentKind.CLEAR_TAPE,
-                                channel_id=selected,
+                                channel_id=snapshot.selected_channel_id,
                             )
                         elif event.key == pygame.K_d:
                             show_seconds = not show_seconds
                         elif event.key == pygame.K_m:
-                            selected = projected.get(
-                                "selected_channel_id",
-                                snapshot.selected_channel_id,
-                            )
-                            if not isinstance(selected, str):
-                                selected = snapshot.selected_channel_id
-                            is_muted = (
-                                projected.get(
-                                    "mute_channel_id",
-                                    snapshot.mute_channel_id,
-                                )
-                                == selected
-                            )
-                            new_mute = None if is_muted else selected
-                            changes: dict[str, object] = {
-                                "mute_channel_id": new_mute
-                            }
-                            submit_projected(
-                                GuiIntentKind.MUTE,
-                                state_changes=changes,
-                                channel_id=selected,
-                                value=new_mute is not None,
-                            )
+                            runtime.submit(GuiIntentKind.MUTE_TOGGLE)
                         elif event.key in (pygame.K_PLUS, pygame.K_KP_PLUS) or (
                             event.key == pygame.K_EQUALS
                             and pygame.key.get_mods() & pygame.KMOD_SHIFT

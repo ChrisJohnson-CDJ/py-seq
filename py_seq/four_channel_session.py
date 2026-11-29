@@ -184,8 +184,7 @@ class FourChannelSession:
         self._reset_reference_signature: tuple[int, int, int] | None = None
         self._last_automatic_reset_tick: int | None = None
         self._last_processed_beat_boundary_tick: int | None = None
-        self._muted_channel: int | None = None
-        self._mute_all = False
+        self._muted_channels: set[int] = set()
         self._transpose_offsets = [0] * CHANNEL_COUNT
 
     @property
@@ -277,19 +276,27 @@ class FourChannelSession:
         )
 
     @property
-    def muted_channel(self) -> int | None:
-        return self._muted_channel
+    def muted_channels(self) -> frozenset[int]:
+        return frozenset(self._muted_channels)
 
     @property
     def mute_all(self) -> bool:
-        return self._mute_all
+        return len(self._muted_channels) == CHANNEL_COUNT
 
-    def set_mute(self, channel: int | None, mute_all: bool = False) -> None:
-        if channel is not None:
-            channel = self._channel_index(channel)
-        self._muted_channel = channel
-        self._mute_all = mute_all
-        self.coordinator.set_mute(channel, mute_all)
+    def is_muted(self, channel: int) -> bool:
+        return self._channel_index(channel) in self._muted_channels
+
+    def set_mute(self, channel: int, muted: bool) -> None:
+        channel = self._channel_index(channel)
+        self.coordinator.set_mute(channel, muted)
+        if muted:
+            self._muted_channels.add(channel)
+        else:
+            self._muted_channels.discard(channel)
+
+    def set_mute_all(self, muted: bool) -> None:
+        self.coordinator.set_mute_all(muted)
+        self._muted_channels = set(range(CHANNEL_COUNT)) if muted else set()
 
     def transpose_offset(self, channel: int) -> int:
         """Get the transposition offset for a channel in semitones."""
