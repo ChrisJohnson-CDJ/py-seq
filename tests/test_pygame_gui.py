@@ -217,6 +217,13 @@ def test_gui_command_parser_maps_text_to_typed_intents():
     assert length.channel_id == selected_channel
     assert length.value == 1440
 
+    copy = parse_gui_command("copy 3", selected_channel_id=selected_channel)
+    assert copy.kind is GuiIntentKind.COPY_LOOP
+    assert copy.channel_id == selected_channel
+    assert copy.value == 2
+    with pytest.raises(ValueError, match="1 to 4"):
+        parse_gui_command("copy 5", selected_channel_id=selected_channel)
+
     midi_output = parse_gui_command("clock auto", selected_channel_id=selected_channel)
     assert midi_output.kind is GuiIntentKind.MIDI_OUTPUT
     assert midi_output.value == MidiOutputCommand("clock", "auto")

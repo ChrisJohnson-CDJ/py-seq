@@ -166,6 +166,20 @@ def parse_length_command(command: str) -> int:
     return length_ticks
 
 
+def parse_copy_command(command: str) -> int:
+    """Parse ``copy {1-4}`` and return the zero-based source channel."""
+    if not isinstance(command, str):
+        raise TypeError("command must be a string")
+    parts = command.strip().lower().split()
+    if parts:
+        parts[0] = resolve_keyword(parts[0], ("copy",))
+    if len(parts) != 2:
+        raise ValueError("use 'copy {1-4}' to copy that channel's loop to the focused channel")
+    if not parts[1].isdigit() or not 1 <= int(parts[1]) <= CHANNEL_COUNT:
+        raise ValueError("copy source must be a channel from 1 to 4")
+    return int(parts[1]) - 1
+
+
 def parse_bpm_command(command: str) -> float:
     if not isinstance(command, str):
         raise TypeError("command must be a string")
@@ -418,6 +432,7 @@ def parse_transpose_command(command: str) -> TransposeCommand:
 __all__ = [
     "parse_bpm_command",
     "parse_length_command",
+    "parse_copy_command",
     "parse_midi_output_command",
     "parse_musical_length",
     "RecordingSyncCommand",

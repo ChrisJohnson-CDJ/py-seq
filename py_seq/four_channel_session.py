@@ -14,7 +14,7 @@ from playback_coordinator import PlaybackChannel, PlaybackCoordinator
 from playback_scheduler import PlaybackScheduler
 from pre_processor import MidiVoicePreprocessor, VoiceEventType, adapt_mido_message
 from recorder import Recorder
-from tape import Tape
+from tape import IntervalInsert, Tape
 
 TICKS_PER_BEAT = 960
 CHANNEL_COUNT = 4
@@ -177,6 +177,7 @@ class FourChannelSession:
         self._pending_boundary_tick: int | None = None
         self._pending_reference_signature: tuple[int, int] | None = None
         self._position_origin_tick = 0
+        self._deferred_resumes: dict[int, int] = {}
         self._reset_mode = ResetMode.OFF
         self._reset_interval_ticks: int | None = None
         self._next_reset_tick: int | None = None
@@ -351,6 +352,23 @@ class FourChannelSession:
         tick = _validate_tick(tick)
         if tick < self.current_tick:
             raise ValueError("tick must be nondecreasing")
+        while self._deferred_resumes:
+            channel, resume_tick = min(
+                self._deferred_resumes.items(), key=lambda item: item[1]
+            )
+            if resume_tick > tick:
+                break
+            self._advance_playback_to(resume_tick, on_reset=on_reset)
+            del self._deferred_resumes[channel]
+            self.coordinator.resume_playback(channel, resume_tick)
+        self._advance_playback_to(tick, on_reset=on_reset)
+
+    def _advance_playback_to(
+        self,
+        tick: int,
+        *,
+        on_reset: Callable[[int], None] | None,
+    ) -> None:
         self._process_boundaries(
             tick, inclusive=True, on_reset=on_reset
         )
@@ -544,6 +562,7 @@ class FourChannelSession:
     def toggle_transport(self) -> None:
         if self.transport_running:
             self.advance(self.current_tick)
+            self._deferred_resumes.clear()
             try:
                 self.coordinator.stop(self.current_tick)
             finally:
@@ -960,6 +979,95 @@ class FourChannelSession:
             channel, self.current_tick, self.current_tick
         )
 
+    def copy_loop(
+        self, source_channel: int, destination_channel: int | None = None
+    ) -> None:
+        """Replace a channel's loop with a copy of another channel's loop.
+
+        The destination adopts the source's length, phase origin, and transpose
+        offset. If transport is running and the copied timeline is mid-note, the
+        destination stays silent until the next note start.
+        """
+        source = self._channel_index(source_channel)
+        if destination_channel is None:
+            destination_channel = self.active_channel
+        destination = self._channel_index(destination_channel)
+        if source == destination:
+            raise ValueError("source and destination channels must differ")
+        self._require_copy_idle(source, destination)
+
+        tick = self.current_tick
+        origin = self.phase_origin_tick(source)
+        snapshot = self.tapes[source].snapshot()
+        gesture_base = max(
+            (interval.gesture_id for tape in self.tapes for interval in tape.intervals()),
+            default=0,
+        )
+        if self.schedulers[destination].running:
+            self.coordinator.suspend_playback(destination, tick)
+        self._deferred_resumes.pop(destination, None)
+
+        destination_tape = self.tapes[destination]
+        destination_tape.clear()
+        destination_tape.set_empty_length_ticks(snapshot.length_ticks)
+        gesture_ids: dict[int, int] = {}
+        for interval in snapshot.intervals:
+            if interval.gesture_id not in gesture_ids:
+                gesture_ids[interval.gesture_id] = gesture_base + len(gesture_ids) + 1
+            destination_tape.insert(
+                IntervalInsert(
+                    interval.start,
+                    interval.duration,
+                    interval.pitch,
+                    interval.velocity,
+                    gesture_ids[interval.gesture_id],
+                )
+            )
+        self.coordinator.set_phase_origin(destination, tick, origin)
+        self.set_transpose_offset(destination, self.transpose_offset(source))
+
+        if self._reset_mode is ResetMode.LOOP:
+            self._validate_reset_reference()
+        if self.transport_running:
+            delay = self._ticks_until_note_start(destination, tick - origin)
+            if delay == 0:
+                self.coordinator.resume_playback(destination, tick)
+            else:
+                self._deferred_resumes[destination] = tick + delay
+
+    def _require_copy_idle(self, source: int, destination: int) -> None:
+        pair = (source, destination)
+        if self._recording_state is not RecordingState.IDLE and (
+            self._recording_channel in pair or self._reference_channel in pair
+        ):
+            raise RuntimeError("cannot copy a loop during a pending or active recording")
+        for channel in pair:
+            recorder = self.recorders[channel]
+            if (
+                self._definition_channel == channel
+                or recorder.record_armed
+                or recorder.pending_segment is not None
+            ):
+                raise RuntimeError(
+                    "cannot copy a loop while its channel is armed or recording"
+                )
+
+    def _ticks_until_note_start(self, channel: int, position: int) -> int:
+        """Return 0 if a note can start at ``position``, else ticks until the next start."""
+        tape = self.tapes[channel]
+        length = tape.length_ticks
+        if length == 0:
+            return 0
+        position %= length
+        active = tape.at(position)
+        if active is None or (position - active.start) % length == 0:
+            return 0
+        return min(
+            (interval.start - position) % length
+            for interval in tape.intervals()
+            if (interval.start - position) % length
+        )
+
     def set_loop_length(self, channel: int, length_ticks: int) -> None:
         channel = self._channel_index(channel)
         length_ticks = _validate_tick(length_ticks)
@@ -1087,6 +1195,7 @@ class FourChannelSession:
 
     def close(self) -> None:
         errors: list[Exception] = []
+        self._deferred_resumes.clear()
         if self.transport_running:
             try:
                 self.coordinator.stop(self.current_tick)

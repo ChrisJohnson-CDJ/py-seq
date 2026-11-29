@@ -27,6 +27,7 @@ from .recording_commands import (
     MidiOutputCommand,
     parse_bpm_command,
     parse_length_command,
+    parse_copy_command,
     parse_midi_output_command,
     parse_midi_config_command,
     parse_recording_sync_command,
@@ -71,6 +72,7 @@ _COMMAND_HISTORY_LIMIT = 50
 _GUI_COMMAND_KEYWORDS = (
     "reset",
     "length",
+    "copy",
     "start",
     "stop",
     "reference",
@@ -253,6 +255,12 @@ def parse_gui_command(
             GuiIntentKind.LOOP_LENGTH,
             selected_channel_id,
             parse_length_command(command),
+        )
+    if command_word == "copy":
+        return ParsedGuiCommand(
+            GuiIntentKind.COPY_LOOP,
+            selected_channel_id,
+            parse_copy_command(command),
         )
     if command_word in ("start", "stop", "reference"):
         return ParsedGuiCommand(

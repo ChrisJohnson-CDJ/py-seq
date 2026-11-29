@@ -2319,3 +2319,66 @@ def test_transpose_offset_validation():
         session.adjust_transpose_offset(0, 3.5)
 
     session.close()
+
+
+def _note_ons(sink: CollectingMidiSink) -> list[int]:
+    return [message.note for message in sink.messages if message.type == "note_on"]
+
+
+def test_copy_loop_copies_length_notes_origin_and_transpose():
+    session, _ = make_session((960, 480, 960, 960))
+    session.tape(1).insert(IntervalInsert(0, 240, 60, 90, 1))
+    session.tape(1).insert(IntervalInsert(240, 120, 64, 70, 2))
+    session.advance(300)
+    session.coordinator.set_phase_origin(1, 300, 200)
+    session.set_transpose_offset(1, 3)
+
+    session.copy_loop(1, 0)
+
+    destination = session.tape(0)
+    assert destination.length_ticks == 480
+    assert [
+        (i.start, i.duration, i.pitch, i.velocity) for i in destination.intervals()
+    ] == [(0, 240, 60, 90), (240, 120, 64, 70)]
+    assert {i.gesture_id for i in destination.intervals()}.isdisjoint({1, 2})
+    assert session.phase_origin_tick(0) == session.phase_origin_tick(1) == 200
+    assert session.transpose_offset(0) == 3
+    assert [i.gesture_id for i in session.tape(1).intervals()] == [1, 2]
+    session.close()
+
+
+def test_copy_loop_rejects_same_channel_and_busy_recording():
+    session, _ = make_session()
+    with pytest.raises(ValueError):
+        session.copy_loop(0, 0)
+    session.set_recording_armed(True)
+    with pytest.raises(RuntimeError):
+        session.copy_loop(1, 0)
+    session.set_recording_armed(False)
+    session.close()
+
+
+def test_copy_loop_from_empty_source_clears_destination():
+    session, _ = make_session((960, 480, 960, 960))
+    session.tape(0).insert(IntervalInsert(0, 100, 60, 90, 1))
+
+    session.copy_loop(1, 0)
+
+    assert session.tape(0).intervals() == ()
+    assert session.tape(0).length_ticks == 480
+    session.close()
+
+
+def test_copy_loop_mid_note_while_running_waits_for_next_note_start():
+    session, sinks = make_session((960, 960, 960, 960))
+    session.tape(1).insert(IntervalInsert(0, 480, 64, 80, 1))
+    session.toggle_transport()
+    session.advance(100)
+
+    session.copy_loop(1, 0)
+    session.advance(959)
+    assert _note_ons(sinks[0]) == []
+
+    session.advance(960)
+    assert _note_ons(sinks[0]) == [64]
+    session.close()

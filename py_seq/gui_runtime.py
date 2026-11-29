@@ -36,6 +36,7 @@ from .recording_commands import (
     TransposeCommand,
     parse_bpm_command,
     parse_length_command,
+    parse_copy_command,
     parse_midi_output_command,
     parse_midi_config_command,
     parse_recording_sync_command,
@@ -129,6 +130,7 @@ class GuiIntentKind(Enum):
     RESET = auto()
     RESET_CONFIG = auto()
     LOOP_LENGTH = auto()
+    COPY_LOOP = auto()
     BPM_CHANGE = auto()
     OVERWRITE = auto()
     CLEAR_TAPE = auto()
@@ -908,6 +910,12 @@ class FourChannelGuiRuntime:
                 length_ticks,
             )
             return
+        if intent.kind is GuiIntentKind.COPY_LOOP:
+            self.session.copy_loop(
+                intent.value,
+                self._channel_index(intent.channel_id),
+            )
+            return
         if intent.kind is GuiIntentKind.SESSION_SAVE:
             if isinstance(intent.value, str):
                 command = parse_session_command(f"session save {intent.value}")
@@ -1353,6 +1361,9 @@ class FourChannelGuiRuntime:
                 self._channel_index(intent.channel_id)
             ].length_ticks
             return f"Loop length set to {length} ticks"
+        if intent.kind is GuiIntentKind.COPY_LOOP:
+            source = intent.value + 1
+            return f"Copied loop {source} to {intent.channel_id}"
         if intent.kind is GuiIntentKind.OVERWRITE:
             return "Overwrite enabled" if intent.value else "Overwrite disabled"
         if intent.kind is GuiIntentKind.CLEAR_TAPE:
@@ -1408,6 +1419,7 @@ class FourChannelGuiRuntime:
             GuiIntentKind.PROGRAM,
             GuiIntentKind.BANK_PROGRAM,
             GuiIntentKind.LOOP_LENGTH,
+            GuiIntentKind.COPY_LOOP,
         ) and intent.channel_id is None:
             raise ValueError(f"{intent.kind.name} requires a channel ID")
         if intent.kind in (
@@ -1474,6 +1486,12 @@ class FourChannelGuiRuntime:
             )
         ):
             raise TypeError("LOOP_LENGTH requires text or a parsed value")
+        if intent.kind is GuiIntentKind.COPY_LOOP and (
+            isinstance(intent.value, bool)
+            or not isinstance(intent.value, int)
+            or not 0 <= intent.value < len(_CHANNEL_IDS)
+        ):
+            raise ValueError("COPY_LOOP requires a source channel index")
         if intent.kind in (GuiIntentKind.PROGRAM, GuiIntentKind.BANK_PROGRAM):
             if isinstance(intent.value, bool) or not isinstance(intent.value, int):
                 raise TypeError(f"{intent.kind.name} requires an integer value")

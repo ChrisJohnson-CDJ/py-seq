@@ -67,6 +67,7 @@ numbers, or MIDI device names.
 | `pNNN` | Send a program change, from `000` to `127` |
 | `pBBB:PPP` | Send bank MSB and program, each from `000` to `127` |
 | `length {beats\|m/n\|beats+m/n}` | Set the selected empty channel's loop length |
+| `copy {1-4}` | Overwrite the selected channel's loop with another channel's length, notes, phase origin, and transpose |
 | `bpm {value}` or `tempo {value}` | Set playback tempo in beats per minute |
 | `start immediate` | Begin recording as soon as armed |
 | `start beat` | Begin at the next eligible beat boundary from the current origin |
@@ -265,6 +266,19 @@ It requires stopped transport, an empty selected channel, and no active or
 pending recording on that channel. It keeps that channel's phase origin and does
 not reset musical position or change other channels. Resizing a loop that
 contains notes is not supported.
+
+### Copy loop
+
+`copy {1-4}` run on a focused channel overwrites that channel's loop with the
+source channel's length and notes. The destination adopts the source's phase
+origin and transpose offset, and new gesture IDs are assigned to the copied
+notes. It works while transport is running or stopped. Copying is rejected when
+the source or destination channel is armed or has a pending or active recording,
+and when the source equals the destination. Copying from an empty channel clears
+the destination. The copy is not undoable.
+
+If transport is running and the source is in the middle of a note, the
+destination stays silent until the next note start in the copied timeline.
 
 ### Tempo
 
