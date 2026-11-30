@@ -222,7 +222,7 @@ def parse_program_command(command: str) -> ParsedProgramCommand:
 
 
 def _is_quit_command(command: str) -> bool:
-    return command.strip().lower() == "quit"
+    return command.strip().lower() in ("q", "quit")
 
 
 def parse_gui_command(
@@ -1044,7 +1044,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                         elif event.key == pygame.K_DOWN:
                             command_text = command_history.next(command_text)
                         elif event.key == pygame.K_BACKSPACE:
-                            command_text = command_text[:-1]
+                            command_text = re.sub(r"\S+\s*$|\s+$", "", command_text)
                         elif event.key == pygame.K_TAB:
                             try:
                                 command_text, completion_error = midi_completion.complete(

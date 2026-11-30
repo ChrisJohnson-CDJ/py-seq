@@ -40,8 +40,8 @@ leaves the selection unchanged. Skip settings last for the application session.
 
 ## Commands
 
-Press **Esc**, type a command, and press **Enter**. Type `quit` to shut down
-from the keyboard.
+Press **Esc**, type a command, and press **Enter**. Enter `q` or `quit` to shut
+down from the keyboard; `q` alone outside command entry does nothing.
 
 Examples:
 
@@ -58,6 +58,10 @@ recent commands, skips consecutive duplicates, and restores the current draft
 when you move past the newest entry. Recalled commands can be edited without
 changing saved entries. Rejected commands are not added, and history is cleared
 when the application restarts.
+
+In command entry, **Backspace** removes the last whitespace-delimited token and
+any trailing spaces, leaving the preceding separator in place for replacement.
+This also applies to recalled commands and words in MIDI device names or labels.
 
 ### Keyword prefixes
 
@@ -77,7 +81,7 @@ numbers, or MIDI device names.
 
 | Command | Action |
 | --- | --- |
-| `quit` | Shut down the host and release MIDI resources |
+| `q` or `quit` | Shut down the host and release MIDI resources |
 | `pNNN` | Send a program change, from `000` to `127` |
 | `pBBB:PPP` | Send bank MSB and program, each from `000` to `127` |
 | `length {beats\|m/n\|beats+m/n}` | Set the selected empty channel's loop length |

@@ -48,6 +48,7 @@ from py_seq.recording_commands import (
     MidiOutputCommand,
     RecordingSyncCommand,
     ResetCommand,
+    TransposeCommand,
     parse_bpm_command,
     parse_length_command,
     parse_midi_output_command,
@@ -196,6 +197,7 @@ def test_gui_command_rejects_bare_transpose_arming_text():
 
     offset = parse_gui_command("+3", selected_channel_id="channel-1")
     assert offset.kind is GuiIntentKind.TRANSPOSE
+    assert isinstance(offset.value, TransposeCommand)
     assert offset.value.offset == 3
 
 
@@ -251,12 +253,12 @@ def test_gui_command_parser_maps_text_to_typed_intents():
         parse_gui_command("st beat", selected_channel_id=selected_channel)
 
 
-@pytest.mark.parametrize("command", ["quit", " QUIT ", "Quit"])
+@pytest.mark.parametrize("command", ["quit", " QUIT ", "Quit", "q", " Q "])
 def test_quit_command_requires_the_exact_command(command):
     assert _is_quit_command(command)
 
 
-@pytest.mark.parametrize("command", ["q", "quit now", "quitter"])
+@pytest.mark.parametrize("command", ["qu", "q now", "quit now", "quitter"])
 def test_quit_command_does_not_match_shortcuts_or_extra_arguments(command):
     assert not _is_quit_command(command)
 
