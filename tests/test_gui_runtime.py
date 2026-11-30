@@ -150,6 +150,58 @@ def test_transport_toggle_and_next_channel_resolve_against_host_state():
     runtime.close()
 
 
+def test_skip_commands_control_tab_navigation():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+
+    def apply_command(text):
+        parsed = parse_gui_command(text, selected_channel_id="channel-1")
+        runtime._apply_intent(
+            GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value), 0
+        )
+
+    def tab():
+        runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.SELECT_NEXT_CHANNEL), 0)
+        return session.active_channel + 1
+
+    apply_command("skip 1")
+    apply_command("skip 1")
+    apply_command("skip 3")
+    assert [tab(), tab(), tab(), tab()] == [2, 4, 2, 4]
+    apply_command("skip 2")
+    assert tab() == 4
+    apply_command("skip 4")
+    assert tab() == 4
+    apply_command("skip none")
+    assert [tab(), tab(), tab(), tab()] == [1, 2, 3, 4]
+    runtime.close()
+
+
+@pytest.mark.parametrize(
+    "command", ["skip", "skip 0", "skip 5", "skip -1", "skip all", "skip none extra"]
+)
+def test_skip_command_rejects_invalid_arguments(command):
+    with pytest.raises(ValueError):
+        parse_gui_command(command, selected_channel_id="channel-1")
+
+
+def test_skip_and_tab_commands_are_processed_in_queue_order():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    for request_id, text in enumerate(("skip 2", "skip 3"), start=1):
+        parsed = parse_gui_command(text, selected_channel_id="channel-1")
+        runtime._commands.put_nowait(
+            GuiIntent(request_id, 0, parsed.kind, parsed.channel_id, parsed.value)
+        )
+    runtime._commands.put_nowait(GuiIntent(3, 0, GuiIntentKind.SELECT_NEXT_CHANNEL))
+
+    runtime._process_pending()
+
+    assert session.active_channel == 3
+    assert [item.kind for item in runtime.drain_notifications()].count("command_applied") == 3
+    runtime.close()
+
+
 def test_command_backlog_is_processed_before_later_midi_start():
     now = [0]
     session, _ = make_session()

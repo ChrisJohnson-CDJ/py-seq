@@ -10,7 +10,7 @@ GUI redraws do not control transport or recording.
 | Key | Action |
 | --- | --- |
 | Space | Start or stop the transport |
-| Tab | Select the next channel |
+| Tab | Select the next channel not excluded by `skip` |
 | Enter | Arm recording, cancel a waiting start, stop recording, or cancel a pending stop |
 | Backspace | Toggle overwrite for the selected channel; enabling overwrite also arms recording |
 | Delete | Clear the selected channel's tape |
@@ -33,6 +33,10 @@ with "selected channel changed before command was applied" rather than
 retargeting it. Mute is tracked per channel. Pressing M toggles only the selected
 channel, so after `mute all` pressing M unmutes that channel and leaves the others
 muted.
+
+The `skip` command affects Tab navigation only. Skipping the selected channel
+does not immediately change the selection. If every channel is skipped, Tab
+leaves the selection unchanged. Skip settings last for the application session.
 
 ## Commands
 
@@ -106,6 +110,8 @@ numbers, or MIDI device names.
 | `midi label clear` | Clear the selected loop's display label |
 | `mute all` | Mute all channels; output is suppressed but recording and playback continue internally |
 | `mute off` | Unmute all channels |
+| `skip {1-4}` | Exclude that channel from Tab navigation; repeating the command has no further effect |
+| `skip none` | Include all channels in Tab navigation again |
 | `+N` | Transpose the selected channel up by N semitones (relative to its current offset) |
 | `-N` | Transpose the selected channel down by N semitones (relative to its current offset) |
 | `+0` or `-0` | Reset the selected channel's transposition to zero |

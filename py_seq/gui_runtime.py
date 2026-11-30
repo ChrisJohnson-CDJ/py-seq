@@ -127,6 +127,7 @@ class GuiIntentKind(Enum):
     TRANSPORT_TOGGLE = auto()
     SELECT_CHANNEL = auto()
     SELECT_NEXT_CHANNEL = auto()
+    SKIP_CHANNEL = auto()
     OVERWRITE_TOGGLE = auto()
     MUTE_TOGGLE = auto()
     RECORDING_ARM = auto()
@@ -334,6 +335,7 @@ class FourChannelGuiRuntime:
         self._notification_overflow_count = 0
         self._request_id = 0
         self._last_processed_request_id = 0
+        self._skipped_channels: set[int] = set()
         self._revision = 0
         self._tape_revisions = [tape.revision for tape in session.tapes]
         self._intervals = tuple(tape.intervals() for tape in session.tapes)
@@ -1034,9 +1036,25 @@ class FourChannelGuiRuntime:
             return
 
         if intent.kind is GuiIntentKind.SELECT_NEXT_CHANNEL:
-            self._select_channel(
-                (self.session.active_channel + 1) % CHANNEL_COUNT, tick
-            )
+            for offset in range(1, CHANNEL_COUNT + 1):
+                index = (self.session.active_channel + offset) % CHANNEL_COUNT
+                if index not in self._skipped_channels:
+                    if index != self.session.active_channel:
+                        self._select_channel(index, tick)
+                    break
+            return
+        if intent.kind is GuiIntentKind.SKIP_CHANNEL:
+            value = intent.value
+            if value is None:
+                self._skipped_channels.clear()
+            elif (
+                isinstance(value, int)
+                and not isinstance(value, bool)
+                and 0 <= value < CHANNEL_COUNT
+            ):
+                self._skipped_channels.add(value)
+            else:
+                raise ValueError("skip channel must be from 1 to 4 or none")
             return
         if intent.kind is GuiIntentKind.OVERWRITE_TOGGLE:
             self._set_overwrite(not self._is_overwrite_armed())
@@ -1394,6 +1412,12 @@ class FourChannelGuiRuntime:
             )
         if intent.kind in (GuiIntentKind.SELECT_CHANNEL, GuiIntentKind.SELECT_NEXT_CHANNEL):
             return f"Selected channel {_CHANNEL_IDS[self.session.active_channel]}"
+        if intent.kind is GuiIntentKind.SKIP_CHANNEL:
+            if intent.value is None:
+                return "Channel skips cleared"
+            if not isinstance(intent.value, int) or isinstance(intent.value, bool):
+                raise RuntimeError("validated skip intent has no channel number")
+            return f"Skipping channel {intent.value + 1}"
         if intent.kind is GuiIntentKind.OVERWRITE_TOGGLE:
             return "Overwrite enabled" if self._is_overwrite_armed() else "Overwrite disabled"
         if intent.kind is GuiIntentKind.MUTE_TOGGLE:

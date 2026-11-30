@@ -85,6 +85,7 @@ _GUI_COMMAND_KEYWORDS = (
     "tempo",
     "midi",
     "mute",
+    "skip",
 )
 _RECORDING_MODE_LABELS = {
     "IMMEDIATE": "NOW",
@@ -300,6 +301,16 @@ def parse_gui_command(
             GuiIntentKind.MUTE,
             value=mute_cmd.mute_all,
         )
+    if command_word == "skip":
+        parts = command_stripped.lower().split()
+        if len(parts) != 2:
+            raise GuiCommandError("use 'skip {1-4|none}'")
+        if parts[1] in tuple(str(index) for index in range(1, CHANNEL_COUNT + 1)):
+            value = int(parts[1]) - 1
+        else:
+            resolve_keyword(parts[1], ("none",))
+            value = None
+        return ParsedGuiCommand(GuiIntentKind.SKIP_CHANNEL, value=value)
 
     if is_transpose_command:
         transpose_cmd = parse_transpose_command(command_stripped)
