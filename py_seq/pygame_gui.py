@@ -23,6 +23,14 @@ from .four_channel_session import (
     MidiRoute,
 )
 from .recording_commands import (
+    MIDI_CONFIG_TARGETS,
+    MIDI_LABEL_CLEAR,
+    MIDI_OUTPUT_MODES,
+    MUTE_TARGETS,
+    RECORDING_CYCLE_KEYWORDS,
+    RECORDING_START_MODES,
+    RECORDING_STOP_MODES,
+    RESET_MODES,
     MidiConfigCommand,
     MidiOutputCommand,
     parse_bpm_command,
@@ -71,6 +79,7 @@ CHANNEL_COLORS = (
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 _PROGRAM_COMMAND = re.compile(r"[pP](\d{3})(?::(\d{3}))?\Z")
 _COMMAND_HISTORY_LIMIT = 50
+_SKIP_KEYWORDS = ("none",)
 _GUI_COMMAND_KEYWORDS = (
     "reset",
     "length",
@@ -172,41 +181,106 @@ class CommandHistory:
         return self._draft
 
 
-class MidiDeviceCompletion:
+class CommandCompletion:
     def __init__(self) -> None:
-        self._last = ""
-        self._names: list[str] = []
+        self._base: str | None = None
+        self._candidates: list[str] = []
         self._index = -1
+        self.preview: str | None = None
 
-    def complete(self, text: str) -> tuple[str, str | None]:
-        match = re.fullmatch(r"\s*(\S+)\s+(\S+)\s+(\d+)(?:\s+.*)?", text)
-        if match is None:
-            return text, None
-        try:
-            keyword = resolve_keyword(
-                match.group(1).lower(),
-                _GUI_COMMAND_KEYWORDS,
-            )
-            if keyword != "midi":
-                return text, None
-            target = resolve_keyword(match.group(2).lower(), ("in", "out", "label"))
-        except ValueError:
-            return text, None
-        if target not in ("in", "out") or not 1 <= int(match.group(3)) <= 16:
-            return text, None
-        if text != self._last:
-            self._names = _get_port_names(
-                "get_input_names" if target == "in" else "get_output_names"
-            )
-            self._index = -1
-        if not self._names:
-            return text, f"No MIDI {target} devices available"
-        self._index = (self._index + 1) % len(self._names)
-        self._last = (
-            f"{match.group(1)} {match.group(2)} {match.group(3)} "
-            f"{self._names[self._index]}"
-        )
-        return self._last, None
+    def cancel(self) -> None:
+        self._base = None
+        self._candidates = []
+        self._index = -1
+        self.preview = None
+
+    def complete(self, text: str) -> tuple[str | None, str | None]:
+        if self._base != text:
+            self.cancel()
+            self._base = text
+            self._candidates, error = self._find_candidates(text)
+            if error:
+                self.cancel()
+                return None, error
+        if not self._candidates:
+            return None, None
+        self._index = (self._index + 1) % len(self._candidates)
+        self.preview = self._candidates[self._index]
+        return self.preview, None
+
+    @staticmethod
+    def _find_candidates(text: str) -> tuple[list[str], str | None]:
+        if not text.strip():
+            return [], None
+
+        device = re.fullmatch(r"(\s*(\S+)\s+(\S+)\s+(\d+))(?:\s+.*)?", text)
+        if device:
+            channel = device.group(4).lstrip("0")
+            try:
+                command = resolve_keyword(device.group(2).lower(), _GUI_COMMAND_KEYWORDS)
+                target = resolve_keyword(device.group(3).lower(), MIDI_CONFIG_TARGETS)
+            except ValueError:
+                command, target = "", ""
+            if (
+                command == "midi"
+                and target in ("in", "out")
+                and channel.isascii()
+                and 0 < len(channel) <= 2
+                and int(channel) <= 16
+            ):
+                try:
+                    names = _get_port_names(
+                        "get_input_names" if target == "in" else "get_output_names"
+                    )
+                except Exception as error:
+                    return [], f"MIDI discovery failed: {error}"
+                if not names:
+                    return [], f"No MIDI {target} devices available"
+                return [f"{device.group(1)} {name}" for name in names], None
+
+        match = re.search(r"\S+$", text)
+        prefix = text[:match.start()] if match else text
+        token = match.group().lower() if match else ""
+        context = prefix.split()
+        if not context:
+            keywords = (*_GUI_COMMAND_KEYWORDS, "quit")
+        else:
+            try:
+                command = resolve_keyword(context[0].lower(), _GUI_COMMAND_KEYWORDS)
+                if len(context) == 1:
+                    keywords = {
+                        "midi": MIDI_CONFIG_TARGETS,
+                        "reset": RESET_MODES,
+                        "start": RECORDING_START_MODES,
+                        "stop": RECORDING_STOP_MODES,
+                        "transport": MIDI_OUTPUT_MODES,
+                        "clock": MIDI_OUTPUT_MODES,
+                        "mute": MUTE_TARGETS,
+                        "skip": _SKIP_KEYWORDS,
+                    }.get(command, ())
+                elif len(context) == 2 and command == "midi":
+                    target = resolve_keyword(context[1].lower(), MIDI_CONFIG_TARGETS)
+                    keywords = (MIDI_LABEL_CLEAR,) if target == "label" else ()
+                elif command == "stop" and len(context) in (2, 3):
+                    mode = resolve_keyword(context[1].lower(), RECORDING_STOP_MODES)
+                    count_valid = (
+                        len(context) == 2
+                        or (
+                            context[2].isascii()
+                            and context[2].isdigit()
+                            and bool(context[2].lstrip("0"))
+                        )
+                    )
+                    keywords = (
+                        RECORDING_CYCLE_KEYWORDS if mode == "gesture" and count_valid else ()
+                    )
+                else:
+                    keywords = ()
+            except ValueError:
+                keywords = ()
+        return [
+            f"{prefix}{keyword}" for keyword in keywords if keyword.startswith(token)
+        ], None
 
 
 def parse_program_command(command: str) -> ParsedProgramCommand:
@@ -308,7 +382,7 @@ def parse_gui_command(
         if parts[1] in tuple(str(index) for index in range(1, CHANNEL_COUNT + 1)):
             value = int(parts[1]) - 1
         else:
-            resolve_keyword(parts[1], ("none",))
+            resolve_keyword(parts[1], _SKIP_KEYWORDS)
             value = None
         return ParsedGuiCommand(GuiIntentKind.SKIP_CHANNEL, value=value)
 
@@ -336,6 +410,15 @@ def parse_gui_command(
         parsed.program,
         parsed.bank_msb,
     )
+
+def _is_complete_command(command: str, selected_channel_id: str) -> bool:
+    if _is_quit_command(command):
+        return True
+    try:
+        parse_gui_command(command, selected_channel_id=selected_channel_id)
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def interpolated_position_beats(snapshot: GuiSnapshot, now_ns: int) -> float:
@@ -737,6 +820,7 @@ def _draw_ui(
     command_text: str,
     status_text: str,
     recent_occurrences: set[tuple[str, int, int]],
+    completion_preview: str | None = None,
 ) -> None:
     width, height = screen.get_size()
     screen.fill(BACKGROUND)
@@ -901,13 +985,25 @@ def _draw_ui(
         SECONDARY,
         (20, footer_y),
     )
-    _draw_text(
-        screen,
-        _truncate_text(status, fonts["small_bold"], width - 40),
-        fonts["small_bold"],
-        PRIMARY,
-        (20, footer_y + 17),
-    )
+    font = fonts["small_bold"]
+    available_width = width - 40
+    if command_mode and completion_preview is not None:
+        typed = _truncate_text(status, font, max(0, available_width // 2))
+        preview = _truncate_text(
+            f"  [Tab: {completion_preview}]", font, available_width - font.size(typed)[0]
+        )
+        _draw_text(screen, typed, font, PRIMARY, (20, footer_y + 17))
+        _draw_text(
+            screen, preview, font, SECONDARY, (20 + font.size(typed)[0], footer_y + 17)
+        )
+    else:
+        _draw_text(
+            screen,
+            _truncate_text(status, font, available_width),
+            font,
+            PRIMARY,
+            (20, footer_y + 17),
+        )
 
 
 def _truncate_text(text, font, available_width: int) -> str:
@@ -971,7 +1067,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
         command_mode = False
         command_text = ""
         command_history = CommandHistory()
-        midi_completion = MidiDeviceCompletion()
+        completion = CommandCompletion()
         show_seconds = False
         closing = False
         status_text = "Ready"
@@ -1034,31 +1130,39 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                 elif event.type == pygame.KEYDOWN:
                     if command_mode:
                         if event.key == pygame.K_ESCAPE:
+                            completion.cancel()
                             command_mode = False
                             command_text = ""
                             command_history.reset_navigation()
                             status_text = "Command cancelled"
                             status_until = time.monotonic() + 2
                         elif event.key == pygame.K_UP:
+                            completion.cancel()
                             command_text = command_history.previous(command_text)
                         elif event.key == pygame.K_DOWN:
+                            completion.cancel()
                             command_text = command_history.next(command_text)
                         elif event.key == pygame.K_BACKSPACE:
+                            completion.cancel()
                             command_text = re.sub(r"\S+\s*$|\s+$", "", command_text)
                         elif event.key == pygame.K_TAB:
-                            try:
-                                command_text, completion_error = midi_completion.complete(
-                                    command_text
-                                )
-                                if completion_error:
-                                    status_text = completion_error
-                                    status_until = time.monotonic() + 5
-                                    status_severity = "error"
-                            except Exception as error:
-                                status_text = f"MIDI discovery failed: {error}"
+                            _, completion_error = completion.complete(command_text)
+                            if completion_error:
+                                status_text = completion_error
                                 status_until = time.monotonic() + 5
                                 status_severity = "error"
+                        elif event.key == pygame.K_LEFT:
+                            completion.cancel()
+                        elif event.key == pygame.K_RIGHT:
+                            if completion.preview is not None:
+                                command_text = completion.preview + " "
+                                completion.cancel()
                         elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                            if completion.preview is not None and _is_complete_command(
+                                completion.preview, snapshot.selected_channel_id
+                            ):
+                                command_text = completion.preview
+                            completion.cancel()
                             if _is_quit_command(command_text):
                                 closing = True
                             else:
@@ -1094,6 +1198,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                         else:
                             character = getattr(event, "unicode", "")
                             if character.isascii() and character.isprintable():
+                                completion.cancel()
                                 command_text += character
                         continue
 
@@ -1110,7 +1215,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                 command_mode = True
                                 command_text = ""
                                 command_history.reset_navigation()
-                                midi_completion = MidiDeviceCompletion()
+                                completion.cancel()
                         elif event.key == pygame.K_r:
                             runtime.submit(GuiIntentKind.RESET)
                         elif event.key == pygame.K_SPACE:
@@ -1185,6 +1290,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                 command_text,
                 status_text,
                 recent_occurrences,
+                completion.preview,
             )
             if status_severity == "error":
                 pygame.display.set_caption(f"PY-SEQ - {status_text[:80]}")

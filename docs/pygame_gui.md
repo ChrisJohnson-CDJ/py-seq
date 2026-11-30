@@ -52,6 +52,8 @@ stop after 4
 +3
 ```
 
+### Editing and history
+
 While entering a command, **Up** and **Down** browse commands successfully
 applied during the current application session. The history keeps the 50 most
 recent commands, skips consecutive duplicates, and restores the current draft
@@ -62,6 +64,18 @@ when the application restarts.
 In command entry, **Backspace** removes the last whitespace-delimited token and
 any trailing spaces, leaving the preceding separator in place for replacement.
 This also applies to recalled commands and words in MIDI device names or labels.
+
+### Completion
+
+**Tab** previews matching keywords for the current command position; repeated
+presses cycle through matches. After a command word, Tab also suggests keywords
+for an empty token (for example, `midi `). It does nothing at an empty prompt.
+**Right Arrow** accepts the preview and adds a space; **Left Arrow** cancels it
+without changing the typed text. Typing, Backspace, or history navigation also
+discards the preview. **Enter** accepts and submits a preview that forms a
+complete command; otherwise it submits the typed text. For example, Tab after
+`midi label cl` previews `midi label clear`, which Enter submits to clear the
+label. Cancel the preview to keep `cl` as literal label text.
 
 ### Keyword prefixes
 
@@ -120,16 +134,18 @@ numbers, or MIDI device names.
 | `-N` | Transpose the selected channel down by N semitones (relative to its current offset) |
 | `+0` or `-0` | Reset the selected channel's transposition to zero |
 
+## Command details
+
 ### MIDI devices and configuration
 
 MIDI command channels are numbered 1–16 and are independent of loop selection.
 Device names are exact Mido names and may contain spaces. Command keywords
 accept unique prefixes; device names and label text are literal. In command
-entry, after `midi in 1` or `midi out 3`, Tab cycles through discovered input
-or output devices respectively, wrapping around. Enter applies the displayed
-device and Esc cancels. If no devices are available, the entry is unchanged
-and an error is displayed. Outside command entry, Tab still selects the next
-loop.
+entry, after `midi in 1` or `midi out 3`, Tab previews discovered input or
+output devices respectively, cycling through the names. Enter applies the
+previewed device; Left Arrow cancels the preview and Esc cancels the prompt. If
+no devices are available, the entry is unchanged and an error is displayed.
+Outside command entry, Tab still selects the next loop.
 
 MIDI configuration is saved automatically to
 `$XDG_CONFIG_HOME/py-seq/midi.json`, or `~/.config/py-seq/midi.json` when
@@ -195,7 +211,7 @@ MIDI Stop. These messages do not start or stop playback, and MIDI Continue and
 Clock do not control recording or timing. Recording requires the internal
 playback transport to be running.
 
-#### Beat and loop-length notation
+### Beat and loop-length notation
 
 Beat intervals and lengths use the same notation:
 
@@ -215,7 +231,7 @@ they are rejected. For `length` and `stop after`, the allowed denominators are
 `1+1/8` is 1.5 beats. A fraction always needs a denominator, so `4+1` is
 invalid. Omit zero beats: write `1/8`, not `0+1/8`.
 
-## Transposition
+### Transposition
 
 Transposition shifts the pitch of live and playback notes on one channel. It is
 non-destructive: recordings, loop lengths, and timing are unchanged, and
@@ -225,7 +241,7 @@ Each channel has a signed semitone offset, starting at zero. Notes sent after
 a change use the new offset. Notes already sounding keep their pitch until their
 note-off. Transposed pitches outside MIDI 0–127 are suppressed, not clamped.
 
-### Numeric commands
+#### Numeric commands
 
 - `+N` / `-N` changes the offset relative to its current value. Any integer is accepted.
 - `+0` or `-0` resets the offset to zero.
@@ -239,7 +255,7 @@ Examples on a channel at `+0`:
 -0      → +0
 ```
 
-### MIDI-assisted selection
+#### MIDI-assisted selection
 
 1. Press the **`+`** or **`-`** hotkey (keyboard or keypad) for the selected channel. The channel shows `TRANSPOSE +?` or `TRANSPOSE -?`.
 2. Play a MIDI note. Only its pitch class (`note % 12`) is used; octave and velocity are ignored.
@@ -270,19 +286,11 @@ prompt is rejected. Use `+N` or `-N` for numeric changes.
 MIDI-assisted selection covers only -11 to +11 semitones. Numeric commands are
 not limited to that range.
 
-Beat reset intervals use the same notation as `length`, for example
-`reset beat 1/8` or `reset beat 1+1/16` (1.25 beats). `reset beat` and
-`reset beat 1` both mean every beat. Reset also accepts other power-of-two
-denominators when the result is exactly representable at 960 PPQN.
-Reset events fall on positive multiples of the interval from the current beat
-origin. Changing the interval selects the next future multiple and does not
-reset immediately. A manual reset establishes a new beat origin and restarts
-this schedule from that origin.
-
 ### Loop length
 
-`length` sets an empty channel's loop length, using the notation above
-(for example `length 4`, `length 1/64`, or `length 3+3/16`, which is 3.75 beats).
+`length` sets an empty channel's loop length, using
+[beat and loop-length notation](#beat-and-loop-length-notation) (for example
+`length 4`, `length 1/64`, or `length 3+3/16`, which is 3.75 beats).
 It requires stopped transport, an empty selected channel, and no active or
 pending recording on that channel. It keeps that channel's phase origin and does
 not reset musical position or change other channels. Resizing a loop that
@@ -298,6 +306,9 @@ the source or destination channel is armed or has a pending or active recording,
 and when the source equals the destination. Copying from an empty channel clears
 the destination. The copy is not undoable.
 
+If transport is running and the source is in the middle of a note, the
+destination stays silent until the next note start in the copied timeline.
+
 ### Phase
 
 `phase +{duration}` advances the selected channel's playback phase, so its
@@ -311,9 +322,6 @@ and global timing are unchanged. Global reset discards phase displacements.
 Phase is rejected when the channel has an undefined loop length or an active or
 pending recording. It is never rejected because of elapsed session time or
 stopped transport.
-
-If transport is running and the source is in the middle of a note, the
-destination stays silent until the next note start in the copied timeline.
 
 ### Tempo
 
@@ -334,6 +342,15 @@ preserves live MIDI input, tapes, tempo, and transport state, and rephases all
 lanes to zero. It also establishes the new global beat origin: the beat grid
 and beat-synchronized recording align to the reset, regardless of earlier loop
 or recording offsets.
+
+Beat reset intervals use the same notation as `length`, for example
+`reset beat 1/8` or `reset beat 1+1/16` (1.25 beats). `reset beat` and
+`reset beat 1` both mean every beat. Reset also accepts other power-of-two
+denominators when the result is exactly representable at 960 PPQN.
+Reset events fall on positive multiples of the interval from the current beat
+origin. Changing the interval selects the next future multiple and does not
+reset immediately. A manual reset establishes a new beat origin and restarts
+this schedule from that origin.
 
 An automatic beat reset repeats after its configured interval from each reset.
 A loop reset waits for a complete reference-loop traversal after each reset.
@@ -398,7 +415,7 @@ Each channel's label line shows its letter identifier, name, transposition
 offset (a signed value such as `+0`, `+7`, or `-12`), MIDI channel,
 bank and program numbers, loop length, and playback position. While a
 transposition selection is pending, the channel shows `TRANSPOSE +?` or
-`TRANSPOSE -?`, and the current offset stays visible. Recorded notes keep their
+`TRANSPOSE -?` instead of its current offset. Recorded notes keep their
 original pitches.
 
 Timeline beat grid lines follow the global beat origin used by `start beat` and

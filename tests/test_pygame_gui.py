@@ -13,6 +13,7 @@ from py_seq.gui_runtime import (
     GuiTransportSnapshot,
 )
 from py_seq.pygame_gui import (
+    CommandCompletion,
     CommandHistory,
     GuiCommandError,
     GRID,
@@ -261,6 +262,47 @@ def test_quit_command_requires_the_exact_command(command):
 @pytest.mark.parametrize("command", ["qu", "q now", "quit now", "quitter"])
 def test_quit_command_does_not_match_shortcuts_or_extra_arguments(command):
     assert not _is_quit_command(command)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", None),
+        ("   ", None),
+        ("mi", "midi"),
+        ("q", "quit"),
+        ("midi ", "midi in"),
+        ("mi l", "mi label"),
+        ("midi label cl", "midi label clear"),
+        ("midi label Soft cl", None),
+        ("start g", "start gesture"),
+        ("stop gesture ", "stop gesture cycle"),
+        ("sto ges 3 c", "sto ges 3 cycle"),
+        ("stop gesture 0 c", None),
+        ("reset ", "reset off"),
+        ("clock o", "clock off"),
+        ("mute ", "mute all"),
+        ("skip n", "skip none"),
+        ("bpm ", None),
+        ("unknown ", None),
+    ],
+)
+def test_command_completion_uses_command_context(text, expected):
+    preview, error = CommandCompletion().complete(text)
+    assert preview == expected
+    assert error is None
+
+
+def test_command_completion_cycles_and_resets():
+    completion = CommandCompletion()
+    assert completion.complete("midi ") == ("midi in", None)
+    assert completion.complete("midi ") == ("midi out", None)
+    assert completion.complete("midi ") == ("midi label", None)
+    assert completion.complete("midi ") == ("midi in", None)
+    completion.cancel()
+    assert completion.preview is None
+    assert completion.complete("midi ") == ("midi in", None)
+    assert completion.complete("midi l") == ("midi label", None)
 
 
 def test_command_history_tracks_only_applied_commands_and_suppresses_adjacent_duplicates():
@@ -1402,3 +1444,19 @@ def test_zero_tempo_uses_beats_and_title_bar_displays_input_bpm(
         len(line) > 4 and line[1] == PLAYHEAD and line[4] == 2
         for line in pygame.draw.lines
     ) == 4
+
+    _draw_ui(
+        pygame,
+        screen,
+        {"title": font, "small": font, "small_bold": font, "note": font},
+        snapshot,
+        0,
+        True,
+        True,
+        "mi",
+        "",
+        set(),
+        "midi",
+    )
+    assert "> mi" in screen.texts
+    assert "  [Tab: midi]" in screen.texts

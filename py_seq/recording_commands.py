@@ -20,6 +20,15 @@ _MUSICAL_LENGTH = re.compile(
 _NUMERIC_ARGUMENT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\Z")
 _SUPPORTED_LENGTH_DENOMINATORS = {8, 16, 32, 64}
 
+MIDI_CONFIG_TARGETS = ("in", "out", "label")
+MIDI_LABEL_CLEAR = "clear"
+MIDI_OUTPUT_MODES = ("off", "on", "auto")
+RESET_MODES = ("off", "beat", "loop", "transport")
+RECORDING_START_MODES = ("immediate", "beat", "gesture", "loop", "transport")
+RECORDING_STOP_MODES = ("immediate", "beat", "after", "gesture", "loop", "transport")
+RECORDING_CYCLE_KEYWORDS = ("cycle",)
+MUTE_TARGETS = ("all", "off")
+
 
 def resolve_keyword(token: str, keywords: tuple[str, ...]) -> str:
     if token in keywords:
@@ -87,10 +96,10 @@ def parse_midi_config_command(command: str) -> tuple[str, int | None, str]:
     if len(parts) < 3:
         raise ValueError("use 'midi in|out {channel} {device}' or 'midi label {text}'")
     resolve_keyword(parts[0].lower(), ("midi",))
-    target = resolve_keyword(parts[1].lower(), ("in", "out", "label"))
+    target = resolve_keyword(parts[1].lower(), MIDI_CONFIG_TARGETS)
     if target == "label":
         label = parts[2].strip()
-        if label.lower() == "clear":
+        if label.lower() == MIDI_LABEL_CLEAR:
             label = ""
         if len(label) > 8:
             raise ValueError("MIDI label must be at most 8 characters")
@@ -219,7 +228,7 @@ def parse_midi_output_command(command: str) -> tuple[str, str]:
             "use 'transport off|on|auto' or 'clock off|on|auto'"
         )
     target = resolve_keyword(parts[0], ("transport", "clock"))
-    mode = resolve_keyword(parts[1], ("off", "on", "auto"))
+    mode = resolve_keyword(parts[1], MIDI_OUTPUT_MODES)
     return target, mode
 
 
@@ -230,7 +239,7 @@ def parse_reset_command(command: str) -> ResetCommand:
     if parts:
         parts[0] = resolve_keyword(parts[0], ("reset",))
     if len(parts) > 1:
-        parts[1] = resolve_keyword(parts[1], ("off", "beat", "loop", "transport"))
+        parts[1] = resolve_keyword(parts[1], RESET_MODES)
     if parts == ["reset", "off"]:
         return ResetCommand(ResetMode.OFF)
     if parts == ["reset", "loop"]:
@@ -261,9 +270,9 @@ def parse_recording_sync_command(command: str) -> RecordingSyncCommand:
         parts[0] = resolve_keyword(parts[0], ("start", "stop", "reference"))
     if len(parts) > 1 and parts[0] in ("start", "stop"):
         modes = (
-            ("immediate", "beat", "gesture", "loop", "transport")
+            RECORDING_START_MODES
             if parts[0] == "start"
-            else ("immediate", "beat", "after", "gesture", "loop", "transport")
+            else RECORDING_STOP_MODES
         )
         parts[1] = resolve_keyword(parts[1], modes)
     if len(parts) == 2 and parts[0] == "reference":
@@ -297,7 +306,7 @@ def parse_recording_sync_command(command: str) -> RecordingSyncCommand:
             suffix[-1] = (
                 "cycle"
                 if suffix[-1] == "cyc"
-                else resolve_keyword(suffix[-1], ("cycle",))
+                else resolve_keyword(suffix[-1], RECORDING_CYCLE_KEYWORDS)
             )
         cycle = bool(suffix and suffix[-1] == "cycle")
         count_parts = suffix[:-1] if cycle else suffix
@@ -408,7 +417,7 @@ def parse_mute_command(command: str) -> MuteCommand:
     resolve_keyword(parts[0], ("mute",))
     if len(parts) == 1:
         raise ValueError("use 'mute all' or 'mute off'")
-    mute_target = resolve_keyword(parts[1], ("all", "off"))
+    mute_target = resolve_keyword(parts[1], MUTE_TARGETS)
     if len(parts) > 2:
         raise ValueError("unexpected arguments after mute command")
     return MuteCommand(mute_all=(mute_target == "all"))

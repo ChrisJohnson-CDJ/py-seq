@@ -1278,6 +1278,7 @@ def test_gui_routes_bpm_and_tempo_commands(monkeypatch):
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
         K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
+        K_LEFT=276, K_RIGHT=275,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(
             set_mode=lambda *args: object(), set_caption=lambda text: None,
@@ -1351,6 +1352,7 @@ def test_gui_backspace_deletes_command_tokens_and_preserves_overwrite_hotkey(mon
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
         K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
+        K_LEFT=276, K_RIGHT=275,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(
             set_mode=lambda *args: object(), set_caption=lambda text: None,
@@ -1371,7 +1373,7 @@ def test_gui_backspace_deletes_command_tokens_and_preserves_overwrite_hotkey(mon
     ] == [120.0, 60.0]
     real_runtime.close()
 
-def test_gui_q_quits_only_when_submitted_in_command_mode(monkeypatch):
+def test_gui_quit_completion_only_submits_in_command_mode(monkeypatch):
     session, _ = make_session()
     real_runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
     snapshot = real_runtime.get_snapshot()
@@ -1404,7 +1406,7 @@ def test_gui_q_quits_only_when_submitted_in_command_mode(monkeypatch):
 
     events = iter((
         (key(113, "q"),),
-        (key(27), key(113, "q")),
+        (key(27), key(113, "q"), key(0, "u"), key(9)),
         (key(13),),
         (SimpleNamespace(type=2),),
     ))
@@ -1413,6 +1415,7 @@ def test_gui_q_quits_only_when_submitted_in_command_mode(monkeypatch):
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
         K_BACKSPACE=8, K_DELETE=127, K_d=100, K_m=109, K_UP=273, K_DOWN=274,
+        K_LEFT=276, K_RIGHT=275,
         K_PLUS=43, K_KP_PLUS=270, K_EQUALS=61, K_MINUS=45, K_KP_MINUS=269,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(
@@ -1427,8 +1430,116 @@ def test_gui_q_quits_only_when_submitted_in_command_mode(monkeypatch):
     monkeypatch.setattr(pygame_gui, "_draw_ui", lambda *args: displayed.append((args[6], args[7])))
     pygame_gui.run_gui(FakeRuntime())  # pyright: ignore[reportArgumentType]
 
-    assert displayed == [(False, ""), (True, "q"), (False, "")]
+    assert displayed == [(False, ""), (True, "qu"), (False, "")]
     assert submitted == [GuiIntentKind.SHUTDOWN]
+    real_runtime.close()
+
+def test_gui_completion_preview_commit_cancel_and_submit(monkeypatch):
+    session, _ = make_session()
+    real_runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    snapshot = real_runtime.get_snapshot()
+    submitted = []
+    notifications = []
+
+    class FakeRuntime:
+        lifecycle = "running"
+        shutdown_timeout = 1.0
+
+        def start(self):
+            pass
+
+        def get_snapshot(self):
+            return snapshot
+
+        def drain_notifications(self):
+            result = tuple(notifications)
+            notifications.clear()
+            return result
+
+        def submit(self, kind, **kwargs):
+            submitted.append((kind, kwargs))
+            if kind is GuiIntentKind.SHUTDOWN:
+                self.lifecycle = "stopped"
+            else:
+                notifications.append(GuiNotification(len(submitted), "command_applied", "Applied"))
+            return len(submitted)
+
+        def close(self, timeout=None):
+            pass
+
+    def key(code, text=""):
+        return SimpleNamespace(type=1, key=code, unicode=text)
+
+    def text_events(text):
+        return tuple(key(0, char) for char in text)
+
+    events = iter((
+        (key(27), key(9)),
+        (*text_events("mi"), key(9)),
+        (key(275), *text_events("l"), key(9)),
+        (key(275), *text_events("cl"), key(9)),
+        (key(276),),
+        (key(9), key(13)),
+        (key(27), *text_events("stop g"), key(9), key(13)),
+        (key(27), *text_events("sta"), key(9), key(13)),
+        (key(27), *text_events("midi out 3 "), key(9)),
+        (key(9),),
+        (key(276),),
+        (key(9), key(13)),
+        (key(27), key(273), key(9)),
+        (key(8),),
+        (*text_events("mi"), key(9)),
+        (*text_events("x"),),
+        (SimpleNamespace(type=2),),
+    ))
+    displayed = []
+    fake_pygame = SimpleNamespace(
+        QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
+        K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
+        K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
+        K_LEFT=276, K_RIGHT=275,
+        RESIZABLE=1, init=lambda: None, quit=lambda: None,
+        display=SimpleNamespace(
+            set_mode=lambda *args: object(), set_caption=lambda text: None,
+            flip=lambda: None,
+        ),
+        font=SimpleNamespace(SysFont=lambda *args, **kwargs: object()),
+        time=SimpleNamespace(Clock=lambda: SimpleNamespace(tick=lambda fps: None)),
+        event=SimpleNamespace(get=lambda: next(events, ())),
+    )
+    monkeypatch.setitem(sys.modules, "pygame", fake_pygame)
+    monkeypatch.setattr(pygame_gui.mido, "get_output_names", lambda: ["First Device", "Second Device"])
+    monkeypatch.setattr(pygame_gui, "_draw_ui", lambda *args: displayed.append((args[7], args[10])))
+    pygame_gui.run_gui(FakeRuntime())  # pyright: ignore[reportArgumentType]
+
+    assert displayed[:6] == [
+        ("", None),
+        ("mi", "midi"),
+        ("midi l", "midi label"),
+        ("midi label cl", "midi label clear"),
+        ("midi label cl", None),
+        ("", None),
+    ]
+    assert displayed[8:12] == [
+        ("midi out 3 ", "midi out 3 First Device"),
+        ("midi out 3 ", "midi out 3 Second Device"),
+        ("midi out 3 ", None),
+        ("", None),
+    ]
+    assert displayed[12:16] == [
+        ("midi out 3 First Device", "midi out 3 First Device"),
+        ("midi out 3 First ", None),
+        ("midi out 3 First mi", "midi out 3 First Device"),
+        ("midi out 3 First mix", None),
+    ]
+    assert [kind for kind, _ in submitted] == [
+        GuiIntentKind.MIDI_CONFIG,
+        GuiIntentKind.RECORDING_SYNC,
+        GuiIntentKind.MIDI_CONFIG,
+        GuiIntentKind.SHUTDOWN,
+    ]
+    assert submitted[0][1]["value"].value == ""
+    assert submitted[2][1]["value"].value == "First Device"
     real_runtime.close()
 
 def test_runtime_displays_error_when_clearing_loop_reset_reference():

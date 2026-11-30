@@ -12,7 +12,7 @@ import pytest
 from py_seq.four_channel_session import FourChannelSession, MidiRoute
 from py_seq.gui_runtime import FourChannelGuiRuntime, GuiIntent, GuiIntentKind
 from py_seq.midi_config import MidiConfig, UnassignedMidiSink, config_path, load_config, save_config
-from py_seq.pygame_gui import MidiDeviceCompletion, main, run_gui
+from py_seq.pygame_gui import CommandCompletion, main, run_gui
 from py_seq.recording_commands import parse_midi_config_command
 
 
@@ -261,18 +261,29 @@ def test_invalid_commands_do_not_change_config(tmp_path, midi, text):
 
 
 def test_completion_and_literal_arguments(midi):
-    complete = MidiDeviceCompletion()
+    complete = CommandCompletion()
     text, error = complete.complete("mi i 1")
     assert (text, error) == ("mi i 1 Arturia KeyStep", None)
-    text, _ = complete.complete(text)
+    text, _ = complete.complete("mi i 1")
     assert text == "mi i 1 Second Input"
-    text, _ = complete.complete(text)
+    text, _ = complete.complete("mi i 1")
     assert text == "mi i 1 Arturia KeyStep"
     assert parse_midi_config_command(text) == ("in", 1, "Arturia KeyStep")
     assert parse_midi_config_command("mi lab Soft Pad") == ("label", None, "Soft Pad")
     midi[1].clear()
-    assert complete.complete("midi out 3") == ("midi out 3", "No MIDI out devices available")
-    assert complete.complete("midi label 3") == ("midi label 3", None)
+    assert complete.complete("midi out 3") == (None, "No MIDI out devices available")
+    assert complete.complete("midi label 3") == (None, None)
+
+
+def test_completion_reports_and_retries_midi_discovery_failures(monkeypatch):
+    def fail():
+        raise RuntimeError("port unavailable")
+
+    monkeypatch.setattr(mido, "get_output_names", fail)
+    completion = CommandCompletion()
+    assert completion.complete("midi out 3") == (None, "MIDI discovery failed: port unavailable")
+    monkeypatch.setattr(mido, "get_output_names", lambda: ["Synth"])
+    assert completion.complete("midi out 3") == ("midi out 3 Synth", None)
 
 
 def test_gui_tab_selection_and_escape_cancel(tmp_path, monkeypatch, midi):
@@ -288,6 +299,7 @@ def test_gui_tab_selection_and_escape_cancel(tmp_path, monkeypatch, midi):
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
         K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
+        K_LEFT=276, K_RIGHT=275,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(
             set_mode=lambda *args: object(), set_caption=lambda text: None,
