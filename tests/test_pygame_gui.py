@@ -309,6 +309,15 @@ def test_command_completion_cycles_and_resets():
     assert completion.complete("midi l") == ("midi label", None)
 
 
+def test_command_completion_accepts_and_clears_preview():
+    completion = CommandCompletion()
+    assert completion.complete("mi") == ("midi", None)
+
+    assert completion.accept() == "midi"
+    assert completion.preview is None
+    assert completion.accept() is None
+
+
 def test_tuning_completion_wraps_in_octave_order():
     completion = CommandCompletion()
     assert [completion.complete("tune ")[0] for _ in range(6)] == [

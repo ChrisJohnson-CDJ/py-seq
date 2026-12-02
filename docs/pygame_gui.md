@@ -73,11 +73,11 @@ This also applies to recalled commands and words in MIDI device names or labels.
 presses cycle through matches. After a command word, Tab also suggests keywords
 for an empty token (for example, `midi `). It does nothing at an empty prompt.
 **Right Arrow** accepts the preview and adds a space; **Left Arrow** cancels it
-without changing the typed text. Typing, Backspace, or history navigation also
-discards the preview. **Enter** accepts and submits a preview that forms a
-complete command; otherwise it submits the typed text. For example, Tab after
-`midi label cl` previews `midi label clear`, which Enter submits to clear the
-label. Cancel the preview to keep `cl` as literal label text.
+without changing the typed text. Enter accepts and submits a preview that forms
+a complete command; otherwise it submits the typed text. Any other key accepts
+the preview with a trailing space, then applies that key normally. For example,
+`mi`, Tab, `l`, Tab, Right Arrow produces `midi label `. Cancel the preview to
+keep the typed text unchanged.
 
 ### Keyword prefixes
 

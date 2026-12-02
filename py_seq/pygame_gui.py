@@ -195,6 +195,11 @@ class CommandCompletion:
         self._index = -1
         self.preview = None
 
+    def accept(self) -> str | None:
+        preview = self.preview
+        self.cancel()
+        return preview
+
     def complete(self, text: str) -> tuple[str | None, str | None]:
         if self._base != text:
             self.cancel()
@@ -1144,6 +1149,15 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                     screen = pygame.display.set_mode(event.size, pygame.RESIZABLE)
                 elif event.type == pygame.KEYDOWN:
                     if command_mode:
+                        if completion.preview is not None and event.key not in (
+                            pygame.K_ESCAPE,
+                            pygame.K_TAB,
+                            pygame.K_LEFT,
+                            pygame.K_RIGHT,
+                            pygame.K_RETURN,
+                            pygame.K_KP_ENTER,
+                        ):
+                            command_text = completion.accept() + " "
                         if event.key == pygame.K_ESCAPE:
                             completion.cancel()
                             if not command_text.strip():
@@ -1170,9 +1184,9 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                         elif event.key == pygame.K_LEFT:
                             completion.cancel()
                         elif event.key == pygame.K_RIGHT:
-                            if completion.preview is not None:
-                                command_text = completion.preview + " "
-                                completion.cancel()
+                            preview = completion.accept()
+                            if preview is not None:
+                                command_text = preview + " "
                         elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                             if completion.preview is not None and (
                                 _tuning_pitch(completion.preview) is not None
