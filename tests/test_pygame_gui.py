@@ -283,6 +283,10 @@ def test_quit_command_does_not_match_shortcuts_or_extra_arguments(command):
         ("clock o", "clock off"),
         ("mute ", "mute all"),
         ("skip n", "skip none"),
+        ("tune", "tune C0"),
+        ("tune ", "tune C0"),
+        ("tune C4", "tune C0"),
+        ("tu c", "tu C0"),
         ("bpm ", None),
         ("unknown ", None),
     ],
@@ -303,6 +307,13 @@ def test_command_completion_cycles_and_resets():
     assert completion.preview is None
     assert completion.complete("midi ") == ("midi in", None)
     assert completion.complete("midi l") == ("midi label", None)
+
+
+def test_tuning_completion_wraps_in_octave_order():
+    completion = CommandCompletion()
+    assert [completion.complete("tune ")[0] for _ in range(6)] == [
+        "tune C0", "tune C1", "tune C2", "tune C3", "tune C4", "tune C0"
+    ]
 
 
 def test_command_history_tracks_only_applied_commands_and_suppresses_adjacent_duplicates():

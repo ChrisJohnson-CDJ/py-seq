@@ -95,6 +95,7 @@ _GUI_COMMAND_KEYWORDS = (
     "midi",
     "mute",
     "skip",
+    "tune",
 )
 _RECORDING_MODE_LABELS = {
     "IMMEDIATE": "NOW",
@@ -213,6 +214,12 @@ class CommandCompletion:
         if not text.strip():
             return [], None
 
+        tuning = re.fullmatch(
+            r"(\s*(?:tune|tun|tu))(?:\s+c[0-4]?)?\s*", text, re.IGNORECASE
+        )
+        if tuning:
+            return [f"{tuning.group(1)} C{octave}" for octave in range(5)], None
+
         device = re.fullmatch(r"(\s*(\S+)\s+(\S+)\s+(\d+))(?:\s+.*)?", text)
         if device:
             channel = device.group(4).lstrip("0")
@@ -297,6 +304,11 @@ def parse_program_command(command: str) -> ParsedProgramCommand:
 
 def _is_quit_command(command: str) -> bool:
     return command.strip().lower() in ("q", "quit")
+
+
+def _tuning_pitch(command: str) -> int | None:
+    match = re.fullmatch(r"\s*(?:tune|tun|tu)\s+c([0-4])\s*", command, re.IGNORECASE)
+    return (int(match.group(1)) + 1) * 12 if match else None
 
 
 def parse_gui_command(
@@ -385,6 +397,8 @@ def parse_gui_command(
             resolve_keyword(parts[1], _SKIP_KEYWORDS)
             value = None
         return ParsedGuiCommand(GuiIntentKind.SKIP_CHANNEL, value=value)
+    if command_word == "tune":
+        raise GuiCommandError("use 'tune C0' through 'tune C4'")
 
     if is_transpose_command:
         transpose_cmd = parse_transpose_command(command_stripped)
@@ -1068,6 +1082,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
         command_text = ""
         command_history = CommandHistory()
         completion = CommandCompletion()
+        tuning_pitch: int | None = None
         show_seconds = False
         closing = False
         status_text = "Ready"
@@ -1131,7 +1146,8 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                     if command_mode:
                         if event.key == pygame.K_ESCAPE:
                             completion.cancel()
-                            command_mode = False
+                            if not command_text.strip():
+                                command_mode = False
                             command_text = ""
                             command_history.reset_navigation()
                             status_text = "Command cancelled"
@@ -1158,13 +1174,22 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                 command_text = completion.preview + " "
                                 completion.cancel()
                         elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-                            if completion.preview is not None and _is_complete_command(
-                                completion.preview, snapshot.selected_channel_id
+                            if completion.preview is not None and (
+                                _tuning_pitch(completion.preview) is not None
+                                or _is_complete_command(
+                                    completion.preview, snapshot.selected_channel_id
+                                )
                             ):
                                 command_text = completion.preview
                             completion.cancel()
                             if _is_quit_command(command_text):
                                 closing = True
+                                command_mode = False
+                            elif (
+                                not command_text.strip()
+                                or _tuning_pitch(command_text) is not None
+                            ):
+                                pass
                             else:
                                 try:
                                     command = parse_gui_command(
@@ -1192,7 +1217,6 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                 except GuiHostUnavailable as error:
                                     status_text = str(error)
                                     closing = True
-                            command_mode = False
                             command_text = ""
                             command_history.reset_navigation()
                         else:
@@ -1200,6 +1224,21 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                             if character.isascii() and character.isprintable():
                                 completion.cancel()
                                 command_text += character
+                        effective_text = completion.preview or command_text
+                        next_pitch = (
+                            _tuning_pitch(effective_text) if command_mode else None
+                        )
+                        if next_pitch != tuning_pitch:
+                            try:
+                                runtime.submit(
+                                    GuiIntentKind.TUNE,
+                                    value=next_pitch,
+                                )
+                                tuning_pitch = next_pitch
+                            except (GuiCommandQueueFull, GuiHostUnavailable) as error:
+                                status_text = str(error)
+                                status_severity = "error"
+                                closing = True
                         continue
 
                     try:

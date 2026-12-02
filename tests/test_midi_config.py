@@ -291,7 +291,7 @@ def test_gui_tab_selection_and_escape_cancel(tmp_path, monkeypatch, midi):
     key = lambda code, text="": SimpleNamespace(type=1, key=code, unicode=text)
     events = iter((
         (key(27), *(key(0, c) for c in "midi out 3"), key(9), key(9), key(27)),
-        (key(27), *(key(0, c) for c in "midi out 3"), key(9), key(13)),
+        (*(key(0, c) for c in "midi out 3"), key(9), key(13)),
         (SimpleNamespace(type=2),),
     ))
     displayed = []

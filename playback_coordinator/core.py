@@ -70,6 +70,7 @@ class PlaybackCoordinator:
         self._input_gesture_id: int | None = None
         self._suppressed_recording_gesture_id: int | None = None
         self._muted_channels: set[int] = set()
+        self._output_suppressed_channels: set[int] = set()
 
     @property
     def current_tick(self) -> int:
@@ -92,6 +93,18 @@ class PlaybackCoordinator:
 
     def set_mute_all(self, muted: bool) -> None:
         self._muted_channels = set(range(len(self.channels))) if muted else set()
+
+    def set_output_suppressed(self, channel: int, suppressed: bool) -> None:
+        channel = self._channel_index(channel)
+        playback_channel = self.channels[channel]
+        if suppressed and channel not in self._output_suppressed_channels:
+            self._emit_for_channel(
+                playback_channel, playback_channel.articulator.release_output()
+            )
+            self._output_suppressed_channels.add(channel)
+        elif not suppressed and channel in self._output_suppressed_channels:
+            playback_channel.articulator.release_output()
+            self._output_suppressed_channels.remove(channel)
 
     def start(self, tick: int) -> None:
         tick = _tick(tick)
@@ -360,7 +373,10 @@ class PlaybackCoordinator:
         muted = False
         for index, ch in enumerate(self.channels):
             if ch is channel:
-                muted = index in self._muted_channels
+                muted = (
+                    index in self._muted_channels
+                    or index in self._output_suppressed_channels
+                )
                 break
         self._emit(channel, actions, muted)
 

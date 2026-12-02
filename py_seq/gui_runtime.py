@@ -12,7 +12,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, cast
 
 import mido
 
@@ -150,6 +150,7 @@ class GuiIntentKind(Enum):
     MUTE = auto()
     TRANSPOSE = auto()
     TRANSPOSE_CANCEL = auto()
+    TUNE = auto()
     SHUTDOWN = auto()
 
 
@@ -315,6 +316,8 @@ class FourChannelGuiRuntime:
             else None
         )
         self._managed_outputs: dict[str, MidoOutputPortSink] = {}
+        self._tuning_notes: list[tuple[MidiRoute, int]] = []
+        self._tuning_channels: list[int] = []
         self._input_generation = 0
         self.clock_ns = clock_ns
         self.tick_interval = tick_interval
@@ -434,6 +437,12 @@ class FourChannelGuiRuntime:
 
     def _replace_output(self, index: int) -> None:
         assert self.midi_config is not None
+        if any(
+            route.sink is self.session.routes[index].sink
+            and route.midi_channel == self.session.routes[index].midi_channel
+            for route, _ in self._tuning_notes
+        ):
+            self._stop_tuning()
         setting = self.midi_config.outputs[index]
         channel = self.session.coordinator.channels[index]
         try:
@@ -777,7 +786,7 @@ class FourChannelGuiRuntime:
                         )
                     )
                 else:
-                    if intent.kind is not GuiIntentKind.SHUTDOWN:
+                    if intent.kind not in (GuiIntentKind.SHUTDOWN, GuiIntentKind.TUNE):
                         self._notify(
                             GuiNotification(
                                 request_id=intent.request_id,
@@ -840,6 +849,25 @@ class FourChannelGuiRuntime:
         index = self.session.active_channel
         self.session.set_mute(index, not self.session.is_muted(index))
 
+    def _stop_tuning(self) -> None:
+        errors: list[Exception] = []
+        for route, pitch in tuple(self._tuning_notes):
+            try:
+                route.sink.send(
+                    mido.Message(
+                        "note_off", channel=route.midi_channel, note=pitch, velocity=0
+                    )
+                )
+            except Exception as error:
+                errors.append(error)
+            else:
+                self._tuning_notes.remove((route, pitch))
+        if errors:
+            raise ExceptionGroup("failed to stop tuning notes", errors)
+        for index in self._tuning_channels:
+            self.session.coordinator.set_output_suppressed(index, False)
+        self._tuning_channels.clear()
+
     def _apply_intent(self, intent: GuiIntent, tick: int) -> None:
         if intent.kind is GuiIntentKind.RESET:
             previous_reset_mode = self.session.reset_mode
@@ -847,6 +875,32 @@ class FourChannelGuiRuntime:
             self._report_invalidated_loop_reset(previous_reset_mode)
             return
         self._advance_to(tick)
+        if intent.kind is GuiIntentKind.TUNE:
+            self._stop_tuning()
+            if intent.value is not None:
+                pitch = cast(int, intent.value)
+                routes: dict[tuple[int, int], MidiRoute] = {}
+                for route in self.session.routes:
+                    if route.port_index is not None:
+                        routes[(id(route.sink), route.midi_channel)] = route
+                try:
+                    for channel_index, channel in enumerate(
+                        self.session.coordinator.channels
+                    ):
+                        if (id(channel.output.sink), channel.output.channel) in routes:
+                            self.session.coordinator.set_output_suppressed(channel_index, True)
+                            self._tuning_channels.append(channel_index)
+                    for route in routes.values():
+                        self._tuning_notes.append((route, pitch))
+                        route.sink.send(
+                            mido.Message(
+                                "note_on", channel=route.midi_channel, note=pitch, velocity=100
+                            )
+                        )
+                except Exception:
+                    self._stop_tuning()
+                    raise
+            return
         if intent.kind is GuiIntentKind.SHUTDOWN:
             self._stop_requested.set()
             return
@@ -1366,6 +1420,7 @@ class FourChannelGuiRuntime:
     def _cleanup(self) -> None:
         cleanup_errors: list[str] = []
         for description, operation in (
+            ("tuning stop", self._stop_tuning),
             ("session close", self.session.close),
             ("MIDI panic", self.session.panic),
         ):
@@ -1528,6 +1583,13 @@ class FourChannelGuiRuntime:
     def _validate_intent(intent: GuiIntent) -> None:
         if not isinstance(intent.kind, GuiIntentKind):
             raise TypeError("kind must be a GuiIntentKind")
+        if intent.kind is GuiIntentKind.TUNE and intent.value is not None:
+            if (
+                isinstance(intent.value, bool)
+                or not isinstance(intent.value, int)
+                or intent.value not in (12, 24, 36, 48, 60)
+            ):
+                raise ValueError("TUNE requires a pitch from C0 through C4")
         if intent.kind in (
             GuiIntentKind.SELECT_CHANNEL,
             GuiIntentKind.OVERWRITE,

@@ -91,6 +91,201 @@ def test_runtime_applies_parsed_gui_command_without_reparsing(monkeypatch):
     runtime.close()
 
 
+def test_tuning_closes_each_note_before_the_next_and_on_cleanup():
+    session, sinks = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    channel_id = f"channel-{session.active_channel + 1}"
+
+    runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.TUNE, channel_id, 12), 0)
+    runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.TUNE, channel_id, 24), 0)
+    runtime.close()
+
+    for sink in sinks:
+        assert [(message.type, message.note) for message in sink.messages if message.type in ("note_on", "note_off")] == [
+            ("note_on", 12), ("note_off", 12), ("note_on", 24), ("note_off", 24)
+        ]
+
+
+def test_tuning_broadcasts_once_per_active_route_and_releases_before_switching():
+    messages = []
+
+    class RecordingSink(CollectingMidiSink):
+        def send(self, message):
+            super().send(message)
+            if message.type in ("note_on", "note_off"):
+                messages.append((self, message.type, message.channel, message.note))
+
+    shared = RecordingSink()
+    unassigned = RecordingSink()
+    routes = (
+        MidiRoute("one", 0, shared, 0),
+        MidiRoute("same", 0, shared, 0),
+        MidiRoute("two", 1, shared, 0),
+        MidiRoute("inactive", 2, unassigned),
+    )
+    session = FourChannelSession((3840, 3840, 3840, 3840), 120, routes)
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.TUNE, value=12), 0)
+    runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.TUNE, value=24), 0)
+    runtime._apply_intent(GuiIntent(3, 0, GuiIntentKind.TUNE), 0)
+
+    assert messages == [
+        (shared, "note_on", 0, 12), (shared, "note_on", 1, 12),
+        (shared, "note_off", 0, 12), (shared, "note_off", 1, 12),
+        (shared, "note_on", 0, 24), (shared, "note_on", 1, 24),
+        (shared, "note_off", 0, 24), (shared, "note_off", 1, 24),
+    ]
+    assert unassigned.messages == []
+    runtime.close()
+
+
+def test_tuning_closes_other_outputs_if_one_note_off_fails():
+    class FailingSink(CollectingMidiSink):
+        fail_note_off = True
+
+        def send(self, message):
+            if message.type == "note_off" and self.fail_note_off:
+                raise RuntimeError("output unavailable")
+            super().send(message)
+
+    failing = FailingSink()
+    other = CollectingMidiSink()
+    routes = (
+        MidiRoute("one", 0, failing, 0),
+        MidiRoute("two", 1, other, 0),
+        MidiRoute("none", 0, CollectingMidiSink()),
+        MidiRoute("none", 0, CollectingMidiSink()),
+    )
+    session = FourChannelSession((3840, 3840, 3840, 3840), 120, routes)
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.TUNE, value=12), 0)
+
+    with pytest.raises(ExceptionGroup, match="failed to stop tuning notes"):
+        runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.TUNE, value=24), 0)
+    assert [(message.type, message.note) for message in other.messages] == [
+        ("note_on", 12), ("note_off", 12)
+    ]
+    failing.fail_note_off = False
+    runtime.close()
+    assert [(message.type, message.note) for message in failing.messages
+            if message.type in ("note_on", "note_off")] == [
+        ("note_on", 12), ("note_off", 12)
+    ]
+
+
+def test_tuning_keeps_gate_open_during_playback_and_restores_output():
+    session, sinks = make_session()
+    session.tape(0).insert(IntervalInsert(0, 100, 12, 90, 1))
+    session.tape(0).insert(IntervalInsert(200, 100, 48, 90, 2))
+    session.tape(0).insert(IntervalInsert(400, 100, 60, 90, 3))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    session.toggle_transport()
+    runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.TUNE, "channel-1", 12), 0)
+    session.advance(300)
+    runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.TUNE), 300)
+    session.advance(500)
+
+    assert [(message.type, message.note) for message in sinks[0].messages] == [
+        ("note_on", 12), ("note_off", 12), ("note_on", 12),
+        ("note_off", 12), ("note_on", 60), ("note_off", 60),
+    ]
+    runtime.close()
+
+
+def test_tuning_suppresses_other_loops_sharing_the_same_midi_route():
+    sink = CollectingMidiSink()
+    route = MidiRoute("shared", 3, sink, 0)
+    session = FourChannelSession((3840, 3840, 3840, 3840), 120, (route,) * 4)
+    session.tape(1).insert(IntervalInsert(100, 100, 48, 90, 1))
+    session.tape(1).insert(IntervalInsert(300, 100, 60, 90, 2))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    session.toggle_transport()
+    runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.TUNE, "channel-1", 12), 0)
+    session.advance(200)
+    runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.TUNE), 200)
+    session.advance(400)
+
+    assert [(message.type, message.note, message.channel) for message in sink.messages] == [
+        ("note_on", 12, 3), ("note_off", 12, 3),
+        ("note_on", 60, 3), ("note_off", 60, 3),
+    ]
+    runtime.close()
+
+
+@pytest.mark.parametrize(
+    ("keys", "expected"),
+    [
+        ([*"tune ", 9, 9, 9, 9, 9, 9, 13],
+         [("note_on", 12), ("note_off", 12), ("note_on", 24),
+          ("note_off", 24), ("note_on", 36), ("note_off", 36),
+          ("note_on", 48), ("note_off", 48), ("note_on", 60),
+          ("note_off", 60), ("note_on", 12), ("note_off", 12)]),
+        ([*"tune C3", 27], [("note_on", 48), ("note_off", 48)]),
+        ([*"tu c2", 8, *"C4", 13],
+         [("note_on", 36), ("note_off", 36), ("note_on", 60), ("note_off", 60)]),
+    ],
+)
+def test_gui_tuning_sounds_immediately_and_stops_on_exit(monkeypatch, keys, expected):
+    session, sinks = make_session()
+    real_runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    snapshot = real_runtime.get_snapshot()
+    sink = sinks[session.active_channel]
+    frames = []
+
+    class FakeRuntime:
+        lifecycle = "running"
+        shutdown_timeout = 1.0
+
+        def start(self):
+            pass
+
+        def get_snapshot(self):
+            return snapshot
+
+        def drain_notifications(self):
+            return ()
+
+        def submit(self, kind, **kwargs):
+            if kind is GuiIntentKind.SHUTDOWN:
+                self.lifecycle = "stopped"
+            else:
+                real_runtime._apply_intent(GuiIntent(1, 0, kind, **kwargs), 0)
+            return 1
+
+        def close(self, timeout=None):
+            real_runtime.close()
+
+    def key_event(key):
+        if isinstance(key, str):
+            return SimpleNamespace(type=1, key=0, unicode=key)
+        return SimpleNamespace(type=1, key=key)
+
+    events = iter([(key_event(key),) for key in [27, *keys]] + [(SimpleNamespace(type=2),)])
+    fake_pygame = SimpleNamespace(
+        QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_r=114,
+        K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
+        K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
+        K_LEFT=276, K_RIGHT=275, RESIZABLE=1, init=lambda: None, quit=lambda: None,
+        display=SimpleNamespace(set_mode=lambda *args: object(),
+                                set_caption=lambda text: None, flip=lambda: None),
+        font=SimpleNamespace(SysFont=lambda *args, **kwargs: object()),
+        time=SimpleNamespace(Clock=lambda: SimpleNamespace(tick=lambda fps: None)),
+        event=SimpleNamespace(get=lambda: next(events, ())),
+    )
+    monkeypatch.setitem(sys.modules, "pygame", fake_pygame)
+    monkeypatch.setattr(
+        pygame_gui, "_draw_ui",
+        lambda *args: frames.append((args[6], args[7],
+                                    [(msg.type, msg.note) for msg in sink.messages
+                                     if msg.type in ("note_on", "note_off")])),
+    )
+    pygame_gui.run_gui(FakeRuntime())  # pyright: ignore[reportArgumentType]
+
+    assert frames[-1][2] == expected
+    assert frames[-2][:2] == (True, "")
+    assert any(frame[2] and frame[2][-1][0] == "note_on" for frame in frames[:-2])
+
+
 def test_mute_toggle_mutes_and_unmutes_only_the_active_channel():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
@@ -1263,17 +1458,20 @@ def test_gui_routes_bpm_and_tempo_commands(monkeypatch):
 
     def command_events(text):
         return (
-            SimpleNamespace(type=1, key=27),
             *(SimpleNamespace(type=1, key=0, unicode=char) for char in text),
             SimpleNamespace(type=1, key=13),
         )
 
     events = iter((
-        command_events("bpm 120.5"),
+        (SimpleNamespace(type=1, key=27), *command_events("bpm 120.5")),
         command_events("te 60"),
         command_events("t 60"),
+        (*(SimpleNamespace(type=1, key=0, unicode=char) for char in "bpm 30"),
+         SimpleNamespace(type=1, key=27)),
+        (SimpleNamespace(type=1, key=27),),
         (SimpleNamespace(type=2),),
     ))
+    displayed = []
     fake_pygame = SimpleNamespace(
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
@@ -1289,12 +1487,13 @@ def test_gui_routes_bpm_and_tempo_commands(monkeypatch):
         event=SimpleNamespace(get=lambda: next(events, ())),
     )
     monkeypatch.setitem(sys.modules, "pygame", fake_pygame)
-    monkeypatch.setattr(pygame_gui, "_draw_ui", lambda *args: None)
+    monkeypatch.setattr(pygame_gui, "_draw_ui", lambda *args: displayed.append((args[6], args[7])))
     pygame_gui.run_gui(FakeRuntime())  # pyright: ignore[reportArgumentType]
     bpm_commands = [
         kwargs["value"] for kind, kwargs in submitted if kind is GuiIntentKind.BPM_CHANGE
     ]
     assert bpm_commands == [120.5, 60.0]
+    assert displayed[:5] == [(True, "")] * 4 + [(False, "")]
     real_runtime.close()
 
 def test_gui_backspace_deletes_command_tokens_and_preserves_overwrite_hotkey(monkeypatch):
@@ -1339,9 +1538,9 @@ def test_gui_backspace_deletes_command_tokens_and_preserves_overwrite_hotkey(mon
 
     events = iter((
         (key(8), key(27), *text_events("bpm 120"), key(13)),
-        (key(27), key(273), key(8)),
+        (key(273), key(8)),
         (*text_events("60"), key(13)),
-        (key(27), *text_events("midi label Soft Pad  "), key(8)),
+        (*text_events("midi label Soft Pad  "), key(8)),
         (key(8),),
         (key(8), key(8), key(8), key(8)),
         (*text_events("p007:042"), key(8)),
@@ -1480,13 +1679,13 @@ def test_gui_completion_preview_commit_cancel_and_submit(monkeypatch):
         (key(275), *text_events("cl"), key(9)),
         (key(276),),
         (key(9), key(13)),
-        (key(27), *text_events("stop g"), key(9), key(13)),
-        (key(27), *text_events("sta"), key(9), key(13)),
-        (key(27), *text_events("midi out 3 "), key(9)),
+        (*text_events("stop g"), key(9), key(13)),
+        (*text_events("sta"), key(9), key(13)),
+        (*text_events("midi out 3 "), key(9)),
         (key(9),),
         (key(276),),
         (key(9), key(13)),
-        (key(27), key(273), key(9)),
+        (key(273), key(9)),
         (key(8),),
         (*text_events("mi"), key(9)),
         (*text_events("x"),),

@@ -18,7 +18,7 @@ GUI redraws do not control transport or recording.
 | M | Toggle mute for the selected channel; muted channels stop sending output but recording and playback continue |
 | R | Reset the global beat origin, grid, and all loop phases to zero |
 | `+` / `-` (including keypad) | Arm positive or negative MIDI transposition for the selected channel (see [Transposition](#transposition)) |
-| Esc | Open command entry, or cancel the open prompt or a pending transposition |
+| Esc | Open command entry; clear a command or exit on an empty prompt; cancel a pending transposition |
 | Close window | Shut down the host and release MIDI resources |
 
 Changing channels exits overwrite mode and cancels a pending transposition. A
@@ -42,6 +42,8 @@ leaves the selection unchanged. Skip settings last for the application session.
 
 Press **Esc**, type a command, and press **Enter**. Enter `q` or `quit` to shut
 down from the keyboard; `q` alone outside command entry does nothing.
+After Enter, command entry stays open with an empty prompt for the next command.
+Esc clears a nonempty prompt; press Esc on an empty prompt to leave command entry.
 
 Examples:
 
@@ -86,7 +88,7 @@ the valid choices for that position.
 - `sta ges 6` means `start gesture 6`.
 - `sto ges 5 cyc` means `stop gesture 5 cycle`.
 - `st` is ambiguous between `start` and `stop`.
-- `t` is ambiguous between `tempo` and `transport`; use `te` or `tr`.
+- `t` is ambiguous between `tempo`, `transport`, and `tune`; use `te`, `tr`, or `tu`.
 
 Prefixes apply only to keywords, not to counts, musical lengths, channel
 numbers, or MIDI device names.
@@ -130,11 +132,22 @@ numbers, or MIDI device names.
 | `mute off` | Unmute all channels |
 | `skip {1-4}` | Exclude that channel from Tab navigation; repeating the command has no further effect |
 | `skip none` | Include all channels in Tab navigation again |
+| `tune C0` through `tune C4` | Hold a tuning note on all configured MIDI outputs |
 | `+N` | Transpose the selected channel up by N semitones (relative to its current offset) |
 | `-N` | Transpose the selected channel down by N semitones (relative to its current offset) |
 | `+0` or `-0` | Reset the selected channel's transposition to zero |
 
 ## Command details
+
+### Tuning
+
+Type `tune C0` through `tune C4` to sound the note immediately on every active
+MIDI output and channel. Shared device-and-channel routes receive one note. Tab
+after `tune` starts at C0 and cycles through C4,
+wrapping to C0. Each change releases the previous note before sounding the next.
+Enter or Esc closes the note and clears the prompt. Editing away from a valid
+tuning note also releases it. While a tuning note is sounding, normal note output
+on the configured MIDI routes is suppressed; playback and recording continue.
 
 ### MIDI devices and configuration
 
