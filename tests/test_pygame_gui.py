@@ -768,7 +768,7 @@ def test_gui_footer_keeps_recording_configuration_separate_from_status():
         for hint in ("SPACE", "ENTER", "BACKSPACE", "DELETE")
     )
     assert _footer_lines(snapshot, 1.0, True, "start bar", "ignored")[1] == (
-        "> start bar"
+        "CHAN 1> start bar"
     )
 
     counted, _ = _footer_lines(
@@ -1478,5 +1478,5 @@ def test_zero_tempo_uses_beats_and_title_bar_displays_input_bpm(
         set(),
         "midi",
     )
-    assert "> mi" in screen.texts
+    assert "CHAN 1> mi" in screen.texts
     assert "  [Tab: midi]" in screen.texts

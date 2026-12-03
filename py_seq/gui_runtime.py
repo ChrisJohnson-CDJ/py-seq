@@ -127,6 +127,7 @@ class GuiIntentKind(Enum):
     TRANSPORT_TOGGLE = auto()
     SELECT_CHANNEL = auto()
     SELECT_NEXT_CHANNEL = auto()
+    SELECT_PREVIOUS_CHANNEL = auto()
     SKIP_CHANNEL = auto()
     OVERWRITE_TOGGLE = auto()
     MUTE_TOGGLE = auto()
@@ -1027,14 +1028,22 @@ class FourChannelGuiRuntime:
             )
             return
         if intent.kind is GuiIntentKind.PHASE_SHIFT:
+            displacement_ticks = intent.value
+            if not isinstance(displacement_ticks, int) or isinstance(
+                displacement_ticks, bool
+            ):
+                raise TypeError("phase shift must be an integer")
             self.session.shift_phase(
                 self._channel_index(intent.channel_id),
-                intent.value,
+                displacement_ticks,
             )
             return
         if intent.kind is GuiIntentKind.COPY_LOOP:
+            source_channel = intent.value
+            if not isinstance(source_channel, int) or isinstance(source_channel, bool):
+                raise TypeError("copy source channel must be an integer")
             self.session.copy_loop(
-                intent.value,
+                source_channel,
                 self._channel_index(intent.channel_id),
             )
             return
@@ -1092,6 +1101,14 @@ class FourChannelGuiRuntime:
         if intent.kind is GuiIntentKind.SELECT_NEXT_CHANNEL:
             for offset in range(1, CHANNEL_COUNT + 1):
                 index = (self.session.active_channel + offset) % CHANNEL_COUNT
+                if index not in self._skipped_channels:
+                    if index != self.session.active_channel:
+                        self._select_channel(index, tick)
+                    break
+            return
+        if intent.kind is GuiIntentKind.SELECT_PREVIOUS_CHANNEL:
+            for offset in range(1, CHANNEL_COUNT + 1):
+                index = (self.session.active_channel - offset) % CHANNEL_COUNT
                 if index not in self._skipped_channels:
                     if index != self.session.active_channel:
                         self._select_channel(index, tick)
@@ -1465,7 +1482,11 @@ class FourChannelGuiRuntime:
                 if self.session.transport_running
                 else "Transport stopped"
             )
-        if intent.kind in (GuiIntentKind.SELECT_CHANNEL, GuiIntentKind.SELECT_NEXT_CHANNEL):
+        if intent.kind in (
+            GuiIntentKind.SELECT_CHANNEL,
+            GuiIntentKind.SELECT_NEXT_CHANNEL,
+            GuiIntentKind.SELECT_PREVIOUS_CHANNEL,
+        ):
             return f"Selected channel {_CHANNEL_IDS[self.session.active_channel]}"
         if intent.kind is GuiIntentKind.SKIP_CHANNEL:
             if intent.value is None:
@@ -1530,11 +1551,19 @@ class FourChannelGuiRuntime:
             ].length_ticks
             return f"Loop length set to {length} ticks"
         if intent.kind is GuiIntentKind.COPY_LOOP:
-            source = intent.value + 1
+            source_channel = intent.value
+            if not isinstance(source_channel, int) or isinstance(source_channel, bool):
+                raise RuntimeError("validated copy intent has no source channel")
+            source = source_channel + 1
             return f"Copied loop {source} to {intent.channel_id}"
         if intent.kind is GuiIntentKind.PHASE_SHIFT:
-            direction = "advanced" if intent.value > 0 else "retarded"
-            return f"Phase {direction} by {abs(intent.value)} ticks"
+            displacement_ticks = intent.value
+            if not isinstance(displacement_ticks, int) or isinstance(
+                displacement_ticks, bool
+            ):
+                raise RuntimeError("validated phase intent has no displacement")
+            direction = "advanced" if displacement_ticks > 0 else "retarded"
+            return f"Phase {direction} by {abs(displacement_ticks)} ticks"
         if intent.kind is GuiIntentKind.OVERWRITE:
             return "Overwrite enabled" if intent.value else "Overwrite disabled"
         if intent.kind is GuiIntentKind.CLEAR_TAPE:

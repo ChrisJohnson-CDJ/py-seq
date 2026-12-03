@@ -299,7 +299,7 @@ def test_gui_tab_selection_and_escape_cancel(tmp_path, monkeypatch, midi):
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
         K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
-        K_LEFT=276, K_RIGHT=275,
+        K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(
             set_mode=lambda *args: object(), set_caption=lambda text: None,

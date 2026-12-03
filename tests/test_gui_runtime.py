@@ -265,7 +265,8 @@ def test_gui_tuning_sounds_immediately_and_stops_on_exit(monkeypatch, keys, expe
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_r=114,
         K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
         K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
-        K_LEFT=276, K_RIGHT=275, RESIZABLE=1, init=lambda: None, quit=lambda: None,
+        K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
+        RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(set_mode=lambda *args: object(),
                                 set_caption=lambda text: None, flip=lambda: None),
         font=SimpleNamespace(SysFont=lambda *args, **kwargs: object()),
@@ -343,6 +344,21 @@ def test_transport_toggle_and_next_channel_resolve_against_host_state():
 
     runtime._apply_intent(GuiIntent(3, 0, GuiIntentKind.SELECT_NEXT_CHANNEL), 0)
     assert session.active_channel == (start + 1) % 4
+    runtime.close()
+
+def test_previous_channel_navigation_wraps_and_respects_skipped_channels():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+
+    runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.SELECT_PREVIOUS_CHANNEL), 0)
+    assert session.active_channel == 3
+
+    runtime._apply_intent(
+        GuiIntent(2, 0, GuiIntentKind.SKIP_CHANNEL, value=2), 0
+    )
+    runtime._apply_intent(GuiIntent(3, 0, GuiIntentKind.SELECT_PREVIOUS_CHANNEL), 0)
+    assert session.active_channel == 1
+
     runtime.close()
 
 
@@ -770,6 +786,7 @@ def test_gui_reconciles_real_worker_automatic_midi_transitions(monkeypatch):
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
         K_BACKSPACE=8, K_DELETE=127, K_d=100, RESIZABLE=1,
+        K_PAGEUP=280, K_PAGEDOWN=281,
         init=lambda: None,
         quit=lambda: None,
         display=SimpleNamespace(
@@ -1476,7 +1493,7 @@ def test_gui_routes_bpm_and_tempo_commands(monkeypatch):
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
         K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
-        K_LEFT=276, K_RIGHT=275,
+        K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(
             set_mode=lambda *args: object(), set_caption=lambda text: None,
@@ -1551,7 +1568,7 @@ def test_gui_backspace_deletes_command_tokens_and_preserves_overwrite_hotkey(mon
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
         K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
-        K_LEFT=276, K_RIGHT=275,
+        K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(
             set_mode=lambda *args: object(), set_caption=lambda text: None,
@@ -1613,7 +1630,7 @@ def test_gui_escape_exits_command_mode_with_ready_status(monkeypatch):
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
         K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
-        K_LEFT=276, K_RIGHT=275,
+        K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
         K_PLUS=43, K_KP_PLUS=270, K_EQUALS=61, K_MINUS=45, K_KP_MINUS=269,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(
@@ -1639,6 +1656,99 @@ def test_gui_escape_exits_command_mode_with_ready_status(monkeypatch):
         (False, "", "Ready"),
     ]
     real_runtime.close()
+
+def test_gui_channel_navigation_keys_work_in_and_out_of_command_mode(monkeypatch):
+    session, _ = make_session()
+    real_runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    submitted = []
+
+    class FakeRuntime:
+        lifecycle = "running"
+        shutdown_timeout = 1.0
+
+        def start(self):
+            pass
+
+        def get_snapshot(self):
+            return real_runtime._make_snapshot(0)
+
+        def drain_notifications(self):
+            return ()
+
+        def submit(self, kind, **kwargs):
+            submitted.append(kind)
+            if kind is GuiIntentKind.SHUTDOWN:
+                self.lifecycle = "stopped"
+            else:
+                real_runtime._apply_intent(
+                    GuiIntent(len(submitted), 0, kind, **kwargs), 0
+                )
+            return len(submitted)
+
+        def close(self, timeout=None):
+            real_runtime.close()
+
+    def key(code):
+        return SimpleNamespace(type=1, key=code, unicode="")
+
+    events = iter(
+        [
+            (key(9),),
+            (key(281),),
+            (key(280),),
+            (key(27),),
+            (key(281),),
+            (key(280),),
+            (key(27),),
+            (SimpleNamespace(type=2),),
+        ]
+    )
+    displayed = []
+    fake_pygame = SimpleNamespace(
+        QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
+        K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
+        K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
+        K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
+        K_PLUS=43, K_KP_PLUS=270, K_EQUALS=61, K_MINUS=45, K_KP_MINUS=269,
+        RESIZABLE=1, init=lambda: None, quit=lambda: None,
+        display=SimpleNamespace(
+            set_mode=lambda *args: object(), set_caption=lambda text: None,
+            flip=lambda: None,
+        ),
+        font=SimpleNamespace(SysFont=lambda *args, **kwargs: object()),
+        time=SimpleNamespace(Clock=lambda: SimpleNamespace(tick=lambda fps: None)),
+        event=SimpleNamespace(get=lambda: next(events, ())),
+    )
+    monkeypatch.setitem(sys.modules, "pygame", fake_pygame)
+    monkeypatch.setattr(
+        pygame_gui,
+        "_draw_ui",
+        lambda *args: displayed.append(
+            (
+                args[6],
+                args[3].selected_channel_id,
+                pygame_gui._footer_lines(
+                    args[3], args[4], args[6], args[7], args[8]
+                )[1],
+            )
+        ),
+    )
+
+    pygame_gui.run_gui(FakeRuntime())  # pyright: ignore[reportArgumentType]
+
+    assert submitted == [
+        GuiIntentKind.SELECT_NEXT_CHANNEL,
+        GuiIntentKind.SELECT_NEXT_CHANNEL,
+        GuiIntentKind.SELECT_PREVIOUS_CHANNEL,
+        GuiIntentKind.SELECT_NEXT_CHANNEL,
+        GuiIntentKind.SELECT_PREVIOUS_CHANNEL,
+        GuiIntentKind.SHUTDOWN,
+    ]
+    assert [frame for frame in displayed if frame[0]] == [
+        (True, "channel-2", "CHAN 2> "),
+        (True, "channel-2", "CHAN 2> "),
+        (True, "channel-3", "CHAN 3> "),
+    ]
 
 def test_gui_quit_completion_only_submits_in_command_mode(monkeypatch):
     session, _ = make_session()
@@ -1682,7 +1792,7 @@ def test_gui_quit_completion_only_submits_in_command_mode(monkeypatch):
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
         K_BACKSPACE=8, K_DELETE=127, K_d=100, K_m=109, K_UP=273, K_DOWN=274,
-        K_LEFT=276, K_RIGHT=275,
+        K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
         K_PLUS=43, K_KP_PLUS=270, K_EQUALS=61, K_MINUS=45, K_KP_MINUS=269,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(
@@ -1764,7 +1874,7 @@ def test_gui_completion_preview_commit_cancel_and_submit(monkeypatch):
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
         K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
-        K_LEFT=276, K_RIGHT=275,
+        K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(
             set_mode=lambda *args: object(), set_caption=lambda text: None,
@@ -1797,7 +1907,7 @@ def test_gui_completion_preview_commit_cancel_and_submit(monkeypatch):
         ("midi out 3 First Device", "midi out 3 First Device"),
         ("midi out 3 First ", None),
         ("midi out 3 First mi", "midi out 3 First Device"),
-        ("midi out 3 First mix", None),
+        ("midi out 3 First Device x", None),
     ]
     assert [kind for kind, _ in submitted] == [
         GuiIntentKind.MIDI_CONFIG,

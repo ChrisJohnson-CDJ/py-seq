@@ -503,7 +503,15 @@ def _footer_lines(
         f"CLK {snapshot.midi_clock_mode}/"
         f"{'ON' if snapshot.midi_clock_active else 'OFF'}"
     )
-    status = f"> {command_text}" if command_mode else status_text
+    if command_mode:
+        channel_number = next(
+            index + 1
+            for index, channel in enumerate(snapshot.channels)
+            if channel.channel_id == snapshot.selected_channel_id
+        )
+        status = f"CHAN {channel_number}> {command_text}"
+    else:
+        status = status_text
     return configuration, status
 
 
@@ -1154,10 +1162,14 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                             pygame.K_TAB,
                             pygame.K_LEFT,
                             pygame.K_RIGHT,
+                            pygame.K_PAGEUP,
+                            pygame.K_PAGEDOWN,
                             pygame.K_RETURN,
                             pygame.K_KP_ENTER,
                         ):
-                            command_text = completion.accept() + " "
+                            preview = completion.accept()
+                            if preview is not None:
+                                command_text = preview + " "
                         if event.key == pygame.K_ESCAPE:
                             completion.cancel()
                             if not command_text.strip():
@@ -1167,6 +1179,21 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                             status_text = "Ready"
                             status_until = 0.0
                             status_severity = "info"
+                        elif event.key in (pygame.K_PAGEUP, pygame.K_PAGEDOWN):
+                            completion.cancel()
+                            navigation = (
+                                GuiIntentKind.SELECT_PREVIOUS_CHANNEL
+                                if event.key == pygame.K_PAGEUP
+                                else GuiIntentKind.SELECT_NEXT_CHANNEL
+                            )
+                            try:
+                                runtime.submit(navigation)
+                            except GuiCommandQueueFull as error:
+                                status_text = str(error)
+                                status_until = time.monotonic() + 5
+                                status_severity = "error"
+                            except GuiHostUnavailable:
+                                closing = True
                         elif event.key == pygame.K_UP:
                             completion.cancel()
                             command_text = command_history.previous(command_text)
@@ -1276,6 +1303,10 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                             runtime.submit(GuiIntentKind.TRANSPORT_TOGGLE)
                         elif event.key == pygame.K_TAB:
                             runtime.submit(GuiIntentKind.SELECT_NEXT_CHANNEL)
+                        elif event.key == pygame.K_PAGEDOWN:
+                            runtime.submit(GuiIntentKind.SELECT_NEXT_CHANNEL)
+                        elif event.key == pygame.K_PAGEUP:
+                            runtime.submit(GuiIntentKind.SELECT_PREVIOUS_CHANNEL)
                         elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                             runtime.submit(GuiIntentKind.RECORDING_TOGGLE)
                         elif event.key == pygame.K_BACKSPACE:
