@@ -1164,8 +1164,9 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                 command_mode = False
                             command_text = ""
                             command_history.reset_navigation()
-                            status_text = "Command cancelled"
-                            status_until = time.monotonic() + 2
+                            status_text = "Ready"
+                            status_until = 0.0
+                            status_severity = "info"
                         elif event.key == pygame.K_UP:
                             completion.cancel()
                             command_text = command_history.previous(command_text)

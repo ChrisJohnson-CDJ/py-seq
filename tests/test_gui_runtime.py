@@ -1572,6 +1572,74 @@ def test_gui_backspace_deletes_command_tokens_and_preserves_overwrite_hotkey(mon
     ] == [120.0, 60.0]
     real_runtime.close()
 
+def test_gui_escape_exits_command_mode_with_ready_status(monkeypatch):
+    session, _ = make_session()
+    real_runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    snapshot = real_runtime.get_snapshot()
+    submitted = []
+
+    class FakeRuntime:
+        lifecycle = "running"
+        shutdown_timeout = 1.0
+
+        def start(self):
+            pass
+
+        def get_snapshot(self):
+            return snapshot
+
+        def drain_notifications(self):
+            return ()
+
+        def submit(self, kind, **kwargs):
+            submitted.append(kind)
+            if kind is GuiIntentKind.SHUTDOWN:
+                self.lifecycle = "stopped"
+            return len(submitted)
+
+        def close(self, timeout=None):
+            pass
+
+    def key(code, text=""):
+        return SimpleNamespace(type=1, key=code, unicode=text)
+
+    events = iter((
+        (key(27),),
+        (key(27),),
+        (SimpleNamespace(type=2),),
+    ))
+    displayed = []
+    fake_pygame = SimpleNamespace(
+        QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
+        K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
+        K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
+        K_LEFT=276, K_RIGHT=275,
+        K_PLUS=43, K_KP_PLUS=270, K_EQUALS=61, K_MINUS=45, K_KP_MINUS=269,
+        RESIZABLE=1, init=lambda: None, quit=lambda: None,
+        display=SimpleNamespace(
+            set_mode=lambda *args: object(), set_caption=lambda text: None,
+            flip=lambda: None,
+        ),
+        font=SimpleNamespace(SysFont=lambda *args, **kwargs: object()),
+        time=SimpleNamespace(Clock=lambda: SimpleNamespace(tick=lambda fps: None)),
+        event=SimpleNamespace(get=lambda: next(events, ())),
+    )
+    monkeypatch.setitem(sys.modules, "pygame", fake_pygame)
+    monkeypatch.setattr(
+        pygame_gui,
+        "_draw_ui",
+        lambda *args: displayed.append((args[6], args[7], args[8])),
+    )
+
+    pygame_gui.run_gui(FakeRuntime())  # pyright: ignore[reportArgumentType]
+
+    assert displayed == [
+        (True, "", "Ready"),
+        (False, "", "Ready"),
+        (False, "", "Ready"),
+    ]
+    real_runtime.close()
+
 def test_gui_quit_completion_only_submits_in_command_mode(monkeypatch):
     session, _ = make_session()
     real_runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
