@@ -442,7 +442,11 @@ def test_skip_and_tab_commands_are_processed_in_queue_order():
     runtime._process_pending()
 
     assert session.active_channel == 2
+    assert runtime.get_snapshot().skipped_channel_ids == ("channel-1", "channel-2")
     assert [item.kind for item in runtime.drain_notifications()].count("command_applied") == 4
+    runtime._commands.put_nowait(GuiIntent(5, 0, GuiIntentKind.SKIP_CHANNEL))
+    runtime._process_pending()
+    assert runtime.get_snapshot().skipped_channel_ids == ()
     runtime.close()
 
 

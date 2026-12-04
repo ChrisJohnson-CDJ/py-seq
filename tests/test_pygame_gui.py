@@ -22,6 +22,7 @@ from py_seq.pygame_gui import (
     PLAYHEAD,
     _beat_to_x,
     _draw_note_lane,
+    _draw_footer_configuration,
     _draw_ui,
     _format_beat_position,
     _footer_lines,
@@ -774,8 +775,8 @@ def test_gui_footer_keeps_recording_configuration_separate_from_status():
     )
 
     assert configuration == (
-        "BEAT 1:00  REC WAITING_STOP  START BEAT  STOP LOOP  "
-        "REF channel-1  RESET OFF  MIDI TRN OFF/OFF  CLK OFF/OFF"
+        "BEAT 1:00 | REC WAITING_STOP | START BEAT | STOP LOOP | "
+        "REF channel-1 | RESET OFF | MIDI TRN OFF/OFF | CLK OFF/OFF"
     )
     assert status == "Channel cleared"
     assert not any(
@@ -914,6 +915,41 @@ def test_pitch_and_beat_coordinates_preserve_existing_scale():
     assert _pitch_to_y(0, timeline) == 112
     assert _pitch_to_y(127, timeline) == 28
     assert _beat_to_x(8.25, 4.25, timeline) == 50
+
+
+def test_footer_configuration_spreads_fields_and_truncates_when_narrow():
+    class Font:
+        def size(self, text):
+            return (len(text) * 5, 10)
+
+        def render(self, text, antialias, color):
+            return text
+
+    class Screen:
+        def __init__(self):
+            self.items = []
+
+        def blit(self, text, position):
+            self.items.append((text, position))
+
+    font = Font()
+    screen = Screen()
+    _draw_footer_configuration(screen, "BEAT 0 | REC IDLE | START NOW", font, 200, 30)
+
+    assert screen.items[0] == ("BEAT 0", (20, 30))
+    assert screen.items[-1] == ("START NOW", (175, 30))
+    assert [text for text, _ in screen.items] == [
+        "BEAT 0", " | ", "REC IDLE", " | ", "START NOW"
+    ]
+    for (text, (x, _)), (_, (next_x, _)) in zip(screen.items, screen.items[1:]):
+        assert x + font.size(text)[0] <= next_x
+
+    narrow_screen = Screen()
+    _draw_footer_configuration(narrow_screen, "BEAT 0 | REC IDLE | START NOW", font, 60, 30)
+    assert len(narrow_screen.items) == 1
+    text, (x, _) = narrow_screen.items[0]
+    assert text.endswith("...")
+    assert x + font.size(text)[0] <= 20 + 60
 
 
 def test_footer_text_truncation_uses_pixel_width_and_handles_narrow_width():
@@ -1371,8 +1407,12 @@ def test_zero_tempo_uses_beats_and_title_bar_displays_input_bpm(
             self.draw = Draw()
 
     class Font:
+        def __init__(self):
+            self.colors = {}
+
         def render(self, text, *args):
             assert args
+            self.colors[text] = args[-1]
             return text
 
         def size(self, text):
@@ -1495,3 +1535,34 @@ def test_zero_tempo_uses_beats_and_title_bar_displays_input_bpm(
     )
     assert "CHAN 1> mi" in screen.texts
     assert "  [Tab: midi]" in screen.texts
+
+    screen.texts.clear()
+    screen.placements.clear()
+    _draw_ui(
+        pygame,
+        screen,
+        {"title": font, "small": font, "small_bold": font, "note": font},
+        replace(
+            snapshot,
+            skipped_channel_ids=("channel-1", "channel-2"),
+            muted_channel_ids=("channel-1", "channel-3"),
+        ),
+        0,
+        False,
+        False,
+        "",
+        "",
+        set(),
+    )
+    assert "SKIPPED / MUTED / RECORDING" in screen.texts
+    assert "SKIPPED" in screen.texts
+    assert "MUTED" in screen.texts
+    assert font.colors["SKIPPED / MUTED / RECORDING"] == LOOP_BOUNDARY
+    assert font.colors["SKIPPED"] == LOOP_BOUNDARY
+    assert screen.placements["SKIPPED / MUTED / RECORDING"][0] + font.size(
+        "SKIPPED / MUTED / RECORDING"
+    )[0] == 800 - 18 - 12
+    metadata = next(text for text in screen.texts if text.startswith("A OUT"))
+    assert screen.placements[metadata][0] + font.size(metadata)[0] < (
+        screen.placements["SKIPPED / MUTED / RECORDING"][0]
+    )

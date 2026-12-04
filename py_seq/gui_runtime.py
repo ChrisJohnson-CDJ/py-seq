@@ -229,6 +229,7 @@ class GuiSnapshot:
     midi_clock_active: bool = False
     muted_channel_ids: tuple[str, ...] = ()
     mute_all: bool = False
+    skipped_channel_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1391,6 +1392,9 @@ class FourChannelGuiRuntime:
                 _CHANNEL_IDS[index] for index in sorted(self.session.muted_channels)
             ),
             mute_all=self.session.mute_all,
+            skipped_channel_ids=tuple(
+                _CHANNEL_IDS[index] for index in sorted(self._skipped_channels)
+            ),
         )
 
     def _channel_snapshot(self, index: int) -> GuiChannelSnapshot:

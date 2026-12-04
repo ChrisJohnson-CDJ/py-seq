@@ -485,11 +485,11 @@ def _footer_lines(
     if snapshot.recording_stop_gesture_cycle:
         stop_mode = f"{stop_mode} CYCLE"
     configuration = (
-        f"BEAT {_format_beat_position(display_beats)}  REC {snapshot.recording_state}  "
-        f"START {start_mode}  STOP {stop_mode}  REF {reference}  "
-        f"RESET {_reset_mode_label(snapshot)}  "
+        f"BEAT {_format_beat_position(display_beats)} | REC {snapshot.recording_state} | "
+        f"START {start_mode} | STOP {stop_mode} | REF {reference} | "
+        f"RESET {_reset_mode_label(snapshot)} | "
         f"MIDI TRN {snapshot.midi_transport_mode}/"
-        f"{'PENDING' if snapshot.midi_transport_start_pending else 'ON' if snapshot.midi_transport_active else 'OFF'}  "
+        f"{'PENDING' if snapshot.midi_transport_start_pending else 'ON' if snapshot.midi_transport_active else 'OFF'} | "
         f"CLK {snapshot.midi_clock_mode}/"
         f"{'ON' if snapshot.midi_clock_active else 'OFF'}"
     )
@@ -929,13 +929,6 @@ def _draw_ui(
             f"BANK {channel.bank_msb:03d}  PRG {channel.program:03d}   "
             f"LOOP {length_label}   {loop_label}"
         )
-        _draw_text(
-            screen,
-            metadata,
-            fonts["small_bold"] if selected else fonts["small"],
-            color if selected else SECONDARY,
-            (rect.x + 12, rect.y + 7),
-        )
         state_label = ""
         if selected and snapshot.recording_state == "WAITING_START":
             state_label = (
@@ -957,13 +950,33 @@ def _draw_ui(
             state_label = (
                 "MUTED / " + state_label if state_label else "MUTED"
             )
+        if channel.channel_id in snapshot.skipped_channel_ids:
+            state_label = (
+                "SKIPPED / " + state_label if state_label else "SKIPPED"
+            )
+        label_x = rect.right - 12
+        if state_label:
+            state_label = _truncate_text(state_label, fonts["small_bold"], rect.width - 24)
+            label_x -= fonts["small_bold"].size(state_label)[0]
+        metadata_font = fonts["small_bold"] if selected else fonts["small"]
+        if state_label:
+            metadata = _truncate_text(
+                metadata, metadata_font, max(0, label_x - (rect.x + 12) - 8)
+            )
+        _draw_text(
+            screen,
+            metadata,
+            metadata_font,
+            color if selected else SECONDARY,
+            (rect.x + 12, rect.y + 7),
+        )
         if state_label:
             _draw_text(
                 screen,
                 state_label,
                 fonts["small_bold"],
                 LOOP_BOUNDARY,
-                (rect.right - 160, rect.y + 7),
+                (label_x, rect.y + 7),
             )
 
         gauge = pygame.Rect(rect.x + 12, rect.y + 28, rect.width - 24, 3)
@@ -995,13 +1008,7 @@ def _draw_ui(
     configuration, status = _footer_lines(
         snapshot, display_beats, command_mode, command_text, status_text
     )
-    _draw_text(
-        screen,
-        _truncate_text(configuration, fonts["small"], width - 40),
-        fonts["small"],
-        SECONDARY,
-        (20, footer_y),
-    )
+    _draw_footer_configuration(screen, configuration, fonts["small"], width - 40, footer_y)
     font = fonts["small_bold"]
     available_width = width - 40
     if command_mode and completion_preview is not None:
@@ -1021,6 +1028,31 @@ def _draw_ui(
             PRIMARY,
             (20, footer_y + 17),
         )
+
+
+def _draw_footer_configuration(screen, configuration, font, available_width: int, y: int) -> None:
+    parts = configuration.split(" | ")
+    separator = " | "
+    gaps = len(parts) - 1
+    widths = [font.size(part)[0] for part in parts]
+    separator_width = font.size(separator)[0]
+    extra = available_width - sum(widths) - gaps * separator_width
+    if extra < 0 or not gaps:
+        _draw_text(
+            screen, _truncate_text(configuration, font, available_width),
+            font, SECONDARY, (20, y),
+        )
+        return
+
+    spacing, remainder = divmod(extra, gaps)
+    x = 20
+    for index, (part, part_width) in enumerate(zip(parts, widths)):
+        _draw_text(screen, part, font, SECONDARY, (x, y))
+        x += part_width
+        if index < gaps:
+            gap = spacing + (index < remainder)
+            _draw_text(screen, separator, font, SECONDARY, (x + gap // 2, y))
+            x += separator_width + gap
 
 
 def _truncate_text(text, font, available_width: int) -> str:

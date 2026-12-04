@@ -39,7 +39,8 @@ muted.
 The `skip` command affects Tab and Page Up/Down navigation. Skipping the
 selected channel does not immediately change the selection. If every channel is
 skipped, navigation leaves the selection unchanged. Skip settings last for the
-application session.
+application session. Skipped channels display a red `SKIPPED` label on their
+channel bar, alongside `MUTED` when applicable.
 
 ## Commands
 
@@ -421,8 +422,10 @@ boundaries; they resume when transport starts again.
 
 The footer has two lines. The first shows the zero-based musical beat position
 rounded to 1/64 beat (for example, `BEAT 127:32`), recording status, start and
-stop modes and counts, reference channel, and reset mode. Rounding is
-display-only; the internal tick position stays exact. The second line shows
+stop modes and counts, reference channel, reset mode, and MIDI output modes.
+Fields are separated by `|` and spread across the available width; narrow
+windows truncate the line. Rounding is display-only; the internal tick position
+stays exact. The second line shows
 status messages or the active command prompt.
 
 Each channel's label line shows its letter identifier, name, transposition
