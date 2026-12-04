@@ -91,6 +91,29 @@ def test_runtime_applies_parsed_gui_command_without_reparsing(monkeypatch):
     runtime.close()
 
 
+def test_reference_without_number_uses_selected_channel_and_rejects_stale_selection():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    session.select_channel(1)
+    parsed = parse_gui_command("reference", selected_channel_id="channel-2")
+    intent = GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value)
+
+    runtime._apply_intent(intent, 0)
+    assert session.reference_channel == 1
+
+    session.select_channel(2)
+    with pytest.raises(ValueError, match="selected channel changed"):
+        runtime._apply_intent(intent, 0)
+    assert session.reference_channel == 1
+
+    parsed = parse_gui_command("reference", selected_channel_id="channel-3")
+    runtime._apply_intent(
+        GuiIntent(2, 0, parsed.kind, parsed.channel_id, parsed.value), 0
+    )
+    assert session.reference_channel == 2
+    runtime.close()
+
+
 def test_tuning_closes_each_note_before_the_next_and_on_cleanup():
     session, sinks = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
@@ -350,14 +373,17 @@ def test_previous_channel_navigation_wraps_and_respects_skipped_channels():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
 
-    runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.SELECT_PREVIOUS_CHANNEL), 0)
-    assert session.active_channel == 3
-
     runtime._apply_intent(
-        GuiIntent(2, 0, GuiIntentKind.SKIP_CHANNEL, value=2), 0
+        GuiIntent(1, 0, GuiIntentKind.SELECT_CHANNEL, channel_id="channel-4"), 0
     )
-    runtime._apply_intent(GuiIntent(3, 0, GuiIntentKind.SELECT_PREVIOUS_CHANNEL), 0)
-    assert session.active_channel == 1
+    runtime._apply_intent(
+        GuiIntent(2, 0, GuiIntentKind.SKIP_CHANNEL, channel_id="channel-4"), 0
+    )
+    runtime._apply_intent(
+        GuiIntent(3, 0, GuiIntentKind.SELECT_CHANNEL, channel_id="channel-1"), 0
+    )
+    runtime._apply_intent(GuiIntent(4, 0, GuiIntentKind.SELECT_PREVIOUS_CHANNEL), 0)
+    assert session.active_channel == 2
 
     runtime.close()
 
@@ -367,7 +393,8 @@ def test_skip_commands_control_tab_navigation():
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
 
     def apply_command(text):
-        parsed = parse_gui_command(text, selected_channel_id="channel-1")
+        selected_channel_id = f"channel-{session.active_channel + 1}"
+        parsed = parse_gui_command(text, selected_channel_id=selected_channel_id)
         runtime._apply_intent(
             GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value), 0
         )
@@ -376,13 +403,14 @@ def test_skip_commands_control_tab_navigation():
         runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.SELECT_NEXT_CHANNEL), 0)
         return session.active_channel + 1
 
-    apply_command("skip 1")
-    apply_command("skip 1")
-    apply_command("skip 3")
-    assert [tab(), tab(), tab(), tab()] == [2, 4, 2, 4]
-    apply_command("skip 2")
+    apply_command("skip")
+    apply_command("skip")
+    assert tab() == 2
+    apply_command("skip")
+    assert tab() == 3
+    apply_command("skip")
     assert tab() == 4
-    apply_command("skip 4")
+    apply_command("skip")
     assert tab() == 4
     apply_command("skip none")
     assert [tab(), tab(), tab(), tab()] == [1, 2, 3, 4]
@@ -390,7 +418,7 @@ def test_skip_commands_control_tab_navigation():
 
 
 @pytest.mark.parametrize(
-    "command", ["skip", "skip 0", "skip 5", "skip -1", "skip all", "skip none extra"]
+    "command", ["skip 0", "skip 1", "skip 5", "skip -1", "skip all", "skip none extra"]
 )
 def test_skip_command_rejects_invalid_arguments(command):
     with pytest.raises(ValueError):
@@ -400,17 +428,21 @@ def test_skip_command_rejects_invalid_arguments(command):
 def test_skip_and_tab_commands_are_processed_in_queue_order():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
-    for request_id, text in enumerate(("skip 2", "skip 3"), start=1):
-        parsed = parse_gui_command(text, selected_channel_id="channel-1")
-        runtime._commands.put_nowait(
-            GuiIntent(request_id, 0, parsed.kind, parsed.channel_id, parsed.value)
-        )
-    runtime._commands.put_nowait(GuiIntent(3, 0, GuiIntentKind.SELECT_NEXT_CHANNEL))
+    parsed = parse_gui_command("skip", selected_channel_id="channel-1")
+    runtime._commands.put_nowait(
+        GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value)
+    )
+    runtime._commands.put_nowait(GuiIntent(2, 0, GuiIntentKind.SELECT_NEXT_CHANNEL))
+    parsed = parse_gui_command("skip", selected_channel_id="channel-2")
+    runtime._commands.put_nowait(
+        GuiIntent(3, 0, parsed.kind, parsed.channel_id, parsed.value)
+    )
+    runtime._commands.put_nowait(GuiIntent(4, 0, GuiIntentKind.SELECT_NEXT_CHANNEL))
 
     runtime._process_pending()
 
-    assert session.active_channel == 3
-    assert [item.kind for item in runtime.drain_notifications()].count("command_applied") == 3
+    assert session.active_channel == 2
+    assert [item.kind for item in runtime.drain_notifications()].count("command_applied") == 4
     runtime.close()
 
 

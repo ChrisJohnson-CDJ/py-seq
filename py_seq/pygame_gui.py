@@ -326,15 +326,7 @@ def parse_gui_command(
 
     command_parts = command_stripped.lower().split(maxsplit=1)
     command_word = command_parts[0] if command_parts else ""
-    is_program_command = (
-        command_word == "p"
-        or (
-            command_word.startswith("p")
-            and len(command_word) > 1
-            and command_word[1].isdigit()
-        )
-    )
-    if command_word and not is_program_command and not is_transpose_command:
+    if command_word and not is_transpose_command:
         command_word = resolve_keyword(
             command_word,
             _GUI_COMMAND_KEYWORDS,
@@ -363,7 +355,15 @@ def parse_gui_command(
             selected_channel_id,
             parse_copy_command(command),
         )
-    if command_word in ("start", "stop", "reference"):
+    if command_word == "reference":
+        if len(command_parts) != 1:
+            raise GuiCommandError("use 'reference' with no arguments")
+        return ParsedGuiCommand(
+            GuiIntentKind.RECORDING_SYNC,
+            selected_channel_id,
+            "reference",
+        )
+    if command_word in ("start", "stop"):
         return ParsedGuiCommand(
             GuiIntentKind.RECORDING_SYNC,
             value=parse_recording_sync_command(command),
@@ -394,14 +394,15 @@ def parse_gui_command(
         )
     if command_word == "skip":
         parts = command_stripped.lower().split()
-        if len(parts) != 2:
-            raise GuiCommandError("use 'skip {1-4|none}'")
-        if parts[1] in tuple(str(index) for index in range(1, CHANNEL_COUNT + 1)):
-            value = int(parts[1]) - 1
-        else:
+        if len(parts) == 1:
+            return ParsedGuiCommand(
+                GuiIntentKind.SKIP_CHANNEL,
+                selected_channel_id,
+            )
+        if len(parts) == 2:
             resolve_keyword(parts[1], _SKIP_KEYWORDS)
-            value = None
-        return ParsedGuiCommand(GuiIntentKind.SKIP_CHANNEL, value=value)
+            return ParsedGuiCommand(GuiIntentKind.SKIP_CHANNEL)
+        raise GuiCommandError("use 'skip' or 'skip none'")
     if command_word == "tune":
         raise GuiCommandError("use 'tune C0' through 'tune C4'")
 
@@ -417,18 +418,7 @@ def parse_gui_command(
             transpose_cmd,
         )
 
-    parsed = parse_program_command(command)
-    kind = (
-        GuiIntentKind.PROGRAM
-        if parsed.bank_msb is None
-        else GuiIntentKind.BANK_PROGRAM
-    )
-    return ParsedGuiCommand(
-        kind,
-        selected_channel_id,
-        parsed.program,
-        parsed.bank_msb,
-    )
+    raise GuiCommandError("Invalid command")
 
 def _is_complete_command(command: str, selected_channel_id: str) -> bool:
     if _is_quit_command(command):

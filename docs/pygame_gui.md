@@ -11,6 +11,8 @@ GUI redraws do not control transport or recording.
 | --- | --- |
 | Space | Start or stop the transport |
 | Tab | Select the next channel not excluded by `skip` |
+| Page Down | Select the next channel not excluded by `skip` |
+| Page Up | Select the previous channel not excluded by `skip` |
 | Enter | Arm recording, cancel a waiting start, stop recording, or cancel a pending stop |
 | Backspace | Toggle overwrite for the selected channel; enabling overwrite also arms recording |
 | Delete | Clear the selected channel's tape |
@@ -34,9 +36,10 @@ retargeting it. Mute is tracked per channel. Pressing M toggles only the selecte
 channel, so after `mute all` pressing M unmutes that channel and leaves the others
 muted.
 
-The `skip` command affects Tab navigation only. Skipping the selected channel
-does not immediately change the selection. If every channel is skipped, Tab
-leaves the selection unchanged. Skip settings last for the application session.
+The `skip` command affects Tab and Page Up/Down navigation. Skipping the
+selected channel does not immediately change the selection. If every channel is
+skipped, navigation leaves the selection unchanged. Skip settings last for the
+application session.
 
 ## Commands
 
@@ -98,8 +101,6 @@ numbers, or MIDI device names.
 | Command | Action |
 | --- | --- |
 | `q` or `quit` | Shut down the host and release MIDI resources |
-| `pNNN` | Send a program change, from `000` to `127` |
-| `pBBB:PPP` | Send bank MSB and program, each from `000` to `127` |
 | `length {beats\|m/n\|beats+m/n}` | Set the selected empty channel's loop length |
 | `copy {1-4}` | Overwrite the selected channel's loop with another channel's length, notes, phase origin, and transpose |
 | `phase +{duration}` or `phase -{duration}` | Advance or retard the selected channel's playback phase |
@@ -117,7 +118,7 @@ numbers, or MIDI device names.
 | `stop gesture [N] cycle` (also `cyc` or `cy`) | Record through the `N`th gesture end, then stop at the next incoming gesture start |
 | `stop loop` | Stop at the next wrap of the reference channel |
 | `stop transport` | Automatically stop on an incoming MIDI Stop message |
-| `reference N` | Select reference channel `1`-`4` for loop-synchronized start/stop |
+| `reference` | Use the selected channel as the reference for loop-synchronized start/stop |
 | `reset off` | Disable automatic resets without changing position |
 | `reset beat [length]` | Reset at interval multiples from the current beat origin (default: 1 beat) |
 | `reset loop` | Reset at each future wrap of the reference channel |
@@ -130,8 +131,8 @@ numbers, or MIDI device names.
 | `midi label clear` | Clear the selected loop's display label |
 | `mute all` | Mute all channels; output is suppressed but recording and playback continue internally |
 | `mute off` | Unmute all channels |
-| `skip {1-4}` | Exclude that channel from Tab navigation; repeating the command has no further effect |
-| `skip none` | Include all channels in Tab navigation again |
+| `skip` | Exclude the selected channel from Tab and Page Up/Down navigation; repeating the command has no further effect |
+| `skip none` | Include all channels in Tab and Page Up/Down navigation again |
 | `tune C0` through `tune C4` | Hold a tuning note on all configured MIDI outputs |
 | `+N` | Transpose the selected channel up by N semitones (relative to its current offset) |
 | `-N` | Transpose the selected channel down by N semitones (relative to its current offset) |

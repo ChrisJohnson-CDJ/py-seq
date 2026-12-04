@@ -982,6 +982,14 @@ class FourChannelGuiRuntime:
             self.session.toggle_recording()
             return
         if intent.kind is GuiIntentKind.RECORDING_SYNC:
+            if intent.value == "reference" and intent.channel_id is not None:
+                reference_channel = self._channel_index(intent.channel_id)
+                if reference_channel != self.session.active_channel:
+                    raise ValueError(
+                        "selected channel changed before command was applied"
+                    )
+                self.session.configure_recording_sync(reference_channel=reference_channel)
+                return
             if isinstance(intent.value, str):
                 command = parse_recording_sync_command(intent.value)
             elif isinstance(intent.value, RecordingSyncCommand):
@@ -1116,16 +1124,17 @@ class FourChannelGuiRuntime:
             return
         if intent.kind is GuiIntentKind.SKIP_CHANNEL:
             value = intent.value
-            if value is None:
+            if value is not None:
+                raise TypeError("skip command does not accept a channel number")
+            if intent.channel_id is None:
                 self._skipped_channels.clear()
-            elif (
-                isinstance(value, int)
-                and not isinstance(value, bool)
-                and 0 <= value < CHANNEL_COUNT
-            ):
-                self._skipped_channels.add(value)
             else:
-                raise ValueError("skip channel must be from 1 to 4 or none")
+                channel_index = self._channel_index(intent.channel_id)
+                if channel_index != self.session.active_channel:
+                    raise ValueError(
+                        "selected channel changed before command was applied"
+                    )
+                self._skipped_channels.add(channel_index)
             return
         if intent.kind is GuiIntentKind.OVERWRITE_TOGGLE:
             self._set_overwrite(not self._is_overwrite_armed())
@@ -1489,11 +1498,9 @@ class FourChannelGuiRuntime:
         ):
             return f"Selected channel {_CHANNEL_IDS[self.session.active_channel]}"
         if intent.kind is GuiIntentKind.SKIP_CHANNEL:
-            if intent.value is None:
+            if intent.channel_id is None:
                 return "Channel skips cleared"
-            if not isinstance(intent.value, int) or isinstance(intent.value, bool):
-                raise RuntimeError("validated skip intent has no channel number")
-            return f"Skipping channel {intent.value + 1}"
+            return f"Skipping channel {self._channel_index(intent.channel_id) + 1}"
         if intent.kind is GuiIntentKind.OVERWRITE_TOGGLE:
             return "Overwrite enabled" if self._is_overwrite_armed() else "Overwrite disabled"
         if intent.kind is GuiIntentKind.MUTE_TOGGLE:
@@ -1612,6 +1619,8 @@ class FourChannelGuiRuntime:
     def _validate_intent(intent: GuiIntent) -> None:
         if not isinstance(intent.kind, GuiIntentKind):
             raise TypeError("kind must be a GuiIntentKind")
+        if intent.kind is GuiIntentKind.SKIP_CHANNEL and intent.value is not None:
+            raise TypeError("SKIP_CHANNEL does not accept a channel number")
         if intent.kind is GuiIntentKind.TUNE and intent.value is not None:
             if (
                 isinstance(intent.value, bool)

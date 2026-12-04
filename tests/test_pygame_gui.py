@@ -211,6 +211,14 @@ def test_gui_command_parser_maps_text_to_typed_intents():
     assert sync.value.start_gesture_count == 6
     assert sync.channel_id is None
 
+    reference = parse_gui_command("ref", selected_channel_id=selected_channel)
+    assert reference.kind is GuiIntentKind.RECORDING_SYNC
+    assert reference.channel_id == selected_channel
+    assert reference.value == "reference"
+
+    with pytest.raises(GuiCommandError, match="no arguments"):
+        parse_gui_command("reference 4", selected_channel_id=selected_channel)
+
     reset = parse_gui_command("reset beat 2", selected_channel_id=selected_channel)
     assert reset.kind is GuiIntentKind.RESET_CONFIG
     assert isinstance(reset.value, ResetCommand)
@@ -244,14 +252,21 @@ def test_gui_command_parser_maps_text_to_typed_intents():
     assert midi_config.channel_id == selected_channel
     assert midi_config.value == MidiConfigCommand("out", 3, "Other Device")
 
-    program = parse_gui_command("p007:042", selected_channel_id=selected_channel)
-    assert program.kind is GuiIntentKind.BANK_PROGRAM
-    assert program.channel_id == selected_channel
-    assert program.value == 42
-    assert program.bank_msb == 7
-
     with pytest.raises(ValueError, match="Ambiguous"):
         parse_gui_command("st beat", selected_channel_id=selected_channel)
+
+
+@pytest.mark.parametrize("command", ["p042", "P007:042"])
+def test_gui_command_rejects_removed_program_commands(command):
+    with pytest.raises(ValueError, match="Unknown keyword"):
+        parse_gui_command(command, selected_channel_id="channel-1")
+
+
+def test_phase_command_accepts_p_prefix():
+    command = parse_gui_command("p +1", selected_channel_id="channel-2")
+    assert command.kind is GuiIntentKind.PHASE_SHIFT
+    assert command.channel_id == "channel-2"
+    assert command.value == 960
 
 
 @pytest.mark.parametrize("command", ["quit", " QUIT ", "Quit", "q", " Q "])
