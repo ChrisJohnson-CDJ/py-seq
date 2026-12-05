@@ -77,6 +77,11 @@ python -m py_seq.pygame_gui \
   --fps 15
 ```
 
+All of these options are optional. Running `python -m py_seq.pygame_gui` with
+no arguments starts the GUI with unassigned MIDI routes, empty loops, and 10 BPM.
+MIDI settings saved from earlier sessions are restored, and loop lengths, tempo,
+and MIDI routing can also be set from command mode in the GUI.
+
 The GUI defaults to 15 FPS. Its host worker advances playback independently of
 redraws; MIDI timing does not use GUI-interpolated position. GUI quit requests
 orderly looper shutdown, MIDI panic/release, and port cleanup. See
