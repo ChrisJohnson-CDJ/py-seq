@@ -272,6 +272,23 @@ class PlaybackCoordinator:
         channel.recorder.clear(tick)
         self._reconcile(channel, tick)
 
+    def trim_tape(
+        self, channel_index: int, tick: int, trim_ticks: int
+    ) -> int:
+        tick = _tick(tick)
+        trim_ticks = _tick(trim_ticks, "trim_ticks")
+        self._advance_to(tick)
+        channel = self._channel(channel_index)
+        previous = channel.scheduler.active_interval
+        length = channel.scheduler.tape.trim_end(trim_ticks)
+        if previous is not None:
+            current = channel.scheduler.tape.at(
+                tick - channel.scheduler.phase_origin_tick
+            )
+            channel.articulator.retarget_playback_interval(previous, current)
+        self._reconcile(channel, tick)
+        return length
+
     def set_focus(self, channel_index: int, tick: int) -> None:
         tick = _tick(tick)
         self._advance_to(tick)

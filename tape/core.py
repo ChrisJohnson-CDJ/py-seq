@@ -328,6 +328,53 @@ class Tape:
             self._revision += 1
             self._length_provisional = True
 
+    def trim_end(self, trim_ticks: int) -> int:
+        """Shorten the loop by trimming its end and adapting crossing intervals."""
+        trim_ticks = _require_integer(trim_ticks, "trim_ticks")
+        if trim_ticks < 0:
+            raise ValueError("trim_ticks must be nonnegative")
+        if trim_ticks == 0 or self._length_ticks == 0:
+            return self._length_ticks
+
+        old_length = self._length_ticks
+        new_length = max(0, old_length - trim_ticks)
+        candidate: dict[int, VoiceInterval] = {}
+        if new_length:
+            for interval in self._intervals.values():
+                end = interval.start + interval.duration
+                if end <= old_length:
+                    if interval.start >= new_length:
+                        continue
+                    start = interval.start
+                    duration = min(interval.duration, new_length - start)
+                else:
+                    original_end = end - old_length
+                    if interval.start < new_length:
+                        start = interval.start
+                        duration = new_length - start + original_end
+                    else:
+                        start = 0
+                        duration = min(original_end, new_length)
+
+                candidate[interval.id] = VoiceInterval(
+                    interval.id,
+                    start,
+                    duration,
+                    interval.pitch,
+                    interval.velocity,
+                    interval.gesture_id,
+                )
+            self._validate_non_overlapping(
+                candidate.values(), length_ticks=new_length
+            )
+
+        self._length_ticks = new_length
+        self._intervals = candidate
+        if new_length == 0:
+            self._length_provisional = True
+        self._revision += 1
+        return new_length
+
     def set_empty_length_ticks(self, length_ticks: int) -> None:
         """Set an empty tape's loop length without changing its phase origin."""
         _require_integer(length_ticks, "length_ticks")
@@ -379,15 +426,21 @@ class Tape:
                 f"interval ID {interval.id} velocity {interval.velocity} must be in [1, 127]"
             )
 
-    def _validate_non_overlapping(self, intervals: Iterable[VoiceInterval]) -> None:
+    def _validate_non_overlapping(
+        self,
+        intervals: Iterable[VoiceInterval],
+        *,
+        length_ticks: int | None = None,
+    ) -> None:
+        length = self._length_ticks if length_ticks is None else length_ticks
         ordered = sorted(intervals, key=lambda item: (item.start, item.id))
         for index, first in enumerate(ordered):
             first_ranges = _linear_ranges(
-                first.start, first.duration, self._length_ticks
+                first.start, first.duration, length
             )
             for second in ordered[index + 1 :]:
                 second_ranges = _linear_ranges(
-                    second.start, second.duration, self._length_ticks
+                    second.start, second.duration, length
                 )
                 if _ranges_overlap(first_ranges, second_ranges):
                     raise TapeOverlapError(

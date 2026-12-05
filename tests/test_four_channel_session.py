@@ -543,6 +543,49 @@ def test_set_loop_length_rejects_unsupported_changes_without_mutation():
     recording.close()
 
 
+def test_trimming_running_loop_keeps_active_note_until_new_boundary():
+    session, sinks = make_session((100, 200, 300, 400))
+    session.tape(0).insert(IntervalInsert(10, 70, 60, 90, 1))
+    session.reset(5)
+    session.toggle_transport()
+    session.advance(25)
+
+    assert session.trim_loop(0, 30) == 70
+    assert session.tape(0).intervals()[0].duration == 60
+    assert session.phase_origin_tick(0) == 5
+    assert [
+        (message.type, message.note)
+        for message in sinks[0].messages
+        if message.type in ("note_on", "note_off")
+    ] == [("note_on", 60)]
+
+    session.advance(74)
+    assert [
+        message.type
+        for message in sinks[0].messages
+        if message.type in ("note_on", "note_off")
+    ] == ["note_on"]
+    session.advance(75)
+    assert [
+        (message.type, message.note)
+        for message in sinks[0].messages
+        if message.type in ("note_on", "note_off")
+    ] == [("note_on", 60), ("note_off", 60)]
+    session.close()
+
+
+def test_trimming_at_least_loop_length_empties_loop_and_disables_loop_reset():
+    session, _ = make_session((100, 200, 300, 400))
+    session.tape(0).insert(IntervalInsert(10, 20, 60, 90, 1))
+    session.configure_recording_sync(reference_channel=0)
+    session.configure_reset(ResetMode.LOOP)
+
+    assert session.trim_loop(0, 100) == 0
+    assert session.tape(0).intervals() == ()
+    assert session.reset_mode is ResetMode.OFF
+    session.close()
+
+
 def test_synchronized_start_excludes_waiting_time_and_captures_held_voice_at_zero():
     session, sinks = make_session((0, 0, 0, 0))
     session.toggle_transport()

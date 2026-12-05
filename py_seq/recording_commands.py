@@ -182,6 +182,20 @@ def parse_length_command(command: str) -> int:
     return length_ticks
 
 
+def parse_trim_command(command: str) -> int:
+    if not isinstance(command, str):
+        raise TypeError("command must be a string")
+    parts = command.strip().lower().split()
+    if parts:
+        parts[0] = resolve_keyword(parts[0], ("trim",))
+    if len(parts) != 2:
+        raise ValueError("use 'trim {beats|m/n|beats+m/n|beats-m/n}'")
+    trim_ticks = parse_musical_length(parts[1])
+    if trim_ticks <= 0:
+        raise ValueError("trim amount must be greater than zero")
+    return trim_ticks
+
+
 def parse_phase_command(command: str) -> int:
     """Parse ``phase +{length}`` or ``phase -{length}`` into signed ticks."""
     if not isinstance(command, str):
@@ -468,6 +482,7 @@ def parse_transpose_command(command: str) -> TransposeCommand:
 __all__ = [
     "parse_bpm_command",
     "parse_length_command",
+    "parse_trim_command",
     "parse_phase_command",
     "parse_copy_command",
     "parse_midi_output_command",

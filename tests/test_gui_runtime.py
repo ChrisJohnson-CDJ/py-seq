@@ -1371,6 +1371,29 @@ def test_runtime_loop_length_command_updates_only_its_channel():
     finally:
         runtime.close()
 
+
+def test_runtime_trim_command_truncates_wrapped_note_at_new_loop_boundary():
+    session, _ = make_session()
+    session.set_loop_length(0, 3840)
+    session.tape(0).insert(IntervalInsert(3800, 100, 60, 90, 1))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.start()
+    try:
+        runtime.submit(
+            GuiIntentKind.TRIM_TAPE,
+            channel_id="channel-1",
+            value="trim 1/8",
+        )
+        notification = wait_for_notification(runtime, "command_applied")
+
+        assert notification.message == "Loop trimmed to 3360 ticks"
+        assert session.tape(0).length_ticks == 3360
+        interval, = session.tape(0).intervals()
+        assert (interval.start, interval.duration) == (0, 60)
+    finally:
+        runtime.close()
+
+
 def test_bpm_command_preserves_loops_and_changes_subsequent_playback_rate():
     now = [0]
     session, sinks = make_session()

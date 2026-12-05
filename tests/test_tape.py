@@ -139,6 +139,83 @@ def test_empty_tape_length_can_be_set_and_rejects_occupied_tapes():
     assert occupied.length_ticks == 100
 
 
+def test_trim_end_clips_and_removes_nonwrapping_notes():
+    tape = Tape(100)
+    unchanged = insert(tape, 10, 20)
+    clipped = insert(tape, 50, 40)
+    removed = insert(tape, 95, 5)
+
+    assert tape.trim_end(20) == 80
+
+    intervals = tape.intervals()
+    assert intervals[0] == unchanged
+    assert (intervals[1].id, intervals[1].start, intervals[1].duration) == (
+        clipped.id,
+        50,
+        30,
+    )
+    assert len(intervals) == 2
+    assert all(interval.id != removed.id for interval in intervals)
+
+
+def test_trim_end_preserves_wrapped_note_endpoint_when_start_is_in_bounds():
+    tape = Tape(100)
+    interval = insert(tape, 80, 30)
+
+    assert tape.trim_end(10) == 90
+
+    trimmed, = tape.intervals()
+    assert (trimmed.id, trimmed.start, trimmed.duration) == (
+        interval.id,
+        80,
+        20,
+    )
+    assert tape.at(85) == trimmed
+    assert tape.at(5) == trimmed
+    assert tape.at(10) is None
+
+
+def test_trim_end_moves_out_of_bounds_wrapped_note_to_loop_start():
+    tape = Tape(100)
+    interval = insert(tape, 90, 20)
+
+    assert tape.trim_end(15) == 85
+
+    trimmed, = tape.intervals()
+    assert (trimmed.id, trimmed.start, trimmed.duration) == (
+        interval.id,
+        0,
+        10,
+    )
+    assert tape.at(0) == trimmed
+    assert tape.at(9) == trimmed
+    assert tape.at(10) is None
+
+
+@pytest.mark.parametrize("trim_ticks", [100, 120])
+def test_trim_end_to_or_past_loop_length_empties_tape(trim_ticks):
+    tape = Tape(100)
+    insert(tape, 10, 20)
+
+    assert tape.trim_end(trim_ticks) == 0
+    assert tape.length_ticks == 0
+    assert tape.intervals() == ()
+
+
+def test_trim_end_caps_wrapped_note_that_would_exceed_new_loop_length():
+    tape = Tape(100)
+    interval = insert(tape, 90, 95)
+
+    assert tape.trim_end(20) == 80
+
+    trimmed, = tape.intervals()
+    assert (trimmed.id, trimmed.start, trimmed.duration) == (
+        interval.id,
+        0,
+        80,
+    )
+
+
 def test_circular_queries_are_half_open_unique_and_validate_arguments():
     tape = Tape(10)
     tail = insert(tape, 8, 2, gesture_id=2)

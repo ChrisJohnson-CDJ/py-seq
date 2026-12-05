@@ -94,7 +94,8 @@ the valid choices for that position.
 - `sta ges 6` means `start gesture 6`.
 - `sto ges 5 cyc` means `stop gesture 5 cycle`.
 - `st` is ambiguous between `start` and `stop`.
-- `t` is ambiguous between `tempo`, `transport`, and `tune`; use `te`, `tr`, or `tu`.
+- `t` is ambiguous between `trim`, `tempo`, `transport`, and `tune`; use `tri`,
+  `te`, `tra`, or `tu`.
 
 Prefixes apply only to keywords, not to counts, musical lengths, channel
 numbers, or MIDI device names.
@@ -105,6 +106,7 @@ numbers, or MIDI device names.
 | --- | --- |
 | `q` or `quit` | Shut down the host and release MIDI resources |
 | `length {beats\|m/n\|beats+m/n\|beats-m/n}` | Set the selected empty channel's loop length |
+| `trim {beats\|m/n\|beats+m/n\|beats-m/n}` | Shorten the selected loop from its end |
 | `copy {1-4}` | Overwrite the selected channel's loop with another channel's length, notes, phase origin, and transpose |
 | `phase +{duration}` or `phase -{duration}` | Advance or retard the selected channel's playback phase |
 | `bpm {value}` or `tempo {value}` | Set playback tempo in beats per minute |
@@ -313,6 +315,23 @@ It requires stopped transport, an empty selected channel, and no active or
 pending recording on that channel. It keeps that channel's phase origin and does
 not reset musical position or change other channels. Resizing a loop that
 contains notes is not supported.
+
+### Trim loop
+
+`trim` removes the specified duration from the selected loop's end, using
+[beat and loop-length notation](#beat-and-loop-length-notation). For example,
+`trim 1/8` removes half a beat and `trim 4-1/64` removes 3.9375 beats. The
+amount must be positive. If it is greater than or equal to the current loop
+length, the loop becomes empty with length zero. Trimming is allowed during
+playback, but not while that channel is armed or participating in a pending or
+active recording.
+
+Non-wrapping notes beyond the new loop end are deleted; notes crossing it are
+shortened to the boundary. A wrapped note whose start remains before the new
+boundary keeps its start and wrapped endpoint, with its duration shortened. If
+its start is beyond the new boundary, the note is moved to the loop start and
+continues to its original wrapped endpoint. If that endpoint is also beyond the
+new boundary, the note occupies the full shortened loop.
 
 ### Copy loop
 

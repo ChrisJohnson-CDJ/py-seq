@@ -58,6 +58,7 @@ from py_seq.recording_commands import (
     parse_phase_command,
     parse_recording_sync_command,
     parse_reset_command,
+    parse_trim_command,
     resolve_keyword,
 )
 from tape import VoiceInterval
@@ -229,6 +230,14 @@ def test_gui_command_parser_maps_text_to_typed_intents():
     assert length.kind is GuiIntentKind.LOOP_LENGTH
     assert length.channel_id == selected_channel
     assert length.value == 1440
+
+    trim = parse_gui_command("trim 4-1/64", selected_channel_id=selected_channel)
+    assert trim.kind is GuiIntentKind.TRIM_TAPE
+    assert trim.channel_id == selected_channel
+    assert trim.value == 3780
+    assert parse_gui_command(
+        "tri 1/8", selected_channel_id=selected_channel
+    ).value == 480
 
     copy = parse_gui_command("copy 3", selected_channel_id=selected_channel)
     assert copy.kind is GuiIntentKind.COPY_LOOP
@@ -686,6 +695,15 @@ def test_length_command_requires_a_positive_length_and_exact_syntax():
     ):
         with pytest.raises(ValueError):
             parse_length_command(command)
+
+
+def test_trim_command_requires_a_positive_exact_duration():
+    assert parse_trim_command("TRIM 1/8") == 480
+    assert parse_trim_command("trim 4-1/64") == 3780
+
+    for command in ("trim", "trim 0", "trim 0+1/8", "trim 1/3", "trim 1 2"):
+        with pytest.raises(ValueError):
+            parse_trim_command(command)
 
 
 @pytest.mark.parametrize("command", ["length", "stop after", "reset beat 1+1"])

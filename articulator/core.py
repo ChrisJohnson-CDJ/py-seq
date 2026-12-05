@@ -106,6 +106,29 @@ class Articulator:
             raise TypeError("transpose offset must be an integer")
         self._transpose_offset = offset
 
+    def retarget_playback_interval(
+        self,
+        previous: VoiceInterval,
+        current: VoiceInterval | None,
+    ) -> None:
+        """Keep a sounding playback voice when an edit only changes its bounds."""
+        if not isinstance(previous, VoiceInterval):
+            raise TypeError("previous must be a VoiceInterval")
+        if current is not None and not isinstance(current, VoiceInterval):
+            raise TypeError("current must be a VoiceInterval or None")
+        if (
+            current is None
+            or self._playback_interval != previous
+            or self._sounding is None
+            or self._sounding.source != "playback"
+            or self._live_voice is not None
+            or current.id != previous.id
+            or current.pitch != previous.pitch
+            or current.velocity != previous.velocity
+        ):
+            return
+        self._playback_interval = current
+
     def _apply_transposition(self, pitch: int) -> int | None:
         """Apply transposition to a pitch, returning None if out of valid MIDI range."""
         transposed = pitch + self._transpose_offset

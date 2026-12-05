@@ -36,6 +36,7 @@ from .recording_commands import (
     TransposeCommand,
     parse_bpm_command,
     parse_length_command,
+    parse_trim_command,
     parse_phase_command,
     parse_copy_command,
     parse_midi_output_command,
@@ -137,6 +138,7 @@ class GuiIntentKind(Enum):
     RESET = auto()
     RESET_CONFIG = auto()
     LOOP_LENGTH = auto()
+    TRIM_TAPE = auto()
     PHASE_SHIFT = auto()
     COPY_LOOP = auto()
     BPM_CHANGE = auto()
@@ -1036,6 +1038,20 @@ class FourChannelGuiRuntime:
                 length_ticks,
             )
             return
+        if intent.kind is GuiIntentKind.TRIM_TAPE:
+            if isinstance(intent.value, str):
+                trim_ticks = parse_trim_command(intent.value)
+            elif isinstance(intent.value, int) and not isinstance(
+                intent.value, bool
+            ):
+                trim_ticks = intent.value
+            else:
+                raise TypeError("trim command must be text or a parsed value")
+            self.session.trim_loop(
+                self._channel_index(intent.channel_id),
+                trim_ticks,
+            )
+            return
         if intent.kind is GuiIntentKind.PHASE_SHIFT:
             displacement_ticks = intent.value
             if not isinstance(displacement_ticks, int) or isinstance(
@@ -1561,6 +1577,11 @@ class FourChannelGuiRuntime:
                 self._channel_index(intent.channel_id)
             ].length_ticks
             return f"Loop length set to {length} ticks"
+        if intent.kind is GuiIntentKind.TRIM_TAPE:
+            length = self.session.tapes[
+                self._channel_index(intent.channel_id)
+            ].length_ticks
+            return f"Loop trimmed to {length} ticks"
         if intent.kind is GuiIntentKind.COPY_LOOP:
             source_channel = intent.value
             if not isinstance(source_channel, int) or isinstance(source_channel, bool):
@@ -1639,6 +1660,7 @@ class FourChannelGuiRuntime:
             GuiIntentKind.PROGRAM,
             GuiIntentKind.BANK_PROGRAM,
             GuiIntentKind.LOOP_LENGTH,
+            GuiIntentKind.TRIM_TAPE,
             GuiIntentKind.PHASE_SHIFT,
             GuiIntentKind.COPY_LOOP,
         ) and intent.channel_id is None:
@@ -1707,6 +1729,14 @@ class FourChannelGuiRuntime:
             )
         ):
             raise TypeError("LOOP_LENGTH requires text or a parsed value")
+        if intent.kind is GuiIntentKind.TRIM_TAPE and not (
+            isinstance(intent.value, str)
+            or (
+                isinstance(intent.value, int)
+                and not isinstance(intent.value, bool)
+            )
+        ):
+            raise TypeError("TRIM_TAPE requires text or a parsed value")
         if intent.kind is GuiIntentKind.PHASE_SHIFT and (
             isinstance(intent.value, bool) or not isinstance(intent.value, int)
         ):

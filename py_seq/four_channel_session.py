@@ -963,6 +963,38 @@ class FourChannelSession:
         ):
             self._disable_loop_reset()
 
+    def trim_loop(self, channel: int, trim_ticks: int) -> int:
+        channel = self._channel_index(channel)
+        trim_ticks = _validate_tick(trim_ticks)
+        if trim_ticks == 0:
+            raise ValueError("trim amount must be greater than zero")
+
+        recorder = self.recorders[channel]
+        if self._recording_state is not RecordingState.IDLE and (
+            self._recording_channel == channel
+            or self._reference_channel == channel
+        ):
+            raise RuntimeError(
+                "cannot trim a loop during a pending or active recording"
+            )
+        if (
+            recorder.record_armed
+            or recorder.pending_segment is not None
+            or self._definition_channel == channel
+        ):
+            raise RuntimeError(
+                "cannot trim a loop while its channel is armed or recording"
+            )
+
+        length = self.coordinator.trim_tape(channel, self.current_tick, trim_ticks)
+        if (
+            self._reset_mode is ResetMode.LOOP
+            and self._reference_channel == channel
+            and length == 0
+        ):
+            self._disable_loop_reset()
+        return length
+
     def _cancel_pending_recording_for_cleared_reference(
         self, channel: int
     ) -> None:

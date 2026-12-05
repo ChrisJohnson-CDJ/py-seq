@@ -35,6 +35,7 @@ from .recording_commands import (
     MidiOutputCommand,
     parse_bpm_command,
     parse_length_command,
+    parse_trim_command,
     parse_phase_command,
     parse_copy_command,
     parse_midi_output_command,
@@ -83,6 +84,7 @@ _SKIP_KEYWORDS = ("none",)
 _GUI_COMMAND_KEYWORDS = (
     "reset",
     "length",
+    "trim",
     "phase",
     "copy",
     "start",
@@ -342,6 +344,12 @@ def parse_gui_command(
             GuiIntentKind.LOOP_LENGTH,
             selected_channel_id,
             parse_length_command(command),
+        )
+    if command_word == "trim":
+        return ParsedGuiCommand(
+            GuiIntentKind.TRIM_TAPE,
+            selected_channel_id,
+            parse_trim_command(command),
         )
     if command_word == "phase":
         return ParsedGuiCommand(
