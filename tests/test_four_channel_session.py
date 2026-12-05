@@ -446,6 +446,31 @@ def test_channel_change_finalizes_old_pass_and_starts_new_zero_loop_pass():
     assert session.phase_origin_tick(1) == 100
     session.close()
 
+
+def test_clearing_active_tape_stops_sounding_note_immediately():
+    session, sinks = make_session((100, 0, 0, 0))
+    session.tape(0).insert(IntervalInsert(10, 30, 60, 90, 1))
+    session.toggle_transport()
+    session.advance(10)
+
+    session.clear_active_tape()
+
+    assert [
+        (message.type, message.note)
+        for message in sinks[0].messages
+        if message.type in ("note_on", "note_off")
+    ] == [("note_on", 60), ("note_off", 60)]
+
+    session.advance(40)
+
+    assert [
+        (message.type, message.note)
+        for message in sinks[0].messages
+        if message.type in ("note_on", "note_off")
+    ] == [("note_on", 60), ("note_off", 60)]
+    session.close()
+
+
 def test_clear_nonempty_loop_retains_length_then_empty_loop_resets_length():
     session, _ = make_session((100, 0, 0, 0))
     session.tape(0).insert(IntervalInsert(10, 20, 60, 90, 1))

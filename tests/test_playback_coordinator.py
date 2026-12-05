@@ -106,6 +106,34 @@ def test_two_tapes_with_different_lengths_remain_independently_phased():
     ] == [("note_on", 65, 3), ("note_off", 65, 3)]
 
 
+@pytest.mark.parametrize("mute_all", [False, True])
+def test_muting_channel_releases_in_progress_note(mute_all):
+    coordinator, sinks = build_coordinator(
+        intervals=((IntervalInsert(10, 30, 60, 90, 1),), ())
+    )
+    coordinator.start(0)
+    coordinator.advance(10)
+
+    if mute_all:
+        coordinator.set_mute_all(True)
+    else:
+        coordinator.set_mute(0, True)
+
+    assert [
+        (message.type, message.note)
+        for message in sinks[0].messages
+        if message.type in ("note_on", "note_off")
+    ] == [("note_on", 60), ("note_off", 60)]
+
+    coordinator.advance(40)
+
+    assert [
+        (message.type, message.note)
+        for message in sinks[0].messages
+        if message.type in ("note_on", "note_off")
+    ] == [("note_on", 60), ("note_off", 60)]
+
+
 def test_live_input_wins_over_simultaneous_playback_onset_and_is_not_restored():
     coordinator, sinks = build_coordinator(
         intervals=((IntervalInsert(10, 30, 60, 90, 1),), ())

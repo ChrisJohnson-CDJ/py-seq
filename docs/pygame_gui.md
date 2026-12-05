@@ -15,9 +15,9 @@ GUI redraws do not control transport or recording.
 | Page Up | Select the previous channel not excluded by `skip` |
 | Enter | Arm recording, cancel a waiting start, stop recording, or cancel a pending stop |
 | Backspace | Toggle overwrite for the selected channel; enabling overwrite also arms recording |
-| Delete | Clear the selected channel's tape |
+| Delete | Clear the selected channel's tape and immediately stop any sounding playback note |
 | D | Toggle loop-length display between beats and seconds |
-| M | Toggle mute for the selected channel; muted channels stop sending output but recording and playback continue |
+| M | Toggle mute for the selected channel; any sounding note is stopped immediately, while recording and playback continue silently |
 | R | Reset the global beat origin, grid, and all loop phases to zero |
 | `+` / `-` (including keypad) | Arm positive or negative MIDI transposition for the selected channel (see [Transposition](#transposition)) |
 | Esc | Open command entry; clear a command or exit on an empty prompt; cancel a pending transposition |
@@ -32,9 +32,11 @@ within one frame take effect in order. Keys that target the displayed channel
 (Delete, and channel-targeted command-entry commands) carry that channel's id. If
 Tab changes the channel before such a request is applied, the host rejects it
 with "selected channel changed before command was applied" rather than
-retargeting it. Mute is tracked per channel. Pressing M toggles only the selected
-channel, so after `mute all` pressing M unmutes that channel and leaves the others
-muted.
+retargeting it. Mute is tracked per channel. Muting immediately sends a note-off
+for any sounding note on that channel. Playback and recording continue while
+muted, but the channel sends no output. Pressing M toggles only the selected
+channel, so after `mute all` pressing M unmutes that channel and leaves the
+others muted.
 
 The `skip` command affects Tab and Page Up/Down navigation. Skipping the
 selected channel does not immediately change the selection. If every channel is

@@ -87,12 +87,32 @@ class PlaybackCoordinator:
     def set_mute(self, channel: int, muted: bool) -> None:
         channel = self._channel_index(channel)
         if muted:
+            if channel in self._muted_channels:
+                return
             self._muted_channels.add(channel)
+            playback_channel = self.channels[channel]
+            self._emit(
+                playback_channel, playback_channel.articulator.release_output()
+            )
         else:
             self._muted_channels.discard(channel)
 
     def set_mute_all(self, muted: bool) -> None:
-        self._muted_channels = set(range(len(self.channels))) if muted else set()
+        if not muted:
+            self._muted_channels.clear()
+            return
+
+        newly_muted = set(range(len(self.channels))) - self._muted_channels
+        self._muted_channels.update(newly_muted)
+        errors: list[MidiOutputError] = []
+        for index in sorted(newly_muted):
+            channel = self.channels[index]
+            try:
+                self._emit(channel, channel.articulator.release_output())
+            except MidiOutputError as error:
+                errors.append(error)
+        if errors:
+            raise ExceptionGroup("failed to mute all MIDI outputs", errors)
 
     def set_output_suppressed(self, channel: int, suppressed: bool) -> None:
         channel = self._channel_index(channel)
