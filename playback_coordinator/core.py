@@ -279,12 +279,21 @@ class PlaybackCoordinator:
         trim_ticks = _tick(trim_ticks, "trim_ticks")
         self._advance_to(tick)
         channel = self._channel(channel_index)
+        tape = channel.scheduler.tape
         previous = channel.scheduler.active_interval
-        length = channel.scheduler.tape.trim_end(trim_ticks)
+        old_length = tape.length_ticks
+        old_phase = (
+            (tick - channel.scheduler.phase_origin_tick) % old_length
+            if old_length
+            else None
+        )
+        length = tape.trim_end(trim_ticks)
+        if old_phase is not None and 0 < length < old_length:
+            new_origin = tick - old_phase % length
+            channel.recorder.set_phase_origin_tick(new_origin)
+            channel.scheduler.set_phase_origin_tick(new_origin)
         if previous is not None:
-            current = channel.scheduler.tape.at(
-                tick - channel.scheduler.phase_origin_tick
-            )
+            current = tape.at(tick - channel.scheduler.phase_origin_tick)
             channel.articulator.retarget_playback_interval(previous, current)
         self._reconcile(channel, tick)
         return length

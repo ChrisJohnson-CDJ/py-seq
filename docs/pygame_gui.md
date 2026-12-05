@@ -344,6 +344,11 @@ length, the loop becomes empty with length zero. Trimming is allowed during
 playback, but not while that channel is armed or participating in a pending or
 active recording.
 
+While playing, trimming keeps the channel's current position within its loop.
+If the playhead falls in the removed portion, it wraps into the new loop with
+modulo. Trimming does not shift the channel's phase relative to elapsed
+iterations.
+
 Non-wrapping notes beyond the new loop end are deleted; notes crossing it are
 shortened to the boundary. A wrapped note whose start remains before the new
 boundary keeps its start and wrapped endpoint, with its duration shortened. If

@@ -574,6 +574,18 @@ def test_trimming_running_loop_keeps_active_note_until_new_boundary():
     session.close()
 
 
+def test_trimming_running_loop_preserves_playhead_phase_after_iterations():
+    session, _ = make_session((80, 200, 300, 400))
+    session.reset(0)
+    session.toggle_transport()
+    session.advance(470)
+
+    assert session.trim_loop(0, 20) == 60
+    assert session.phase_origin_tick(0) == 460
+    assert (470 - session.phase_origin_tick(0)) % 60 == 10
+    session.close()
+
+
 def test_trimming_at_least_loop_length_empties_loop_and_disables_loop_reset():
     session, _ = make_session((100, 200, 300, 400))
     session.tape(0).insert(IntervalInsert(10, 20, 60, 90, 1))
