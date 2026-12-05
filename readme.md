@@ -114,3 +114,12 @@ allow its Python wrapper to provision it.
 
 The session owns transport and note handling; the GUI is a presentation and
 control adapter.
+
+## License
+
+Copyright (C) 2026 Christopher Johnson
+
+Source code: https://github.com/ChrisJohnson-CDJ/py-seq
+
+py-seq is licensed under the GNU General Public License v3.0. See
+[LICENSE](./LICENSE) for the full text.
