@@ -200,8 +200,10 @@ to overdub; Backspace switches to overwrite. Recording start and stop settings
 also apply to pitch replace.
 
 Overwrite and pitch replace are mutually exclusive: enabling either switches
-off the other. Pressing its key again returns to overdub without disarming.
-The selected mode remains selected when recording is disarmed.
+off the other. Pressing its key again while armed returns to overdub without
+disarming. The selected mode remains selected when recording is disarmed; its
+key re-arms recording in that mode. The channel's mode label is shown only
+while recording is armed.
 
 Start and stop modes default to immediate. Configure a reference channel before
 using loop-synchronized recording or loop reset. A recording channel cannot

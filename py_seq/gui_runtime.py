@@ -1157,10 +1157,13 @@ class FourChannelGuiRuntime:
                 self._skipped_channels.add(channel_index)
             return
         if intent.kind is GuiIntentKind.OVERWRITE_TOGGLE:
-            self._set_overwrite(self.session.mode is not RecordMode.OVERWRITE)
+            self._set_overwrite(not self._is_overwrite_armed())
             return
         if intent.kind is GuiIntentKind.PITCH_REPLACE_TOGGLE:
-            self.session.toggle_pitch_replace()
+            if self.session.mode is RecordMode.REPLACE_PITCH and not self.session.record_armed:
+                self.session.set_recording_armed(True)
+            else:
+                self.session.toggle_pitch_replace()
             return
         if intent.kind is GuiIntentKind.MUTE_TOGGLE:
             self._toggle_selected_mute()
@@ -1390,6 +1393,7 @@ class FourChannelGuiRuntime:
             pitch_replace_channel_id=(
                 _CHANNEL_IDS[selected]
                 if self.session.mode is RecordMode.REPLACE_PITCH
+                and self.session.record_armed
                 else None
             ),
             record_mode=self.session.mode.name,

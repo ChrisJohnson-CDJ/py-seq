@@ -1174,7 +1174,34 @@ def test_pitch_replace_toggle_and_snapshot_follow_selection():
     runtime.close()
 
 
-def test_record_mode_hotkeys_are_exclusive_and_toggle_to_overdub_when_disarmed():
+@pytest.mark.parametrize(
+    "kind", [GuiIntentKind.PITCH_REPLACE_TOGGLE, GuiIntentKind.OVERWRITE_TOGGLE]
+)
+def test_toggling_record_mode_off_continues_recording_new_notes(kind):
+    session, _ = make_session()
+    session.tape(0).insert(IntervalInsert(100, 40, 60, 90, 1))
+    session.toggle_transport()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    intent = GuiIntent(1, 0, kind)
+
+    runtime._apply_intent(intent, 0)
+    runtime._apply_intent(intent, 0)
+    snapshot = runtime._make_snapshot(0)
+    assert snapshot.record_mode == "OVERDUB"
+    assert snapshot.recording_state == "RECORDING"
+    assert snapshot.recording_armed
+    assert snapshot.pitch_replace_channel_id is None
+    assert snapshot.overwrite_channel_id is None
+
+    session.process_midi_message(mido.Message("note_on", note=67, velocity=100), 10)
+    session.process_midi_message(mido.Message("note_off", note=67), 20)
+    assert [(n.start, n.duration, n.pitch) for n in session.tape(0).intervals()] == [
+        (10, 10, 67), (100, 40, 60)
+    ]
+    runtime.close()
+
+
+def test_record_mode_hotkeys_are_exclusive_and_rearm_when_disarmed():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
     overwrite = GuiIntent(1, 0, GuiIntentKind.OVERWRITE_TOGGLE)
@@ -1195,17 +1222,60 @@ def test_record_mode_hotkeys_are_exclusive_and_toggle_to_overdub_when_disarmed()
 
     runtime._apply_intent(pitch_replace, 0)
     session.set_recording_armed(False)
-    assert runtime._make_snapshot(0).record_mode == "REPLACE_PITCH"
+    snapshot = runtime._make_snapshot(0)
+    assert snapshot.record_mode == "REPLACE_PITCH"
+    assert snapshot.pitch_replace_channel_id is None
     runtime._apply_intent(pitch_replace, 0)
-    assert session.mode.name == "OVERDUB"
-    assert not session.record_armed
+    assert session.mode.name == "REPLACE_PITCH"
+    assert session.record_armed
 
     runtime._apply_intent(overwrite, 0)
     session.set_recording_armed(False)
     assert runtime._make_snapshot(0).record_mode == "OVERWRITE"
     runtime._apply_intent(overwrite, 0)
-    assert session.mode.name == "OVERDUB"
-    assert not session.record_armed
+    assert session.mode.name == "OVERWRITE"
+    assert session.record_armed
+    runtime.close()
+
+
+def test_pitch_replace_recording_toggle_sequence_updates_channel_status():
+    session, _ = make_session()
+    session.toggle_transport()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    replace = GuiIntent(1, 0, GuiIntentKind.PITCH_REPLACE_TOGGLE)
+    record = GuiIntent(2, 0, GuiIntentKind.RECORDING_TOGGLE)
+    overwrite = GuiIntent(3, 0, GuiIntentKind.OVERWRITE_TOGGLE)
+
+    runtime._apply_intent(replace, 0)
+    snapshot = runtime._make_snapshot(0)
+    assert snapshot.recording_state == "RECORDING"
+    assert snapshot.pitch_replace_channel_id == "channel-1"
+    assert snapshot.overwrite_channel_id is None
+
+    runtime._apply_intent(record, 0)
+    snapshot = runtime._make_snapshot(0)
+    assert not snapshot.recording_armed
+    assert snapshot.recording_state == "IDLE"
+    assert snapshot.pitch_replace_channel_id is None
+    assert snapshot.record_mode == "REPLACE_PITCH"
+
+    runtime._apply_intent(replace, 0)
+    runtime._apply_intent(replace, 0)
+    snapshot = runtime._make_snapshot(0)
+    assert snapshot.recording_armed
+    assert snapshot.recording_state == "RECORDING"
+    assert snapshot.record_mode == "OVERDUB"
+    assert snapshot.pitch_replace_channel_id is None
+    runtime._apply_intent(record, 0)
+    assert not runtime._make_snapshot(0).recording_armed
+
+    runtime._apply_intent(overwrite, 0)
+    assert runtime._make_snapshot(0).overwrite_channel_id == "channel-1"
+    runtime._apply_intent(replace, 0)
+    snapshot = runtime._make_snapshot(0)
+    assert snapshot.recording_armed
+    assert snapshot.overwrite_channel_id is None
+    assert snapshot.pitch_replace_channel_id == "channel-1"
     runtime.close()
 
 def test_runtime_applies_sync_configuration_and_reports_armed_state():
