@@ -19,6 +19,7 @@ def _integer(value: object, name: str, *, minimum: int | None = None) -> int:
 class RecordMode(Enum):
     OVERDUB = auto()
     OVERWRITE = auto()
+    REPLACE_PITCH = auto()
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,8 @@ class IntervalResolver:
             raise TypeError("operation must be an InsertCandidate or EraseRegion")
         if not isinstance(mode, RecordMode):
             raise TypeError("mode must be a RecordMode")
+        if mode is RecordMode.REPLACE_PITCH:
+            raise ValueError("pitch replacement is handled by the recorder")
         threshold = _integer(
             fragment_threshold_ticks, "fragment_threshold_ticks", minimum=0
         )

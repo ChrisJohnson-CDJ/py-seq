@@ -930,6 +930,19 @@ class FourChannelSession:
             self.set_recording_armed(True)
         self._set_mode(RecordMode.OVERWRITE)
 
+    def toggle_pitch_replace(self) -> None:
+        if self._mode is RecordMode.REPLACE_PITCH:
+            self._set_mode(RecordMode.OVERDUB)
+            return
+        if not self._record_armed:
+            self._validate_recording_reference(
+                self.active_channel, self._start_mode, self._stop_mode,
+                self._reference_channel,
+            )
+        self._set_mode(RecordMode.REPLACE_PITCH)
+        if not self._record_armed:
+            self.set_recording_armed(True)
+
     def clear_active_tape(self) -> None:
         self.clear_tape(self.active_channel)
 
@@ -1296,14 +1309,23 @@ class FourChannelSession:
             raise ExceptionGroup("failed to panic all MIDI outputs", errors)
 
     def _set_mode(self, mode: RecordMode) -> None:
+        if mode is RecordMode.REPLACE_PITCH and self._definition_channel is not None:
+            self._finalize_loop_definition(resume_playback=True)
         for channel in range(CHANNEL_COUNT):
             self.coordinator.set_record_mode(channel, mode, self.current_tick)
         self._mode = mode
+        if (
+            mode is not RecordMode.REPLACE_PITCH
+            and self.transport_running
+            and self._recording_state in (RecordingState.RECORDING, RecordingState.WAITING_STOP)
+        ):
+            self._prepare_loop_definition(self._require_recording_channel(), self.current_tick)
 
     def _prepare_loop_definition(self, channel: int, tick: int) -> None:
         if (
             self._definition_channel is not None
             or self.tapes[channel].length_ticks != 0
+            or self._mode is RecordMode.REPLACE_PITCH
         ):
             return
         if self.schedulers[channel].running:

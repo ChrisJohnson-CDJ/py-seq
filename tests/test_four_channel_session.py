@@ -1826,6 +1826,64 @@ def test_recording_is_global_focused_and_overwrite_resets_before_channel_change(
     assert not session.recorder(1).record_armed
     session.close()
 
+
+def test_pitch_replace_preserves_mode_on_channel_change_and_does_not_define_empty_loop():
+    session, sinks = make_session((0, 0, 100, 100))
+    session.toggle_transport()
+    session.toggle_pitch_replace()
+    assert session.record_armed and session.mode is RecordMode.REPLACE_PITCH
+    session.process_midi_message(mido.Message("note_on", note=64, velocity=100), 10)
+    session.process_midi_message(mido.Message("note_off", note=64), 20)
+    assert session.tape(0).length_ticks == 0
+    assert session.tape(0).intervals() == ()
+    assert sinks[0].messages == [
+        mido.Message("note_on", channel=0, note=64, velocity=100),
+        mido.Message("note_off", channel=0, note=64, velocity=0),
+    ]
+    session.select_channel(1)
+    assert session.mode is RecordMode.REPLACE_PITCH
+    assert session.record_armed and session.recorder(1).record_armed
+    session.toggle_pitch_replace()
+    assert session.mode is RecordMode.OVERDUB
+    session.process_midi_message(mido.Message("note_on", note=67, velocity=100), 30)
+    session.process_midi_message(mido.Message("note_off", note=67), 40)
+    session.toggle_recording()
+    assert [(n.start, n.duration, n.pitch) for n in session.tape(1).intervals()] == [
+        (10, 10, 67)
+    ]
+    session.close()
+
+
+def test_pitch_replace_respects_delayed_recording_start():
+    session, _ = make_session((1000, 1000, 1000, 1000))
+    session.tape(0).insert(IntervalInsert(0, 800, 60, 90, 1))
+    session.configure_recording_sync(start_mode=RecordingStartMode.NEXT_GESTURE)
+    session.toggle_transport()
+    session.process_midi_message(mido.Message("note_on", note=62, velocity=100), 10)
+    session.toggle_pitch_replace()
+    session.process_midi_message(mido.Message("note_on", note=64, velocity=100), 20)
+    assert session.tape(0).intervals()[0].pitch == 60
+    session.process_midi_message(mido.Message("note_off", note=64), 30)
+    session.process_midi_message(mido.Message("note_off", note=62), 40)
+    session.process_midi_message(mido.Message("note_on", note=65, velocity=100), 50)
+    assert session.tape(0).intervals()[0].pitch == 65
+    session.close()
+
+
+def test_switching_from_loop_definition_to_pitch_replace_commits_prior_recording():
+    session, _ = make_session((0, 100, 100, 100))
+    session.toggle_transport()
+    session.toggle_recording()
+    session.process_midi_message(mido.Message("note_on", note=60, velocity=90), 10)
+    session.advance(30)
+    session.toggle_pitch_replace()
+    assert session.loop_definition_channel is None
+    assert session.tape(0).length_ticks == 30
+    assert [(n.start, n.duration, n.pitch) for n in session.tape(0).intervals()] == [
+        (10, 20, 60)
+    ]
+    session.close()
+
 def test_channel_change_preserves_recording_sync_settings_and_reference():
     session, _ = make_session()
     session.select_channel(1)

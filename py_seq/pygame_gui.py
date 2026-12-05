@@ -875,6 +875,14 @@ def _draw_ui(
         midi_in_text += " (no clock)"
     midi_in_x = max(340, 245 + fonts["small"].size(tempo_text)[0] + 20)
     _draw_text(screen, midi_in_text, fonts["small"], PRIMARY, (midi_in_x, 21))
+    next_x = midi_in_x + fonts["small"].size(midi_in_text)[0] + 20
+    mode_text = {
+        "OVERWRITE": "OVERWRITE",
+        "REPLACE_PITCH": "REPLACE",
+    }.get(snapshot.record_mode)
+    if mode_text is not None:
+        _draw_text(screen, mode_text, fonts["small_bold"], LOOP_BOUNDARY, (next_x, 21))
+        next_x += fonts["small_bold"].size(mode_text)[0] + 20
     connected_outputs = sum(channel.output_connected for channel in snapshot.channels)
     input_state = "IN OK" if snapshot.input_connected else "IN --"
     output_state = f"OUT {connected_outputs}/{CHANNEL_COUNT}"
@@ -885,7 +893,7 @@ def _draw_ui(
         midi_status = f"MIDI {input_state}  {output_state}"
         status_color = PLAY
     status_x = max(
-        midi_in_x + fonts["small"].size(midi_in_text)[0] + 20,
+        next_x,
         width - fonts["small"].size(midi_status)[0] - 25,
     )
     midi_status = _truncate_text(midi_status, fonts["small"], width - status_x - 20)
@@ -942,16 +950,22 @@ def _draw_ui(
             state_label = (
                 "ARMED / OVR"
                 if channel.channel_id == snapshot.overwrite_channel_id
+                else "ARMED / PITCH"
+                if channel.channel_id == snapshot.pitch_replace_channel_id
                 else "ARMED"
             )
         elif selected and snapshot.recording_state == "WAITING_STOP":
             state_label = (
                 "STOP PENDING / OVR"
                 if channel.channel_id == snapshot.overwrite_channel_id
+                else "STOP PENDING / PITCH"
+                if channel.channel_id == snapshot.pitch_replace_channel_id
                 else "STOP PENDING"
             )
         elif channel.channel_id == snapshot.overwrite_channel_id:
             state_label = "OVERWRITE"
+        elif channel.channel_id == snapshot.pitch_replace_channel_id:
+            state_label = "PITCH REPLACE"
         elif selected and snapshot.recording_state == "RECORDING":
             state_label = "RECORDING"
         if channel.channel_id in snapshot.muted_channel_ids:
@@ -1341,6 +1355,8 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                             runtime.submit(GuiIntentKind.RECORDING_TOGGLE)
                         elif event.key == pygame.K_BACKSPACE:
                             runtime.submit(GuiIntentKind.OVERWRITE_TOGGLE)
+                        elif event.key == pygame.K_BACKSLASH:
+                            runtime.submit(GuiIntentKind.PITCH_REPLACE_TOGGLE)
                         elif event.key == pygame.K_DELETE:
                             runtime.submit(
                                 GuiIntentKind.CLEAR_TAPE,

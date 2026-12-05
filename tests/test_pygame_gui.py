@@ -1464,6 +1464,7 @@ def test_zero_tempo_uses_beats_and_title_bar_displays_input_bpm(
         def __init__(self):
             self.texts = []
             self.placements = {}
+            self.blits = []
             self.clip = None
 
         def get_size(self):
@@ -1476,6 +1477,7 @@ def test_zero_tempo_uses_beats_and_title_bar_displays_input_bpm(
             assert position
             self.texts.append(text)
             self.placements[text] = position
+            self.blits.append((text, position))
 
         def get_clip(self):
             return self.clip
@@ -1580,6 +1582,7 @@ def test_zero_tempo_uses_beats_and_title_bar_displays_input_bpm(
 
     screen.texts.clear()
     screen.placements.clear()
+    screen.blits.clear()
     _draw_ui(
         pygame,
         screen,
@@ -1608,3 +1611,30 @@ def test_zero_tempo_uses_beats_and_title_bar_displays_input_bpm(
     assert screen.placements[metadata][0] + font.size(metadata)[0] < (
         screen.placements["SKIPPED / MUTED / RECORDING"][0]
     )
+
+    for mode, label, lane_label in (
+        ("OVERWRITE", "OVERWRITE", "OVERWRITE"),
+        ("REPLACE_PITCH", "REPLACE", "PITCH REPLACE"),
+        ("OVERDUB", None, "RECORDING"),
+    ):
+        screen.texts.clear()
+        screen.placements.clear()
+        _draw_ui(
+            pygame,
+            screen,
+            {"title": font, "small": font, "small_bold": font, "note": font},
+            replace(
+                snapshot,
+                record_mode=mode,
+                overwrite_channel_id="channel-1" if mode == "OVERWRITE" else None,
+                pitch_replace_channel_id="channel-1" if mode == "REPLACE_PITCH" else None,
+            ),
+            0, False, False, "", "", set(),
+        )
+        assert lane_label in screen.texts
+        if label is not None:
+            position = next(position for text, position in screen.blits if text == label and position[1] == 21)
+            assert screen.placements[expected_text][0] + font.size(expected_text)[0] < position[0]
+            assert position[0] + font.size(label)[0] < screen.placements[status_text][0]
+        else:
+            assert "REPLACE" not in screen.texts and "OVERWRITE" not in screen.texts

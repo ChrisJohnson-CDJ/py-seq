@@ -326,7 +326,18 @@ class PlaybackCoordinator:
         if event.kind is VoiceEventType.VOICE_CHANGE:
             self._set_live(channel, self._live_voice_from_event(event))
         else:
-            self._set_live(channel, None)
+            self._emit_for_channel(
+                channel,
+                channel.articulator.set_live_voice(
+                    None,
+                    continue_playback=(
+                        not suppressed
+                        and channel.recorder.record_armed
+                        and channel.recorder.transport_running
+                        and channel.recorder.mode is RecordMode.REPLACE_PITCH
+                    ),
+                ),
+            )
             self._input_gesture_id = None
             self._suppressed_recording_gesture_id = None
 

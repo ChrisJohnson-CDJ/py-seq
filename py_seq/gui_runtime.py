@@ -131,6 +131,7 @@ class GuiIntentKind(Enum):
     SELECT_PREVIOUS_CHANNEL = auto()
     SKIP_CHANNEL = auto()
     OVERWRITE_TOGGLE = auto()
+    PITCH_REPLACE_TOGGLE = auto()
     MUTE_TOGGLE = auto()
     RECORDING_ARM = auto()
     RECORDING_TOGGLE = auto()
@@ -232,6 +233,8 @@ class GuiSnapshot:
     muted_channel_ids: tuple[str, ...] = ()
     mute_all: bool = False
     skipped_channel_ids: tuple[str, ...] = ()
+    pitch_replace_channel_id: str | None = None
+    record_mode: str = "OVERDUB"
 
 
 @dataclass(frozen=True, slots=True)
@@ -846,7 +849,7 @@ class FourChannelGuiRuntime:
                 self.session.set_recording_armed(True)
             else:
                 self.session.toggle_mode()
-        elif not should_overwrite and is_overwrite_armed:
+        elif not should_overwrite and self.session.mode is RecordMode.OVERWRITE:
             self.session.toggle_mode()
 
     def _toggle_selected_mute(self) -> None:
@@ -1154,7 +1157,10 @@ class FourChannelGuiRuntime:
                 self._skipped_channels.add(channel_index)
             return
         if intent.kind is GuiIntentKind.OVERWRITE_TOGGLE:
-            self._set_overwrite(not self._is_overwrite_armed())
+            self._set_overwrite(self.session.mode is not RecordMode.OVERWRITE)
+            return
+        if intent.kind is GuiIntentKind.PITCH_REPLACE_TOGGLE:
+            self.session.toggle_pitch_replace()
             return
         if intent.kind is GuiIntentKind.MUTE_TOGGLE:
             self._toggle_selected_mute()
@@ -1381,6 +1387,12 @@ class FourChannelGuiRuntime:
                 else _CHANNEL_IDS[self.session.reference_channel]
             ),
             overwrite_channel_id=overwrite,
+            pitch_replace_channel_id=(
+                _CHANNEL_IDS[selected]
+                if self.session.mode is RecordMode.REPLACE_PITCH
+                else None
+            ),
+            record_mode=self.session.mode.name,
             channels=channels,
             input_connected=self.input_port is not None,
             lifecycle=self._lifecycle.value,
@@ -1523,6 +1535,12 @@ class FourChannelGuiRuntime:
             return f"Skipping channel {self._channel_index(intent.channel_id) + 1}"
         if intent.kind is GuiIntentKind.OVERWRITE_TOGGLE:
             return "Overwrite enabled" if self._is_overwrite_armed() else "Overwrite disabled"
+        if intent.kind is GuiIntentKind.PITCH_REPLACE_TOGGLE:
+            return (
+                "Pitch replace enabled"
+                if self.session.mode is RecordMode.REPLACE_PITCH
+                else "Pitch replace disabled"
+            )
         if intent.kind is GuiIntentKind.MUTE_TOGGLE:
             selected = _CHANNEL_IDS[self.session.active_channel]
             state = "Muted" if self.session.is_muted(self.session.active_channel) else "Unmuted"

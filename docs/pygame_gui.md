@@ -15,6 +15,7 @@ GUI redraws do not control transport or recording.
 | Page Up | Select the previous channel not excluded by `skip` |
 | Enter | Arm recording, cancel a waiting start, stop recording, or cancel a pending stop |
 | Backspace | Toggle overwrite for the selected channel; enabling overwrite also arms recording |
+| `\` | Toggle pitch replace mode; enabling it also arms recording |
 | Delete | Clear the selected channel's tape and immediately stop any sounding playback note |
 | D | Toggle loop-length display between beats and seconds |
 | M | Toggle mute for the selected channel; any sounding note is stopped immediately, while recording and playback continue silently |
@@ -23,11 +24,12 @@ GUI redraws do not control transport or recording.
 | Esc | Open command entry; clear a command or exit on an empty prompt; cancel a pending transposition |
 | Close window | Shut down the host and release MIDI resources |
 
-Changing channels exits overwrite mode and cancels a pending transposition. A
-recording that is armed remains armed on the newly selected channel.
+Changing channels exits overwrite mode and cancels a pending transposition. Pitch
+replace mode is preserved. A recording that is armed remains armed on the newly
+selected channel.
 
 The GUI does not predict host state. Toggle keys (Space, Tab, Enter, Backspace,
-and M) are resolved by the host when the request is applied, so repeated presses
+backslash, and M) are resolved by the host when the request is applied, so repeated presses
 within one frame take effect in order. Keys that target the displayed channel
 (Delete, and channel-targeted command-entry commands) carry that channel's id. If
 Tab changes the channel before such a request is applied, the host rejects it
@@ -186,6 +188,20 @@ independent. Changing a route does not reset transport, recording, or tapes.
 Labels are descriptive and appear alongside the A–D loop identities.
 
 ### Recording start and stop
+
+Pitch replace changes only the pitch of existing notes intersected by live input;
+their timing, velocity and gesture identity are unchanged. It does not create
+notes or define an empty loop. Live input still sounds over silence. A held live
+note replaces every note it intersects, and the last live pitch within each
+recorded note's half-open boundaries wins. If live input ends inside a replaced
+note, its sound continues until the recorded note ends. A voice change at or
+after the recorded end does not alter that note. Press backslash again to return
+to overdub; Backspace switches to overwrite. Recording start and stop settings
+also apply to pitch replace.
+
+Overwrite and pitch replace are mutually exclusive: enabling either switches
+off the other. Pressing its key again returns to overdub without disarming.
+The selected mode remains selected when recording is disarmed.
 
 Start and stop modes default to immediate. Configure a reference channel before
 using loop-synchronized recording or loop reset. A recording channel cannot
@@ -424,7 +440,9 @@ The footer shows each configured mode and whether it is currently active.
 
 ## Recording and display
 
-The title bar shows the internal looper BPM and `MIDI IN BPM`. The input
+The title bar shows the internal looper BPM and `MIDI IN BPM`, plus `REPLACE`
+or `OVERWRITE` while that mode is selected, even when recording is disarmed.
+The input
 estimate averages 24-clock MIDI beats over four beats, rounds to the nearest
 whole BPM, and requires the two halves of the window to agree within 5%; it
 shows `---` before a lock. After two seconds without MIDI clocks, the last

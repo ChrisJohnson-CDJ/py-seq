@@ -195,6 +195,71 @@ def test_recorder_edits_tape_then_playback_reconciles_without_stale_note():
     ] == [(10, 10, 72)]
 
 
+def test_pitch_replace_continues_live_note_until_recorded_end():
+    coordinator, sinks = build_coordinator(
+        intervals=((IntervalInsert(10, 30, 60, 90, 1),), ())
+    )
+    coordinator.set_record_mode(0, RecordMode.REPLACE_PITCH, 0)
+    coordinator.set_record_armed(0, True, 0)
+    coordinator.start(0)
+    coordinator.handle_voice_event(VoiceEvent(VoiceEventType.VOICE_START, 5, None, 64, 100), 15)
+    coordinator.handle_voice_event(VoiceEvent(VoiceEventType.VOICE_END, 5, 64, None, None), 20)
+    assert [(m.type, m.note) for m in sinks[0].messages][-1] == ("note_on", 64)
+    coordinator.advance(40)
+    assert [(m.type, m.note) for m in sinks[0].messages][-1] == ("note_off", 64)
+    (note,) = coordinator.channels[0].recorder.tape.intervals()
+    assert (note.id, note.start, note.duration, note.pitch, note.velocity, note.gesture_id) == (
+        1, 10, 30, 64, 90, 1
+    )
+
+
+def test_pitch_replace_empty_start_spans_notes_and_ignores_change_after_end():
+    coordinator, _ = build_coordinator(
+        intervals=((IntervalInsert(10, 10, 60, 90, 1), IntervalInsert(30, 10, 62, 80, 2)), ())
+    )
+    coordinator.set_record_mode(0, RecordMode.REPLACE_PITCH, 0)
+    coordinator.set_record_armed(0, True, 0)
+    coordinator.start(0)
+    coordinator.handle_voice_event(VoiceEvent(VoiceEventType.VOICE_START, 5, None, 64, 100), 5)
+    coordinator.handle_voice_event(VoiceEvent(VoiceEventType.VOICE_CHANGE, 5, 64, 65, 100), 15)
+    coordinator.handle_voice_event(VoiceEvent(VoiceEventType.VOICE_CHANGE, 5, 65, 67, 100), 25)
+    coordinator.handle_voice_event(VoiceEvent(VoiceEventType.VOICE_CHANGE, 5, 67, 69, 100), 40)
+    coordinator.handle_voice_event(VoiceEvent(VoiceEventType.VOICE_END, 5, 69, None, None), 45)
+    assert [(n.start, n.duration, n.pitch) for n in coordinator.channels[0].recorder.tape.intervals()] == [
+        (10, 10, 65), (30, 10, 67)
+    ]
+
+
+def test_pitch_replace_live_start_in_gap_release_inside_note_and_last_change_wins():
+    coordinator, sinks = build_coordinator(
+        intervals=((IntervalInsert(10, 30, 60, 90, 1),), ())
+    )
+    coordinator.set_record_mode(0, RecordMode.REPLACE_PITCH, 0)
+    coordinator.set_record_armed(0, True, 0)
+    coordinator.start(0)
+    coordinator.handle_voice_event(VoiceEvent(VoiceEventType.VOICE_START, 5, None, 64, 100), 5)
+    coordinator.handle_voice_event(VoiceEvent(VoiceEventType.VOICE_CHANGE, 5, 64, 65, 100), 15)
+    coordinator.handle_voice_event(VoiceEvent(VoiceEventType.VOICE_CHANGE, 5, 65, 67, 100), 20)
+    coordinator.handle_voice_event(VoiceEvent(VoiceEventType.VOICE_END, 5, 67, None, None), 25)
+    assert coordinator.channels[0].recorder.tape.intervals()[0].pitch == 67
+    assert [(m.type, m.note) for m in sinks[0].messages][-1] == ("note_on", 67)
+    coordinator.advance(40)
+    assert [(m.type, m.note) for m in sinks[0].messages][-1] == ("note_off", 67)
+
+
+def test_pitch_replace_handles_wrapped_notes_and_full_loop_advances():
+    coordinator, _ = build_coordinator(
+        intervals=((IntervalInsert(90, 20, 60, 90, 1), IntervalInsert(30, 10, 62, 80, 2)), ())
+    )
+    coordinator.set_record_mode(0, RecordMode.REPLACE_PITCH, 0)
+    coordinator.set_record_armed(0, True, 0)
+    coordinator.start(0)
+    coordinator.handle_voice_event(VoiceEvent(VoiceEventType.VOICE_START, 5, None, 64, 100), 80)
+    coordinator.advance(190)
+    coordinator.handle_voice_event(VoiceEvent(VoiceEventType.VOICE_END, 5, 64, None, None), 190)
+    assert [n.pitch for n in coordinator.channels[0].recorder.tape.intervals()] == [64, 64]
+
+
 def test_overwrite_silence_does_not_play_erased_note_boundaries():
     coordinator, sinks = build_coordinator(
         intervals=((IntervalInsert(40, 20, 67, 90, 1),), ())

@@ -180,11 +180,27 @@ class Articulator:
         return ()
 
     def set_live_voice(
-        self, voice: LiveVoice | None
+        self, voice: LiveVoice | None, *, continue_playback: bool = False
     ) -> tuple[NoteAction, ...]:
         if voice is not None and not isinstance(voice, LiveVoice):
             raise TypeError("voice must be a LiveVoice or None")
         if voice == self._live_voice:
+            return ()
+
+        if (
+            voice is None
+            and continue_playback
+            and self._playback_interval is not None
+            and self._sounding is not None
+            and self._sounding.source == "live"
+            and self._apply_transposition(self._playback_interval.pitch)
+            == self._sounding.pitch
+        ):
+            self._live_voice = None
+            self._playback_eligible = True
+            self._sounding = _SoundingVoice(
+                self._sounding.pitch, self._sounding.velocity, "playback"
+            )
             return ()
 
         actions = self._release_sounding()

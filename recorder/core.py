@@ -11,7 +11,7 @@ from interval_resolver import (
     RecordMode,
 )
 from pre_processor import VoiceEvent, VoiceEventType
-from tape import Tape, TapeEdit
+from tape import IntervalInsert, Tape, TapeEdit, VoiceInterval
 
 
 def _integer(value: object, name: str, *, minimum: int | None = None) -> int:
@@ -160,6 +160,7 @@ class Recorder:
 
         self._open_pending(tick)
         self._refresh_coverage_cursor(tick)
+        self._replace_pitch_at(tick)
 
     def _selected_voice_from_event(self, event: VoiceEvent) -> SelectedVoice:
         if event.pitch is None or event.velocity is None:
@@ -180,6 +181,7 @@ class Recorder:
         self._record_armed = armed
         self._open_pending(tick)
         self._refresh_coverage_cursor(tick)
+        self._replace_pitch_at(tick)
 
     def set_mode(self, mode: RecordMode, tick: int) -> None:
         if not isinstance(mode, RecordMode):
@@ -191,6 +193,7 @@ class Recorder:
         self._mode = mode
         self._open_pending(tick)
         self._refresh_coverage_cursor(tick)
+        self._replace_pitch_at(tick)
 
     def set_transport_running(self, running: bool, tick: int) -> None:
         if not isinstance(running, bool):
@@ -203,6 +206,7 @@ class Recorder:
         self._transport_running = running
         self._open_pending(tick)
         self._refresh_coverage_cursor(tick)
+        self._replace_pitch_at(tick)
 
     def seek(self, new_tick: int, *, old_tick: int) -> None:
         new_tick = _integer(new_tick, "new_tick", minimum=0)
@@ -237,6 +241,15 @@ class Recorder:
         if tick < self._current_tick:
             raise ValueError("tick must be nondecreasing; use seek() for discontinuities")
 
+        if self._replacing_pitch() and tick > self._current_tick:
+            length = self.tape.length_ticks
+            if length:
+                self._replace_pitches(
+                    self.tape.overlaps(
+                        self._tape_start(self._current_tick),
+                        min(tick - self._current_tick, length),
+                    )
+                )
         if self.overwriting_silence:
             if self._coverage_cursor is None:
                 self._coverage_cursor = self._current_tick
@@ -261,6 +274,7 @@ class Recorder:
             and self.record_armed
             and self.transport_running
             and self.selected_voice is not None
+            and self.mode is not RecordMode.REPLACE_PITCH
         ):
             self._pending_segment = PendingSegment(tick, self.selected_voice, self.mode)
 
@@ -296,6 +310,38 @@ class Recorder:
     def _commit(self, edit: TapeEdit) -> None:
         if edit.remove_ids or edit.insert:
             self.tape.replace(edit)
+
+    def _replacing_pitch(self) -> bool:
+        return (
+            self.record_armed
+            and self.transport_running
+            and self.mode is RecordMode.REPLACE_PITCH
+            and self.selected_voice is not None
+        )
+
+    def _replace_pitch_at(self, tick: int) -> None:
+        if self._replacing_pitch():
+            interval = self.tape.at(tick - self._phase_origin_tick)
+            if interval is not None:
+                self._replace_pitches((interval,))
+
+    def _replace_pitches(self, intervals: tuple[VoiceInterval, ...]) -> None:
+        voice = self.selected_voice
+        assert voice is not None
+        changed = tuple(interval for interval in intervals if interval.pitch != voice.pitch)
+        if changed:
+            self.tape.replace(
+                TapeEdit(
+                    frozenset(interval.id for interval in changed),
+                    tuple(
+                        IntervalInsert(
+                            interval.start, interval.duration, voice.pitch,
+                            interval.velocity, interval.gesture_id, interval.id,
+                        )
+                        for interval in changed
+                    ),
+                )
+            )
 
     def _validate_voice_event(self, event: VoiceEvent) -> None:
         if not isinstance(event, VoiceEvent):

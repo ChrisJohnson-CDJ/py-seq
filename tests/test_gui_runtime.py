@@ -1158,6 +1158,56 @@ def test_runtime_serializes_recording_overwrite_selection_and_clear():
     finally:
         runtime.close()
 
+
+def test_pitch_replace_toggle_and_snapshot_follow_selection():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    toggle = GuiIntent(1, 0, GuiIntentKind.PITCH_REPLACE_TOGGLE)
+    runtime._apply_intent(toggle, 0)
+    assert runtime._success_message(toggle) == "Pitch replace enabled"
+    assert runtime._make_snapshot(0).pitch_replace_channel_id == "channel-1"
+    runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.SELECT_NEXT_CHANNEL), 0)
+    assert runtime._make_snapshot(0).pitch_replace_channel_id == "channel-2"
+    runtime._apply_intent(toggle, 0)
+    assert runtime._success_message(toggle) == "Pitch replace disabled"
+    assert runtime._make_snapshot(0).pitch_replace_channel_id is None
+    runtime.close()
+
+
+def test_record_mode_hotkeys_are_exclusive_and_toggle_to_overdub_when_disarmed():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    overwrite = GuiIntent(1, 0, GuiIntentKind.OVERWRITE_TOGGLE)
+    pitch_replace = GuiIntent(2, 0, GuiIntentKind.PITCH_REPLACE_TOGGLE)
+    for intent, expected in (
+        (overwrite, "OVERWRITE"),
+        (pitch_replace, "REPLACE_PITCH"),
+        (overwrite, "OVERWRITE"),
+        (overwrite, "OVERDUB"),
+        (pitch_replace, "REPLACE_PITCH"),
+        (pitch_replace, "OVERDUB"),
+    ):
+        runtime._apply_intent(intent, 0)
+        assert session.mode.name == expected
+        assert all(recorder.mode.name == expected for recorder in session.recorders)
+        assert runtime._make_snapshot(0).record_mode == expected
+        assert session.record_armed
+
+    runtime._apply_intent(pitch_replace, 0)
+    session.set_recording_armed(False)
+    assert runtime._make_snapshot(0).record_mode == "REPLACE_PITCH"
+    runtime._apply_intent(pitch_replace, 0)
+    assert session.mode.name == "OVERDUB"
+    assert not session.record_armed
+
+    runtime._apply_intent(overwrite, 0)
+    session.set_recording_armed(False)
+    assert runtime._make_snapshot(0).record_mode == "OVERWRITE"
+    runtime._apply_intent(overwrite, 0)
+    assert session.mode.name == "OVERDUB"
+    assert not session.record_armed
+    runtime.close()
+
 def test_runtime_applies_sync_configuration_and_reports_armed_state():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session)
@@ -1572,7 +1622,7 @@ def test_gui_routes_bpm_and_tempo_commands(monkeypatch):
     assert displayed[:5] == [(True, "")] * 4 + [(False, "")]
     real_runtime.close()
 
-def test_gui_backspace_deletes_command_tokens_and_preserves_overwrite_hotkey(monkeypatch):
+def test_gui_backspace_deletes_command_tokens_and_preserves_recording_hotkeys(monkeypatch):
     session, _ = make_session()
     real_runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
     snapshot = real_runtime.get_snapshot()
@@ -1613,7 +1663,7 @@ def test_gui_backspace_deletes_command_tokens_and_preserves_overwrite_hotkey(mon
         return tuple(key(0, char) for char in text)
 
     events = iter((
-        (key(8), key(27), *text_events("bpm 120"), key(13)),
+        (key(8), key(92), key(27), *text_events("bpm 120"), key(13)),
         (key(273), key(8)),
         (*text_events("60"), key(13)),
         (*text_events("midi label Soft Pad  "), key(8)),
@@ -1626,7 +1676,7 @@ def test_gui_backspace_deletes_command_tokens_and_preserves_overwrite_hotkey(mon
     fake_pygame = SimpleNamespace(
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
-        K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
+        K_BACKSPACE=8, K_BACKSLASH=92, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
         K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(
@@ -1643,6 +1693,7 @@ def test_gui_backspace_deletes_command_tokens_and_preserves_overwrite_hotkey(mon
 
     assert displayed[1:7] == ["bpm ", "", "midi label Soft ", "midi label ", "", ""]
     assert [kind for kind, _ in submitted].count(GuiIntentKind.OVERWRITE_TOGGLE) == 1
+    assert [kind for kind, _ in submitted].count(GuiIntentKind.PITCH_REPLACE_TOGGLE) == 1
     assert [
         kwargs["value"] for kind, kwargs in submitted if kind is GuiIntentKind.BPM_CHANGE
     ] == [120.0, 60.0]
@@ -1850,7 +1901,7 @@ def test_gui_quit_completion_only_submits_in_command_mode(monkeypatch):
     fake_pygame = SimpleNamespace(
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
-        K_BACKSPACE=8, K_DELETE=127, K_d=100, K_m=109, K_UP=273, K_DOWN=274,
+        K_BACKSPACE=8, K_BACKSLASH=92, K_DELETE=127, K_d=100, K_m=109, K_UP=273, K_DOWN=274,
         K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
         K_PLUS=43, K_KP_PLUS=270, K_EQUALS=61, K_MINUS=45, K_KP_MINUS=269,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
