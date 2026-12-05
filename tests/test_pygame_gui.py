@@ -499,6 +499,18 @@ def test_recording_sync_command_parser_supports_modes_and_reference_channel():
         == 4080
     )
     assert (
+        parse_recording_sync_command("stop after 4-1/64").stop_after_ticks
+        == 3780
+    )
+    assert (
+        parse_recording_sync_command("stop after 4+1/128").stop_after_ticks
+        == 3870
+    )
+    assert (
+        parse_recording_sync_command("stop after 4-1/128").stop_after_ticks
+        == 3810
+    )
+    assert (
         parse_recording_sync_command("stop after 1/8").stop_after_ticks
         == 480
     )
@@ -552,7 +564,7 @@ def test_recording_sync_command_parser_supports_modes_and_reference_channel():
         "stop after 0+1/8",
         "stop after 0+1/3",
         "stop after 4+16/16",
-        "stop after 4+1/128",
+        "stop after 4-32/128",
         "stop after 4+3/8",  # Invalid: numerator 3 >= 8/4
         "stop after 0+1/4",  # Invalid: numerator 1 >= 4/4
         "stop after",
@@ -580,6 +592,9 @@ def test_reset_command_parser_accepts_only_supported_modes_and_positive_beats():
     fractional_reset = parse_reset_command("reset beat 1+1/16")
     assert fractional_reset.interval_ticks == 1200
     assert fractional_reset.interval_beats == pytest.approx(1.25)
+    fractional_subtraction_reset = parse_reset_command("reset beat 4-1/128")
+    assert fractional_subtraction_reset.interval_ticks == 3810
+    assert parse_reset_command("reset beat 1/128").interval_ticks == 30
     exactly_representable_reset = parse_reset_command("reset beat 1/256")
     assert exactly_representable_reset.interval_ticks == 15
     assert parse_reset_command("reset beat 1/8").interval_ticks == 480
@@ -612,7 +627,12 @@ def test_reset_command_parser_accepts_only_supported_modes_and_positive_beats():
         ("1+1/8", 1440),
         ("1+3/16", 1680),
         ("3+3/16", 3600),
+        ("4-1/64", 3780),
+        ("4-1/128", 3810),
+        ("1+1/128", 990),
         ("1/8", 480),
+        ("1/128", 30),
+        ("31/128", 930),
         ("3/16", 720),
         ("1/64", 60),
         ("7/32", 840),
@@ -627,7 +647,8 @@ def test_musical_length_parser_converts_supported_fractions_exactly(expression, 
     "expression",
     (
         "", "-1", "1.5", "4+", "4+0", "4+1", "1/8+1/16", "0+1/8",
-        "4+1/3", "4+1/128", "4+16/16", "4+0/0", "3+3/8",
+        "4+1/3", "4+32/128", "4-1/3", "4-32/128", "4-0/8", "0-1/128",
+        "4+16/16", "4+0/0", "3+3/8",
         "2+4/8", "8/16", "1+1/2", "2/8", "4/16", "8/32", "16/64",
         "1/2", "1/4", "0/16", "4+0/16", "0/8",
     ),
@@ -642,6 +663,7 @@ def test_phase_command_parses_signed_durations_and_rejects_bad_syntax():
     assert parse_phase_command(" PH -2 ") == -1920
     assert parse_phase_command("phase +1/8") == 480
     assert parse_phase_command("phase -1+1/16") == -1200
+    assert parse_phase_command("phase +4-1/64") == 3780
 
     for command in (
         "phase", "phase 1", "phase +0", "phase -0", "phase ++1",
@@ -654,10 +676,12 @@ def test_phase_command_parses_signed_durations_and_rejects_bad_syntax():
 def test_length_command_requires_a_positive_length_and_exact_syntax():
     assert parse_length_command(" LENGTH 1+1/8 ") == 1440
     assert parse_length_command("length 1/8") == 480
+    assert parse_length_command("length 4-1/64") == 3780
 
     for command in (
         "length 0", "length 0/16", "length 0+1/8", "length 1+1",
-        "length 2 3", "length -1", "length 3+1/2", "length 3+3/8",
+        "length 2 3", "length -1", "length 3+1/2", "length 3-32/128",
+        "length 3+3/8",
         "length 8/16",
     ):
         with pytest.raises(ValueError):

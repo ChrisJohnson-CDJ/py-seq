@@ -104,7 +104,7 @@ numbers, or MIDI device names.
 | Command | Action |
 | --- | --- |
 | `q` or `quit` | Shut down the host and release MIDI resources |
-| `length {beats\|m/n\|beats+m/n}` | Set the selected empty channel's loop length |
+| `length {beats\|m/n\|beats+m/n\|beats-m/n}` | Set the selected empty channel's loop length |
 | `copy {1-4}` | Overwrite the selected channel's loop with another channel's length, notes, phase origin, and transpose |
 | `phase +{duration}` or `phase -{duration}` | Advance or retard the selected channel's playback phase |
 | `bpm {value}` or `tempo {value}` | Set playback tempo in beats per minute |
@@ -116,7 +116,7 @@ numbers, or MIDI device names.
 | `start transport` | Begin on an incoming MIDI Start message |
 | `stop immediate` | Stop recording when Enter is pressed |
 | `stop beat` | Stop at the next eligible beat boundary from the current origin |
-| `stop after {beats\|m/n\|beats+m/n}` | Stop after this duration from recording start |
+| `stop after {beats\|m/n\|beats+m/n\|beats-m/n}` | Stop after this duration from recording start |
 | `stop gesture [N]` | Automatically stop after the next or `N`th incoming gesture ends |
 | `stop gesture [N] cycle` (also `cyc` or `cy`) | Record through the `N`th gesture end, then stop at the next incoming gesture start |
 | `stop loop` | Stop at the next wrap of the reference channel |
@@ -237,16 +237,17 @@ Beat intervals and lengths use the same notation:
 | `N` | Whole beats | `4` is 4 beats |
 | `m/n` | A nonzero whole-note fraction; must be less than one beat | `1/8` is 0.5 beats |
 | `N+m/n` | Whole beats plus a fraction | `3+3/16` is 3.75 beats |
+| `N-m/n` | Whole beats minus a fraction | `4-1/64` is 3.9375 beats |
 
 The denominator is required. A fraction is of a whole note, which is 4 beats in
 4/4, so `m/n` means `4m/n` beats. The numerator must be nonzero and the fraction
-must be less than one beat, so the denominator must be 8 or more (`1/8`,
-`3/16`, `1/64`). `1/4` would be a full beat and `1/2` would be two beats, so
-they are rejected. For `length` and `stop after`, the allowed denominators are
-8, 16, 32, and 64. Lengths are exact at 960 PPQN.
+must be less than one beat (`m < n/4`). For `length`, `stop after`, and `phase`,
+the allowed denominators are 8, 16, 32, 64, and 128. `1/4` would be a full beat
+and `1/2` would be two beats, so they are rejected. Lengths are exact at 960 PPQN.
 
-`1+1/8` is 1.5 beats. A fraction always needs a denominator, so `4+1` is
-invalid. Omit zero beats: write `1/8`, not `0+1/8`.
+`1+1/8` is 1.5 beats; `4-1/64` subtracts a 64th note from 4 beats. A fraction
+always needs a denominator, so `4+1` is invalid. Omit zero beats: write `1/8`,
+not `0+1/8`.
 
 ### Transposition
 
@@ -331,7 +332,8 @@ destination stays silent until the next note start in the copied timeline.
 `phase +{duration}` advances the selected channel's playback phase, so its
 notes occur earlier. `phase -{duration}` retards it. Durations use the same
 notation as `length`, for example `phase +1`, `phase -2`, `phase +1/8`, or
-`phase -1+1/16`. Displacements are cumulative and may exceed the loop length,
+`phase -1+1/16`. A duration can also subtract a fraction, as in
+`phase +4-1/64`. Displacements are cumulative and may exceed the loop length,
 where they wrap. The change applies immediately whether transport is running or
 stopped, including muted channels. Recorded notes, loop lengths, other channels,
 and global timing are unchanged. Global reset discards phase displacements.
