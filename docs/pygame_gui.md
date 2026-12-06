@@ -19,7 +19,8 @@ GUI redraws do not control transport or recording.
 | Delete | Clear the selected channel's tape and immediately stop any sounding playback note |
 | D | Toggle loop-length display between beats and seconds |
 | M | Toggle mute for the selected channel; any sounding note is stopped immediately, while recording and playback continue silently |
-| R | Reset the global beat origin, grid, and all loop phases to zero |
+| R | Reset the global beat origin, grid, and all loop phases to zero, except phase-locked channels, which keep their loop-relative playhead |
+| P | Toggle phase lock for the selected channel; locked channels keep their playhead across resets |
 | `+` / `-` (including keypad) | Arm positive or negative MIDI transposition for the selected channel (see [Transposition](#transposition)) |
 | Esc | Open command entry; clear a command or exit on an empty prompt; cancel a pending transposition |
 | Close window | Shut down the host and release MIDI resources |

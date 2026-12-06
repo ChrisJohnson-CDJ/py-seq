@@ -185,6 +185,7 @@ class FourChannelSession:
         self._last_automatic_reset_tick: int | None = None
         self._last_processed_beat_boundary_tick: int | None = None
         self._muted_channels: set[int] = set()
+        self._phase_locked = [False] * CHANNEL_COUNT
         self._transpose_offsets = [0] * CHANNEL_COUNT
 
     @property
@@ -328,6 +329,15 @@ class FourChannelSession:
 
     def phase_origin_tick(self, channel: int) -> int:
         return self.schedulers[self._channel_index(channel)].phase_origin_tick
+
+    def phase_locked(self, channel: int) -> bool:
+        return self._phase_locked[self._channel_index(channel)]
+
+    def set_phase_locked(self, channel: int, locked: bool) -> None:
+        """Exclude a channel from manual and triggered resets; no phase change."""
+        if not isinstance(locked, bool):
+            raise TypeError("locked must be a bool")
+        self._phase_locked[self._channel_index(channel)] = locked
 
     def replace_output_route(self, channel: int, route: MidiRoute) -> None:
         channel = self._channel_index(channel)
@@ -524,6 +534,9 @@ class FourChannelSession:
             self.coordinator.reset_phases(
                 tick,
                 disarm_channels=disarm_channels,
+                phase_locked_channels=frozenset(
+                    index for index, locked in enumerate(self._phase_locked) if locked
+                ),
                 before_reset=before_reset,
             )
         finally:

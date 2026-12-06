@@ -133,6 +133,7 @@ class GuiIntentKind(Enum):
     OVERWRITE_TOGGLE = auto()
     PITCH_REPLACE_TOGGLE = auto()
     MUTE_TOGGLE = auto()
+    PHASE_LOCK_TOGGLE = auto()
     RECORDING_ARM = auto()
     RECORDING_TOGGLE = auto()
     RECORDING_SYNC = auto()
@@ -196,6 +197,7 @@ class GuiChannelSnapshot:
     output_connected: bool = False
     loop_definition_active: bool = False
     pending_transpose_direction: str | None = None
+    phase_locked: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1168,6 +1170,10 @@ class FourChannelGuiRuntime:
         if intent.kind is GuiIntentKind.MUTE_TOGGLE:
             self._toggle_selected_mute()
             return
+        if intent.kind is GuiIntentKind.PHASE_LOCK_TOGGLE:
+            active = self.session.active_channel
+            self.session.set_phase_locked(active, not self.session.phase_locked(active))
+            return
         if intent.kind is GuiIntentKind.MUTE:
             value = intent.value
             assert isinstance(value, bool)
@@ -1462,6 +1468,7 @@ class FourChannelGuiRuntime:
             output_connected=route.port_index is not None,
             loop_definition_active=self.session.loop_definition_channel == index,
             pending_transpose_direction=pending_direction,
+            phase_locked=self.session.phase_locked(index),
         )
 
     def _publish_snapshot(self, now_ns: int) -> None:
@@ -1545,6 +1552,10 @@ class FourChannelGuiRuntime:
                 if self.session.mode is RecordMode.REPLACE_PITCH
                 else "Pitch replace disabled"
             )
+        if intent.kind is GuiIntentKind.PHASE_LOCK_TOGGLE:
+            selected = _CHANNEL_IDS[self.session.active_channel]
+            state = "Locked" if self.session.phase_locked(self.session.active_channel) else "Unlocked"
+            return f"{state} phase {selected}"
         if intent.kind is GuiIntentKind.MUTE_TOGGLE:
             selected = _CHANNEL_IDS[self.session.active_channel]
             state = "Muted" if self.session.is_muted(self.session.active_channel) else "Unmuted"

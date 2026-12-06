@@ -968,6 +968,8 @@ def _draw_ui(
             state_label = "PITCH REPLACE"
         elif selected and snapshot.recording_state == "RECORDING":
             state_label = "RECORDING"
+        if channel.phase_locked:
+            state_label = "LOCKED / " + state_label if state_label else "LOCKED"
         if channel.channel_id in snapshot.muted_channel_ids:
             state_label = (
                 "MUTED / " + state_label if state_label else "MUTED"
@@ -1366,6 +1368,8 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                             show_seconds = not show_seconds
                         elif event.key == pygame.K_m:
                             runtime.submit(GuiIntentKind.MUTE_TOGGLE)
+                        elif event.key == pygame.K_p:
+                            runtime.submit(GuiIntentKind.PHASE_LOCK_TOGGLE)
                         elif event.key in (pygame.K_PLUS, pygame.K_KP_PLUS) or (
                             event.key == pygame.K_EQUALS
                             and pygame.key.get_mods() & pygame.KMOD_SHIFT

@@ -27,6 +27,13 @@ def _origin(value: object, name: str) -> int:
     return value
 
 
+def _phase_preserving_origin(origin: int, length: int, tick: int) -> int:
+    """Return an origin at ``tick`` with the same loop phase as ``origin``."""
+    if length == 0:
+        return origin
+    return tick - (tick - origin) % length
+
+
 @dataclass
 class PlaybackChannel:
     recorder: Recorder
@@ -173,13 +180,16 @@ class PlaybackCoordinator:
         tick: int,
         *,
         disarm_channels: tuple[int, ...] = (),
+        phase_locked_channels: frozenset[int] = frozenset(),
         before_reset: Callable[[], None] | None = None,
     ) -> None:
-        """Atomically rebase all loop phases without disturbing live input."""
+        """Atomically rebase loop phases; locked channels keep their playhead."""
         tick = _tick(tick)
         if tick < self._current_tick:
             raise ValueError("tick must be nondecreasing")
         for index in disarm_channels:
+            self._channel(index)
+        for index in phase_locked_channels:
             self._channel(index)
 
         errors: list[MidiOutputError] = []
@@ -201,16 +211,27 @@ class PlaybackCoordinator:
         if before_reset is not None:
             before_reset()
 
-        for channel in self.channels:
+        for index, channel in enumerate(self.channels):
+            if index in phase_locked_channels and channel.scheduler.running:
+                continue
             actions = channel.articulator.reset_playback()
             try:
                 self._emit_for_channel(channel, actions)
             except MidiOutputError as error:
                 errors.append(error)
 
-        for channel in self.channels:
-            channel.recorder.set_phase_origin_tick(tick)
-            channel.scheduler.reset_phase(tick)
+        for index, channel in enumerate(self.channels):
+            if index in phase_locked_channels:
+                origin = _phase_preserving_origin(
+                    channel.scheduler.phase_origin_tick,
+                    channel.scheduler.tape.length_ticks,
+                    tick,
+                )
+                channel.recorder.set_phase_origin_tick(origin)
+                channel.scheduler.set_phase_origin_tick(origin)
+            else:
+                channel.recorder.set_phase_origin_tick(tick)
+                channel.scheduler.reset_phase(tick)
 
         for channel in self.channels:
             if channel.scheduler.running:

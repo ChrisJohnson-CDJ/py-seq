@@ -586,6 +586,40 @@ def test_trimming_running_loop_preserves_playhead_phase_after_iterations():
     session.close()
 
 
+def test_phase_locked_channel_keeps_origin_and_sounding_note_across_reset():
+    session, sinks = make_session((100, 200, 300, 400))
+    session.tape(0).insert(IntervalInsert(10, 70, 60, 90, 1))
+    session.reset(0)
+    session.toggle_transport()
+    session.set_phase_locked(0, True)
+    session.advance(25)
+
+    session.reset(35)
+    assert session.phase_locked(0)
+    assert session.phase_origin_tick(0) == 0
+    assert session.recorder(0).phase_origin_tick == 0
+    assert session.phase_origin_tick(1) == 35
+    assert [
+        (message.type, message.note)
+        for message in sinks[0].messages
+        if message.type in ("note_on", "note_off")
+    ] == [("note_on", 60)]
+
+    session.advance(79)
+    assert [
+        message.type
+        for message in sinks[0].messages
+        if message.type in ("note_on", "note_off")
+    ] == ["note_on"]
+    session.advance(80)
+    assert [
+        (message.type, message.note)
+        for message in sinks[0].messages
+        if message.type in ("note_on", "note_off")
+    ] == [("note_on", 60), ("note_off", 60)]
+    session.close()
+
+
 def test_trimming_at_least_loop_length_empties_loop_and_disables_loop_reset():
     session, _ = make_session((100, 200, 300, 400))
     session.tape(0).insert(IntervalInsert(10, 20, 60, 90, 1))
