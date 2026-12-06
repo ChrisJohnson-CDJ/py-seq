@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 import mido
 
@@ -40,7 +40,7 @@ class CollectingMidiSink:
     """In-memory MIDI sink useful for tests and diagnostics."""
 
     def __init__(self) -> None:
-        self.messages: list[mido.Message] = []
+        self.messages: list[Any] = []
 
     def send(self, message: mido.Message) -> None:
         if not isinstance(message, mido.Message):

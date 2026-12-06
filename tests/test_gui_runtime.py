@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import mido
 import pytest
+from typing import Any
 
 from midi_output import CollectingMidiSink
 from py_seq.four_channel_session import (
@@ -133,7 +134,7 @@ def test_tuning_broadcasts_once_per_active_route_and_releases_before_switching()
     messages = []
 
     class RecordingSink(CollectingMidiSink):
-        def send(self, message):
+        def send(self, message: Any) -> None:
             super().send(message)
             if message.type in ("note_on", "note_off"):
                 messages.append((self, message.type, message.channel, message.note))
@@ -166,7 +167,7 @@ def test_tuning_closes_other_outputs_if_one_note_off_fails():
     class FailingSink(CollectingMidiSink):
         fail_note_off = True
 
-        def send(self, message):
+        def send(self, message: Any) -> None:
             if message.type == "note_off" and self.fail_note_off:
                 raise RuntimeError("output unavailable")
             super().send(message)
@@ -218,7 +219,7 @@ def test_tuning_keeps_gate_open_during_playback_and_restores_output():
 def test_tuning_suppresses_other_loops_sharing_the_same_midi_route():
     sink = CollectingMidiSink()
     route = MidiRoute("shared", 3, sink, 0)
-    session = FourChannelSession((3840, 3840, 3840, 3840), 120, (route,) * 4)
+    session = FourChannelSession((3840, 3840, 3840, 3840), 120, (route, route, route, route))
     session.tape(1).insert(IntervalInsert(100, 100, 48, 90, 1))
     session.tape(1).insert(IntervalInsert(300, 100, 60, 90, 2))
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)

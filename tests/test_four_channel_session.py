@@ -1,5 +1,6 @@
 import mido
 import pytest
+from typing import Any, cast
 
 from interval_resolver import RecordMode
 from midi_output import CollectingMidiSink
@@ -2486,10 +2487,10 @@ def test_transpose_offset_validation():
     session, _ = make_session()
 
     with pytest.raises(TypeError):
-        session.set_transpose_offset(0, "5")
+        session.set_transpose_offset(0, cast(Any, "5"))
 
     with pytest.raises(TypeError):
-        session.adjust_transpose_offset(0, 3.5)
+        session.adjust_transpose_offset(0, cast(Any, 3.5))
 
     session.close()
 

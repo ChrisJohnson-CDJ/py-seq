@@ -1,4 +1,5 @@
 import pytest
+from typing import Any, cast
 
 from articulator import Articulator, LiveVoice, NoteAction, NoteActionKind
 from playback_scheduler import PlaybackEvent, PlaybackEventKind
@@ -166,6 +167,6 @@ def test_transposition_offset_validates_type():
     articulator = Articulator()
 
     with pytest.raises(TypeError):
-        articulator.set_transpose_offset("5")
+        articulator.set_transpose_offset(cast(Any, "5"))
     with pytest.raises(TypeError):
         articulator.set_transpose_offset(True)

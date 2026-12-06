@@ -7,7 +7,7 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .four_channel_session import CHANNEL_COUNT, TICKS_PER_BEAT, FourChannelSession
 from tape import IntervalInsert, TapeEdit, VoiceInterval
@@ -300,10 +300,10 @@ def _deserialize_snapshot(data: dict[str, Any]) -> SessionSnapshot:
                 raise ValueError("each note must be a dictionary")
 
             note = NoteSnapshot(
-                start=note_data.get("start"),
-                duration=note_data.get("duration"),
-                pitch=note_data.get("pitch"),
-                velocity=note_data.get("velocity"),
+                start=cast(int, note_data.get("start")),
+                duration=cast(int, note_data.get("duration")),
+                pitch=cast(int, note_data.get("pitch")),
+                velocity=cast(int, note_data.get("velocity")),
             )
             notes.append(note)
 
