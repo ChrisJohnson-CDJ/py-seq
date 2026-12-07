@@ -153,6 +153,7 @@ class GuiIntentKind(Enum):
     SESSION_SAVE = auto()
     SESSION_LOAD = auto()
     MUTE = auto()
+    COALESCE = auto()
     TRANSPOSE = auto()
     TRANSPOSE_CANCEL = auto()
     TUNE = auto()
@@ -237,6 +238,7 @@ class GuiSnapshot:
     skipped_channel_ids: tuple[str, ...] = ()
     pitch_replace_channel_id: str | None = None
     record_mode: str = "OVERDUB"
+    coalesce: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1179,6 +1181,11 @@ class FourChannelGuiRuntime:
             assert isinstance(value, bool)
             self.session.set_mute_all(value)
             return
+        if intent.kind is GuiIntentKind.COALESCE:
+            value = intent.value
+            assert isinstance(value, bool)
+            self.session.set_coalesce(value)
+            return
 
         channel_index = self._channel_index(intent.channel_id)
         if intent.kind is GuiIntentKind.SELECT_CHANNEL:
@@ -1403,6 +1410,7 @@ class FourChannelGuiRuntime:
                 else None
             ),
             record_mode=self.session.mode.name,
+            coalesce=self.session.coalesce,
             channels=channels,
             input_connected=self.input_port is not None,
             lifecycle=self._lifecycle.value,
@@ -1649,6 +1657,8 @@ class FourChannelGuiRuntime:
             return f"Bank {intent.bank_msb:03d}, program {value:03d} sent"
         if intent.kind is GuiIntentKind.MUTE:
             return "Mute all" if intent.value else "Mute off"
+        if intent.kind is GuiIntentKind.COALESCE:
+            return "Coalesce on" if intent.value else "Coalesce off"
         if intent.kind is GuiIntentKind.TRANSPOSE_CANCEL:
             return "Transpose selection cancelled"
         if intent.kind is GuiIntentKind.TRANSPOSE:

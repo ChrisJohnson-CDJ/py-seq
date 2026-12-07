@@ -46,6 +46,7 @@ class PendingSegment:
     start_tick: int
     voice: SelectedVoice
     mode: RecordMode
+    coalesce: bool = False
 
     def __post_init__(self) -> None:
         _integer(self.start_tick, "start_tick", minimum=0)
@@ -53,6 +54,8 @@ class PendingSegment:
             raise TypeError("voice must be a SelectedVoice")
         if not isinstance(self.mode, RecordMode):
             raise TypeError("mode must be a RecordMode")
+        if not isinstance(self.coalesce, bool):
+            raise TypeError("coalesce must be a bool")
 
 
 class Recorder:
@@ -65,17 +68,21 @@ class Recorder:
         *,
         fragment_threshold_ticks: int,
         mode: RecordMode = RecordMode.OVERDUB,
+        coalesce: bool = False,
     ) -> None:
         if not isinstance(tape, Tape):
             raise TypeError("tape must be a Tape")
         if not isinstance(mode, RecordMode):
             raise TypeError("mode must be a RecordMode")
+        if not isinstance(coalesce, bool):
+            raise TypeError("coalesce must be a bool")
         self._fragment_threshold_ticks = _integer(
             fragment_threshold_ticks, "fragment_threshold_ticks", minimum=0
         )
         self.tape = tape
         self.resolver = resolver
         self._mode = mode
+        self._coalesce = coalesce
         self._record_armed = False
         self._transport_running = False
         self._selected_voice: SelectedVoice | None = None
@@ -87,6 +94,10 @@ class Recorder:
     @property
     def mode(self) -> RecordMode:
         return self._mode
+
+    @property
+    def coalesce(self) -> bool:
+        return self._coalesce
 
     @property
     def record_armed(self) -> bool:
@@ -195,6 +206,21 @@ class Recorder:
         self._refresh_coverage_cursor(tick)
         self._replace_pitch_at(tick)
 
+    def set_coalesce(self, coalesce: bool, tick: int) -> None:
+        if not isinstance(coalesce, bool):
+            raise TypeError("coalesce must be a bool")
+        self._advance_to(tick)
+        if coalesce == self._coalesce:
+            return
+        if self.mode is RecordMode.OVERWRITE:
+            self._coalesce = coalesce
+            return
+        self._close_pending(tick)
+        self._coalesce = coalesce
+        self._open_pending(tick)
+        self._refresh_coverage_cursor(tick)
+        self._replace_pitch_at(tick)
+
     def set_transport_running(self, running: bool, tick: int) -> None:
         if not isinstance(running, bool):
             raise TypeError("running must be a bool")
@@ -276,7 +302,9 @@ class Recorder:
             and self.selected_voice is not None
             and self.mode is not RecordMode.REPLACE_PITCH
         ):
-            self._pending_segment = PendingSegment(tick, self.selected_voice, self.mode)
+            self._pending_segment = PendingSegment(
+                tick, self.selected_voice, self.mode, self._coalesce
+            )
 
     def _close_pending(self, tick: int) -> None:
         pending = self.pending_segment
@@ -295,6 +323,7 @@ class Recorder:
                 ),
                 pending.mode,
                 self._fragment_threshold_ticks,
+                coalesce=pending.coalesce,
             )
             self._commit(edit)
         self._pending_segment = None

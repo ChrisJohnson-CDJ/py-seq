@@ -66,13 +66,15 @@ class SpyResolver(IntervalResolver):
         operation: InsertCandidate | EraseRegion,
         mode: RecordMode,
         fragment_threshold_ticks: int,
+        *,
+        coalesce: bool = False,
     ) -> TapeEdit:
         self.operations.append(operation)
         if self.fail_first:
             self.fail_first = False
             raise RuntimeError("edit planning failed")
         return self._resolver.resolve(
-            snapshot, operation, mode, fragment_threshold_ticks
+            snapshot, operation, mode, fragment_threshold_ticks, coalesce=coalesce
         )
 
 
@@ -205,6 +207,52 @@ def test_overwrite_erases_silence_but_replaces_occupied_voice_atomically():
     assert at(tape, 15).pitch == 64
     assert tape.at(35) is None
     assert at(tape, 45).pitch == 60
+
+
+@pytest.mark.parametrize("coalesce", [False, True])
+@pytest.mark.parametrize("end_tick", [30, 130])
+def test_coalesce_toggle_does_not_split_overwrite(coalesce, end_tick):
+    subject = Recorder(
+        Tape(100),
+        IntervalResolver(),
+        mode=RecordMode.OVERWRITE,
+        coalesce=not coalesce,
+        fragment_threshold_ticks=0,
+    )
+    subject.set_transport_running(True, 0)
+    subject.set_record_armed(True, 0)
+    subject.accept_voice(start(), 10)
+
+    subject.set_coalesce(coalesce, 20)
+    subject.accept_voice(end(), end_tick)
+
+    item, = subject.tape.intervals()
+    assert (item.start, item.duration, item.pitch) == (
+        10,
+        min(end_tick - 10, 100),
+        60,
+    )
+    subject.set_mode(RecordMode.OVERDUB, end_tick)
+    subject.accept_voice(start(), end_tick + 1)
+    assert pending(subject).coalesce is coalesce
+
+
+def test_coalesce_toggle_still_splits_overdub_at_the_change():
+    subject = recorder()
+    subject.tape.insert(IntervalInsert(0, 80, 48, 80, 9))
+    subject.set_transport_running(True, 0)
+    subject.set_record_armed(True, 0)
+    subject.accept_voice(start(gesture_id=3), 10)
+
+    subject.set_coalesce(True, 20)
+    subject.accept_voice(end(gesture_id=3), 30)
+
+    assert [(item.start, item.duration, item.gesture_id) for item in subject.tape.intervals()] == [
+        (0, 10, 9),
+        (10, 10, 3),
+        (20, 10, 9),
+        (30, 50, 9),
+    ]
 
 
 def test_overwrite_held_voice_is_deferred_and_capped_to_one_loop():

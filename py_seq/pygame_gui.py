@@ -27,6 +27,7 @@ from .recording_commands import (
     MIDI_LABEL_CLEAR,
     MIDI_OUTPUT_MODES,
     MUTE_TARGETS,
+    COALESCE_TARGETS,
     RECORDING_CYCLE_KEYWORDS,
     RECORDING_START_MODES,
     RECORDING_STOP_MODES,
@@ -43,6 +44,7 @@ from .recording_commands import (
     parse_recording_sync_command,
     parse_reset_command,
     parse_mute_command,
+    parse_coalesce_command,
     parse_transpose_command,
     resolve_keyword,
 )
@@ -96,6 +98,7 @@ _GUI_COMMAND_KEYWORDS = (
     "tempo",
     "midi",
     "mute",
+    "coalesce",
     "skip",
     "tune",
 )
@@ -270,6 +273,7 @@ class CommandCompletion:
                         "transport": MIDI_OUTPUT_MODES,
                         "clock": MIDI_OUTPUT_MODES,
                         "mute": MUTE_TARGETS,
+                        "coalesce": COALESCE_TARGETS,
                         "skip": _SKIP_KEYWORDS,
                     }.get(command, ())
                 elif len(context) == 2 and command == "midi":
@@ -399,6 +403,11 @@ def parse_gui_command(
         return ParsedGuiCommand(
             GuiIntentKind.MUTE,
             value=mute_cmd.mute_all,
+        )
+    if command_word == "coalesce":
+        return ParsedGuiCommand(
+            GuiIntentKind.COALESCE,
+            value=parse_coalesce_command(command),
         )
     if command_word == "skip":
         parts = command_stripped.lower().split()
@@ -883,6 +892,9 @@ def _draw_ui(
     if mode_text is not None:
         _draw_text(screen, mode_text, fonts["small_bold"], LOOP_BOUNDARY, (next_x, 21))
         next_x += fonts["small_bold"].size(mode_text)[0] + 20
+    if snapshot.coalesce:
+        _draw_text(screen, "COALESCE", fonts["small_bold"], LOOP_BOUNDARY, (next_x, 21))
+        next_x += fonts["small_bold"].size("COALESCE")[0] + 20
     connected_outputs = sum(channel.output_connected for channel in snapshot.channels)
     input_state = "IN OK" if snapshot.input_connected else "IN --"
     output_state = f"OUT {connected_outputs}/{CHANNEL_COUNT}"

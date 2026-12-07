@@ -71,14 +71,30 @@ transport is running, and a voice is selected. Segment duration is capped to
 one tape loop; natural loop wrap is not a segment boundary. `seek()` handles
 transport discontinuities explicitly.
 
-`OVERDUB` and `OVERWRITE` are the implemented `RecordMode` values. In
-overwrite mode, elapsed silence is erased and a completed voice segment
-replaces its covered region. The Recorder sends edits through
+`OVERDUB`, `OVERWRITE`, and `REPLACE_PITCH` are the implemented `RecordMode`
+values. In overwrite mode, elapsed silence is erased and a completed voice
+segment replaces its covered region. Pitch replace changes the pitch of
+intersected intervals without creating new ones and is handled by the Recorder
+rather than the resolver. For overdub and overwrite, the Recorder sends edits through
 [`interval_resolver/core.py`](../interval_resolver/core.py); the resolver
 returns a `TapeEdit` and never mutates Tape itself. It preserves surviving
 fragments of intersected intervals, omits old fragments at or below the
 configured threshold, and does not suppress incoming intervals. An
 `EraseRegion` represents overwrite silence.
+
+`IntervalResolver.resolve(..., coalesce=False)` optionally coalesces overdub
+insertions; overwrite never coalesces. It counts distinct overlapped intervals
+with at least one surviving fragment after threshold filtering, even if those
+intervals share a gesture ID:
+
+- With none, the incoming ID is kept.
+- With one, the incoming material adopts that interval's ID.
+- With two, the incoming material and both intervals' surviving fragments adopt
+  the leading interval's ID, where leading means immediately before the incoming
+  region in circular order.
+
+Only fragments of the affected intervals are reassigned; other intervals retain
+their IDs. `Recorder.set_coalesce()` sets the option for subsequent segments.
 
 `FourChannelSession` supplies the application-level recording window: immediate,
 beat, reference-loop, gesture, or incoming MIDI transport start; and immediate,

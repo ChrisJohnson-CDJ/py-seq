@@ -158,6 +158,7 @@ class FourChannelSession:
         self.preprocessor = MidiVoicePreprocessor()
         self._record_armed = False
         self._mode = RecordMode.OVERDUB
+        self._coalesce = False
         self._definition_channel: int | None = None
         self._definition_start_tick: int | None = None
         self._recording_state = RecordingState.IDLE
@@ -215,6 +216,10 @@ class FourChannelSession:
     @property
     def mode(self) -> RecordMode:
         return self._mode
+
+    @property
+    def coalesce(self) -> bool:
+        return self._coalesce
 
     @property
     def recording_state(self) -> RecordingState:
@@ -955,6 +960,15 @@ class FourChannelSession:
         self._set_mode(RecordMode.REPLACE_PITCH)
         if not self._record_armed:
             self.set_recording_armed(True)
+
+    def set_coalesce(self, coalesce: bool) -> None:
+        if not isinstance(coalesce, bool):
+            raise TypeError("coalesce must be a bool")
+        if coalesce == self._coalesce:
+            return
+        for channel in range(CHANNEL_COUNT):
+            self.coordinator.set_record_coalesce(channel, coalesce, self.current_tick)
+        self._coalesce = coalesce
 
     def clear_active_tape(self) -> None:
         self.clear_tape(self.active_channel)

@@ -23,10 +23,114 @@ def insert(
     )
 
 
-def apply(tape: Tape, operation, threshold: int = 20, mode=RecordMode.OVERDUB):
-    edit = IntervalResolver().resolve(tape.snapshot(), operation, mode, threshold)
+def apply(
+    tape: Tape,
+    operation,
+    threshold: int = 20,
+    mode=RecordMode.OVERDUB,
+    *,
+    coalesce: bool = False,
+):
+    edit = IntervalResolver().resolve(
+        tape.snapshot(), operation, mode, threshold, coalesce=coalesce
+    )
     tape.replace(edit)
     return edit
+
+
+def gestures_by_span(tape: Tape):
+    return [(item.start, item.duration, item.gesture_id) for item in tape.intervals()]
+
+
+@pytest.mark.parametrize(
+    ("existing", "incoming", "expected_incoming_id", "expected_spans"),
+    [
+        # Contained: existing gesture 5 survives on both sides.
+        ((100, 400), (200, 100), 5, [(100, 100, 5), (300, 200, 5)]),
+        # Crosses the beginning: existing gesture 5 is extended backward.
+        ((100, 400), (50, 100), 5, [(150, 350, 5)]),
+        # Crosses the end: existing gesture 5 is extended forward.
+        ((100, 400), (400, 200), 5, [(100, 300, 5)]),
+        # Envelops: no original material survives, so the incoming ID is kept.
+        ((200, 100), (100, 300), 9, []),
+        # No overlap: incoming ID is kept and the existing span is untouched.
+        ((500, 100), (100, 100), 9, [(500, 100, 5)]),
+    ],
+)
+def test_coalesce_adopts_existing_gesture_id_by_overlap_case(
+    existing, incoming, expected_incoming_id, expected_spans
+):
+    tape = Tape(960)
+    insert(tape, existing[0], existing[1], gesture_id=5)
+
+    apply(tape, InsertCandidate(incoming[0], incoming[1], 64, 80, 9), coalesce=True)
+
+    assert sorted(gestures_by_span(tape)) == sorted(
+        expected_spans + [(incoming[0], incoming[1], expected_incoming_id)]
+    )
+
+
+def test_coalesce_between_two_fragments_keeps_the_leading_gesture_id():
+    tape = Tape(960)
+    insert(tape, 100, 200, gesture_id=5)  # leading: ends before incoming
+    insert(tape, 400, 200, gesture_id=7)  # trailing: starts after incoming
+
+    apply(tape, InsertCandidate(200, 250, 64, 80, 9), coalesce=True)
+
+    assert sorted(gestures_by_span(tape)) == [
+        (100, 100, 5),
+        (200, 250, 5),
+        (450, 150, 5),
+    ]
+
+
+def test_coalesce_leaves_unaffected_spans_with_the_reassigned_id_unchanged():
+    tape = Tape(960)
+    insert(tape, 100, 200, gesture_id=5)
+    insert(tape, 400, 200, gesture_id=7)
+    insert(tape, 700, 100, gesture_id=7)
+
+    apply(tape, InsertCandidate(200, 250, 64, 80, 9), coalesce=True)
+
+    assert (700, 100, 7) in gestures_by_span(tape)
+
+
+def test_coalesce_disabled_keeps_incoming_gesture_id_for_overdub():
+    tape = Tape(960)
+    insert(tape, 100, 400, gesture_id=5)
+
+    apply(tape, InsertCandidate(200, 100, 64, 80, 9))
+
+    assert sorted(gestures_by_span(tape)) == [
+        (100, 100, 5),
+        (200, 100, 9),
+        (300, 200, 5),
+    ]
+
+
+def test_coalesce_never_applies_to_overwrite():
+    tape = Tape(960)
+    insert(tape, 100, 400, gesture_id=5)
+
+    apply(
+        tape,
+        InsertCandidate(200, 100, 64, 80, 9),
+        mode=RecordMode.OVERWRITE,
+        coalesce=True,
+    )
+
+    assert (200, 100, 9) in gestures_by_span(tape)
+
+
+def test_coalesce_must_be_a_bool():
+    with pytest.raises(TypeError, match="coalesce"):
+        IntervalResolver().resolve(
+            Tape(960).snapshot(),
+            InsertCandidate(0, 1, 60, 90, 1),
+            RecordMode.OVERDUB,
+            0,
+            coalesce=1,
+        )
 
 
 def test_overdub_splits_existing_interval_and_keeps_onset_id():

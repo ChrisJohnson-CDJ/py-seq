@@ -260,6 +260,15 @@ class PlaybackCoordinator:
         channel.recorder.set_mode(mode, tick)
         self._reconcile(channel, tick)
 
+    def set_record_coalesce(
+        self, channel_index: int, coalesce: bool, tick: int
+    ) -> None:
+        tick = _tick(tick)
+        self._advance_to(tick)
+        channel = self._channel(channel_index)
+        channel.recorder.set_coalesce(coalesce, tick)
+        self._reconcile(channel, tick)
+
     def set_phase_origin(self, channel_index: int, tick: int, origin_tick: int) -> None:
         tick = _tick(tick)
         origin_tick = _origin(origin_tick, "phase origin tick")

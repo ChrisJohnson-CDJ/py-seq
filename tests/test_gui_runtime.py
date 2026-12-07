@@ -356,6 +356,20 @@ def test_mute_all_command_applies_without_a_channel_target():
     runtime.close()
 
 
+def test_coalesce_command_toggles_session_coalesce():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    assert not session.coalesce
+
+    for command, expected in (("coalesce", True), ("coalesce off", False)):
+        parsed = parse_gui_command(command, selected_channel_id="channel-1")
+        runtime._apply_intent(
+            GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value), 0
+        )
+        assert session.coalesce is expected
+    runtime.close()
+
+
 def test_transport_toggle_and_next_channel_resolve_against_host_state():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)

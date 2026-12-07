@@ -61,6 +61,8 @@ class IntervalResolver:
         operation: InsertCandidate | EraseRegion,
         mode: RecordMode,
         fragment_threshold_ticks: int,
+        *,
+        coalesce: bool = False,
     ) -> TapeEdit:
         if not isinstance(snapshot, TapeSnapshot):
             raise TypeError("snapshot must be a TapeSnapshot")
@@ -68,6 +70,8 @@ class IntervalResolver:
             raise TypeError("operation must be an InsertCandidate or EraseRegion")
         if not isinstance(mode, RecordMode):
             raise TypeError("mode must be a RecordMode")
+        if not isinstance(coalesce, bool):
+            raise TypeError("coalesce must be a bool")
         if mode is RecordMode.REPLACE_PITCH:
             raise ValueError("pitch replacement is handled by the recorder")
         threshold = _integer(
@@ -81,7 +85,7 @@ class IntervalResolver:
         duration = min(operation.duration, length)
         coverage = _coverage_offsets(start, duration, length)
         removals: set[int] = set()
-        insertions: list[IntervalInsert] = []
+        retained: list[tuple[VoiceInterval, tuple[int, int]]] = []
 
         for interval in snapshot.intervals:
             covered = _intersections(interval, coverage, length)
@@ -93,30 +97,90 @@ class IntervalResolver:
                 if right - left > threshold
             ]
             removals.add(interval.id)
-            if len(survivors) == 1:
-                insertions.append(
-                    _fragment(interval, survivors[0], length, preserve_id=interval.id)
-                )
-            elif len(survivors) == 2:
-                insertions.append(
-                    _fragment(interval, survivors[0], length, preserve_id=interval.id)
-                )
-                insertions.append(_fragment(interval, survivors[1], length))
-            elif survivors:
+            if len(survivors) > 2:
                 raise RuntimeError("circular subtraction produced too many fragments")
+            retained.extend((interval, offsets) for offsets in survivors)
 
+        insertions: list[IntervalInsert] = []
         if isinstance(operation, InsertCandidate):
+            gesture_id = operation.gesture_id
+            fragments: list[tuple[VoiceInterval, tuple[int, int], int]] = [
+                (interval, offsets, interval.gesture_id) for interval, offsets in retained
+            ]
+            if coalesce and mode is RecordMode.OVERDUB:
+                gesture_id, fragments = _coalesce_gestures(
+                    retained, start, duration, length, gesture_id
+                )
+            preserved: set[int] = set()
+            for interval, offsets, fragment_gesture_id in fragments:
+                preserve_id = None if interval.id in preserved else interval.id
+                preserved.add(interval.id)
+                insertions.append(
+                    _fragment(
+                        interval,
+                        offsets,
+                        length,
+                        preserve_id=preserve_id,
+                        gesture_id=fragment_gesture_id,
+                    )
+                )
             insertions.append(
                 IntervalInsert(
                     start=start,
                     duration=duration,
                     pitch=operation.pitch,
                     velocity=operation.velocity,
-                    gesture_id=operation.gesture_id,
+                    gesture_id=gesture_id,
                 )
             )
+        else:
+            preserved = set()
+            for interval, offsets in retained:
+                preserve_id = None if interval.id in preserved else interval.id
+                preserved.add(interval.id)
+                insertions.append(
+                    _fragment(interval, offsets, length, preserve_id=preserve_id)
+                )
 
         return TapeEdit(frozenset(removals), tuple(insertions))
+
+
+def _coalesce_gestures(
+    retained: list[tuple[VoiceInterval, tuple[int, int]]],
+    start: int,
+    duration: int,
+    length: int,
+    incoming_gesture_id: int,
+) -> tuple[int, list[tuple[VoiceInterval, tuple[int, int], int]]]:
+    """Return the incoming gesture ID and the gesture ID for each surviving fragment.
+
+    Only fragments of the directly affected spans are reassigned. With two
+    surviving spans, the leading span (the one ending just before the incoming
+    start) keeps its ID; the incoming material and trailing span adopt it.
+    """
+    unchanged = [
+        (interval, offsets, interval.gesture_id) for interval, offsets in retained
+    ]
+    spans = {interval.id: interval for interval, _ in retained}
+    if not spans:
+        return incoming_gesture_id, unchanged
+    if len(spans) == 1:
+        (interval,) = spans.values()
+        return interval.gesture_id, unchanged
+    # Tape intervals never overlap, so at most one span crosses each incoming boundary.
+    assert len(spans) == 2, "surviving spans cannot exceed the two incoming boundaries"
+
+    end = (start + duration) % length
+
+    def position_after_incoming(entry: tuple[VoiceInterval, tuple[int, int]]) -> int:
+        interval, (left, _) = entry
+        return ((interval.start + left) - end) % length
+
+    leading_interval, _ = max(retained, key=position_after_incoming)
+    leading_gesture_id = leading_interval.gesture_id
+    return leading_gesture_id, [
+        (interval, offsets, leading_gesture_id) for interval, offsets in retained
+    ]
 
 
 def _coverage_offsets(
@@ -182,6 +246,7 @@ def _fragment(
     length: int,
     *,
     preserve_id: int | None = None,
+    gesture_id: int | None = None,
 ) -> IntervalInsert:
     start_offset, end_offset = offsets
     return IntervalInsert(
@@ -189,6 +254,6 @@ def _fragment(
         duration=end_offset - start_offset,
         pitch=interval.pitch,
         velocity=interval.velocity,
-        gesture_id=interval.gesture_id,
+        gesture_id=interval.gesture_id if gesture_id is None else gesture_id,
         preserve_id=preserve_id,
     )

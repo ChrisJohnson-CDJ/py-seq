@@ -139,6 +139,8 @@ numbers, or MIDI device names.
 | `midi label clear` | Clear the selected loop's display label |
 | `mute all` | Mute all channels; output is suppressed but recording and playback continue internally |
 | `mute off` | Unmute all channels |
+| `coalesce` | Enable gesture coalescing for overdubs (see [Gesture coalescing](#gesture-coalescing)) |
+| `coalesce off` | Disable gesture coalescing for subsequent overdubs |
 | `skip` | Exclude the selected channel from Tab and Page Up/Down navigation; repeating the command has no further effect |
 | `skip none` | Include all channels in Tab and Page Up/Down navigation again |
 | `tune C0` through `tune C4` | Hold a tuning note on all configured MIDI outputs |
@@ -187,6 +189,20 @@ or automatically reconnected. Input note messages are accepted on the
 configured MIDI channel; MIDI clock and transport messages remain channel
 independent. Changing a route does not reset transport, recording, or tapes.
 Labels are descriptive and appear alongside the A–D loop identities.
+
+### Gesture coalescing
+
+Coalescing is off by default and applies to all channels; changing the selected
+channel does not reset it. When enabled, an overdub can adopt the gesture ID of
+an overlapped interval if some of that interval survives the edit. Fully covered
+intervals do not supply an ID. The status bar shows a red `COALESCE` label while
+the setting is on, including in overwrite and pitch replace modes, where it has
+no effect.
+
+Turning coalescing off affects subsequent overdubs; it does not undo earlier
+gesture ID changes. Changing the setting during a held overdub closes the current
+recorded segment and starts another. For the detailed ID assignment rules, see
+the [recording pipeline](recording_pipeline_api.md#recording-and-circular-edits).
 
 ### Recording start and stop
 
@@ -379,7 +395,8 @@ notation as `length`, for example `phase +1`, `phase -2`, `phase +1/8`, or
 `phase +4-1/64`. Displacements are cumulative and may exceed the loop length,
 where they wrap. The change applies immediately whether transport is running or
 stopped, including muted channels. Recorded notes, loop lengths, other channels,
-and global timing are unchanged. Global reset discards phase displacements.
+and global timing are unchanged. A global reset discards phase displacements
+unless the channel is phase-locked.
 
 Phase is rejected when the channel has an undefined loop length or an active or
 pending recording. It is never rejected because of elapsed session time or
@@ -399,11 +416,12 @@ subject to this restriction.
 
 The **R** key performs one immediate reset without changing the configured
 automatic reset mode. A reset commits active recording at the reset tick,
-cancels a waiting start (except as noted below), releases playback notes,
-preserves live MIDI input, tapes, tempo, and transport state, and rephases all
-lanes to zero. It also establishes the new global beat origin: the beat grid
-and beat-synchronized recording align to the reset, regardless of earlier loop
-or recording offsets.
+cancels a waiting start (except as noted below), and rephases unlocked lanes to
+zero, releasing their playback notes. Phase-locked channels keep their
+loop-relative playhead and sounding playback notes. The reset preserves live MIDI
+input, tapes, tempo, and transport state. It also establishes the new global beat
+origin: the beat grid and beat-synchronized recording align to the reset,
+regardless of earlier loop or recording offsets.
 
 Beat reset intervals use the same notation as `length`, for example
 `reset beat 1/8` or `reset beat 1+1/16` (1.25 beats). `reset beat` and
@@ -416,8 +434,8 @@ this schedule from that origin.
 
 An automatic beat reset repeats after its configured interval from each reset.
 A loop reset waits for a complete reference-loop traversal after each reset.
-With `reset transport`, an incoming MIDI Start resets all lanes and the beat
-origin, even when playback is paused. If recording is armed with
+With `reset transport`, an incoming MIDI Start resets the lanes and beat origin
+as described above, even when playback is paused. If recording is armed with
 `start transport`, it begins at that same reset. Other waiting starts are
 canceled, and active recordings are committed, as with a manual reset. MIDI
 Continue, Stop, and Clock do not trigger this reset.
@@ -485,10 +503,11 @@ transposition selection is pending, the channel shows `TRANSPOSE +?` or
 original pitches.
 
 Timeline beat grid lines follow the global beat origin used by `start beat` and
-`stop beat`. A reset places beat zero and every channel's loop phase zero under
-the playhead without changing recorded note offsets or loop lengths. Subsequent
-loop boundaries diverge according to each loop's length. An immediate start can
-still create a fractional-length loop even when its stop is beat-synchronized.
+`stop beat`. A reset places beat zero and unlocked channels' loop phase zero
+under the playhead without changing recorded note offsets or loop lengths.
+Phase-locked channels retain their loop-relative playhead. Subsequent loop
+boundaries diverge according to each loop's length. An immediate start can still
+create a fractional-length loop even when its stop is beat-synchronized.
 
 For MIDI device selection and command-line options, run
 `python -m py_seq.pygame_gui --help` or see the launch example in

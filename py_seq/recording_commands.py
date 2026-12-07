@@ -29,6 +29,7 @@ RECORDING_START_MODES = ("immediate", "beat", "gesture", "loop", "transport")
 RECORDING_STOP_MODES = ("immediate", "beat", "after", "gesture", "loop", "transport")
 RECORDING_CYCLE_KEYWORDS = ("cycle",)
 MUTE_TARGETS = ("all", "off")
+COALESCE_TARGETS = ("off",)
 
 
 def resolve_keyword(token: str, keywords: tuple[str, ...]) -> str:
@@ -449,6 +450,21 @@ def parse_mute_command(command: str) -> MuteCommand:
     return MuteCommand(mute_all=(mute_target == "all"))
 
 
+def parse_coalesce_command(command: str) -> bool:
+    if not isinstance(command, str):
+        raise TypeError("command must be a string")
+    parts = command.strip().lower().split()
+    if not parts:
+        raise ValueError("coalesce command cannot be empty")
+    resolve_keyword(parts[0], ("coalesce",))
+    if len(parts) == 1:
+        return True
+    resolve_keyword(parts[1], COALESCE_TARGETS)
+    if len(parts) > 2:
+        raise ValueError("unexpected arguments after coalesce command")
+    return False
+
+
 def parse_transpose_command(command: str) -> TransposeCommand:
     """Parse transposition commands: +N, -N, +, or -.
 
@@ -498,6 +514,7 @@ __all__ = [
     "parse_reset_command",
     "parse_session_command",
     "parse_mute_command",
+    "parse_coalesce_command",
     "parse_transpose_command",
     "resolve_keyword",
 ]
