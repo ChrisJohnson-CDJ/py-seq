@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from pre_processor import MidiInputEvent, MidiInputEventType
 from py_seq.four_channel_session import (
     FourChannelSession,
     MidiRoute,
@@ -88,27 +89,30 @@ class TestSessionFilePathAndDirectory:
 class TestSnapshotAndSerialization:
     def test_note_snapshot_validation(self) -> None:
         with pytest.raises(ValueError, match="start"):
-            NoteSnapshot(-1, 100, 60, 90)
+            NoteSnapshot(-1, 100, 60, 90, 1)
 
         with pytest.raises(ValueError, match="duration"):
-            NoteSnapshot(0, 0, 60, 90)
+            NoteSnapshot(0, 0, 60, 90, 1)
 
         with pytest.raises(ValueError, match="pitch"):
-            NoteSnapshot(0, 100, 128, 90)
+            NoteSnapshot(0, 100, 128, 90, 1)
 
         with pytest.raises(ValueError, match="velocity"):
-            NoteSnapshot(0, 100, 60, 0)
+            NoteSnapshot(0, 100, 60, 0, 1)
 
-        NoteSnapshot(0, 100, 60, 90)
+        with pytest.raises(TypeError, match="gesture_id"):
+            NoteSnapshot(0, 100, 60, 90, True)
+
+        NoteSnapshot(0, 100, 60, 90, 1)
 
     def test_channel_snapshot_validation(self) -> None:
         with pytest.raises(ValueError, match="length_ticks"):
             ChannelSnapshot(-1, ())
 
         with pytest.raises(ValueError, match="zero-length"):
-            ChannelSnapshot(0, (NoteSnapshot(0, 100, 60, 90),))
+            ChannelSnapshot(0, (NoteSnapshot(0, 100, 60, 90, 1),))
 
-        ChannelSnapshot(960, (NoteSnapshot(0, 100, 60, 90),))
+        ChannelSnapshot(960, (NoteSnapshot(0, 100, 60, 90, 1),))
         ChannelSnapshot(0, ())
 
     def test_session_snapshot_validation(self) -> None:
@@ -117,15 +121,15 @@ class TestSnapshotAndSerialization:
         )
 
         with pytest.raises(ValueError, match="channels"):
-            SessionSnapshot(1, 120.0, 960, channels + (channels[0],))
+            SessionSnapshot(2, 120.0, 960, channels + (channels[0],))
 
         with pytest.raises(ValueError, match="bpm"):
-            SessionSnapshot(1, 0, 960, channels)
+            SessionSnapshot(2, 0, 960, channels)
 
         with pytest.raises(ValueError, match="bpm"):
-            SessionSnapshot(1, 301, 960, channels)
+            SessionSnapshot(2, 301, 960, channels)
 
-        SessionSnapshot(1, 120.0, 960, channels)
+        SessionSnapshot(2, 120.0, 960, channels)
 
 
 class TestSnapshotSessionState:
@@ -133,7 +137,7 @@ class TestSnapshotSessionState:
         session, _ = make_session()
         snapshot = snapshot_session(session)
 
-        assert snapshot.version == 1
+        assert snapshot.version == 2
         assert snapshot.bpm == 120.0
         assert snapshot.ticks_per_beat == TICKS_PER_BEAT
         assert len(snapshot.channels) == 4
@@ -148,11 +152,11 @@ class TestSnapshotSessionState:
         session, _ = make_session()
 
         tape0 = session.tapes[0]
-        tape0.insert(IntervalInsert(0, 100, 60, 90, 1))
-        tape0.insert(IntervalInsert(100, 50, 64, 85, 1))
+        tape0.insert(IntervalInsert(0, 100, 60, 90, 17))
+        tape0.insert(IntervalInsert(100, 50, 64, 85, 17))
 
         tape1 = session.tapes[1]
-        tape1.insert(IntervalInsert(50, 200, 72, 100, 1))
+        tape1.insert(IntervalInsert(50, 200, 72, 100, 29))
 
         session.set_bpm(140.5)
 
@@ -169,12 +173,14 @@ class TestSnapshotSessionState:
         assert note0.duration == 100
         assert note0.pitch == 60
         assert note0.velocity == 90
+        assert note0.gesture_id == 17
 
         note1 = snapshot.channels[1].notes[0]
         assert note1.start == 50
         assert note1.duration == 200
         assert note1.pitch == 72
         assert note1.velocity == 100
+        assert note1.gesture_id == 29
 
         session.close()
 
@@ -374,13 +380,32 @@ class TestLoadSessionFile:
             file_path = Path(tmpdir) / "test.json"
             save_session(session1, file_path)
 
+            session2, _ = make_session()
+
+            for version in (1, 999):
+                data = __import__("json").loads(file_path.read_text())
+                data["version"] = version
+                file_path.write_text(__import__("json").dumps(data))
+
+                with pytest.raises(ValueError, match="version"):
+                    load_session(session2, file_path)
+
+            session1.close()
+            session2.close()
+
+    def test_load_requires_gesture_id(self) -> None:
+        session1, _ = make_session()
+        session1.tapes[0].insert(IntervalInsert(0, 100, 60, 90, 27))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            file_path = Path(tmpdir) / "missing_gesture_id.json"
+            save_session(session1, file_path)
             data = __import__("json").loads(file_path.read_text())
-            data["version"] = 999
+            data["channels"][0]["notes"][0].pop("gesture_id")
             file_path.write_text(__import__("json").dumps(data))
 
             session2, _ = make_session()
-
-            with pytest.raises(ValueError, match="version"):
+            with pytest.raises(ValueError, match="gesture_id"):
                 load_session(session2, file_path)
 
             session1.close()
@@ -422,14 +447,16 @@ class TestRoundTripPersistence:
         session1, _ = make_session((960, 1920, 2880, 3840))
 
         for ch_idx, notes_config in enumerate([
-            [(0, 100, 60, 90), (100, 50, 64, 85)],
-            [(50, 200, 72, 100)],
+            [(0, 100, 60, 90, 17), (100, 50, 64, 85, 17)],
+            [(50, 200, 72, 100, 29)],
             [],
-            [(0, 480, 48, 70), (480, 240, 52, 75)],
+            [(0, 480, 48, 70, 41), (480, 240, 52, 75, 42)],
         ]):
             tape = session1.tapes[ch_idx]
-            for start, duration, pitch, velocity in notes_config:
-                tape.insert(IntervalInsert(start, duration, pitch, velocity, 1))
+            for start, duration, pitch, velocity, gesture_id in notes_config:
+                tape.insert(
+                    IntervalInsert(start, duration, pitch, velocity, gesture_id)
+                )
 
         session1.set_bpm(130.5)
 
@@ -454,6 +481,18 @@ class TestRoundTripPersistence:
                     assert iv1.duration == iv2.duration
                     assert iv1.pitch == iv2.pitch
                     assert iv1.velocity == iv2.velocity
+                    assert iv1.gesture_id == iv2.gesture_id
+
+            next_gesture = session2.preprocessor.process(
+                MidiInputEvent(
+                    MidiInputEventType.NOTE_ON,
+                    channel=0,
+                    pitch=60,
+                    velocity=90,
+                )
+            )
+            assert next_gesture is not None
+            assert next_gesture.gesture_id == 43
 
         session1.close()
         session2.close()

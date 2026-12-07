@@ -183,6 +183,12 @@ class MidiVoicePreprocessor:
             raise RuntimeError("held notes exist without an active gesture")
         return self._active_gesture_id
 
+    def reserve_gesture_ids_through(self, gesture_id: int) -> None:
+        """Ensure future gestures use IDs greater than ``gesture_id``."""
+        if isinstance(gesture_id, bool) or not isinstance(gesture_id, int):
+            raise TypeError("gesture_id must be an integer")
+        self._next_gesture_id = max(self._next_gesture_id, gesture_id + 1)
+
     def reset(self) -> None:
         """Clear local held-note state without emitting a voice event."""
         self._held_notes.clear()

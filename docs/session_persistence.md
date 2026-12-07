@@ -12,6 +12,7 @@ A session file contains:
   - Velocity (1–127)
   - Start time (relative to loop origin, in ticks)
   - Duration (in ticks)
+  - Gesture ID (preserved exactly, including shared IDs across notes)
 - **Global tempo** (BPM)
 - **Format version** (for compatibility)
 
@@ -89,7 +90,8 @@ Session files are JSON with the following structure:
           "start": 0,
           "duration": 480,
           "pitch": 60,
-          "velocity": 90
+          "velocity": 90,
+          "gesture_id": 1
         }
       ]
     },
@@ -98,7 +100,8 @@ Session files are JSON with the following structure:
 }
 ```
 
-The format is versioned to allow future evolution. Only version 1 is currently supported.
+The format is versioned to allow future evolution. Only version 2 is currently
+supported. Version 2 requires a `gesture_id` for every note.
 
 ## Usage from the GUI
 
@@ -116,6 +119,7 @@ A confirmation message indicates success or failure.
 Saving and loading a session preserves:
 
 - Note pitch, velocity, start time, and duration exactly
+- Gesture IDs, including gesture associations shared across notes or channels
 - Loop lengths (down to individual ticks)
 - Global tempo (floating-point BPM)
 - Note timings that cross loop boundaries (not split or retriggered)
@@ -132,7 +136,7 @@ Session files are written atomically using a temporary file and rename operation
 
 ### Compatibility
 
-Sessions saved with py-seq format version 1 require:
+Sessions saved with py-seq format version 2 require:
 
 - The same `ticks_per_beat` resolution (currently fixed at 960)
 - Compatible BPM range (1–300)
@@ -145,7 +149,8 @@ Loading a session with an incompatible version or invalid data reports an error 
 - **Silence** (zero-length loops) is preserved and can be loaded.
 - **Empty loops** (nonzero length, no notes) are supported.
 - **Polyphonic content** is not supported; each loop is monophonic and stores individual note events.
-- **Note IDs** (storage IDs) are not preserved; each load assigns new IDs from the tape's allocation sequence.
+- **Note IDs** (tape storage IDs) are not preserved; each load assigns new IDs
+  from the tape's allocation sequence. Gesture IDs are distinct and are preserved.
 
 ## Limitations
 

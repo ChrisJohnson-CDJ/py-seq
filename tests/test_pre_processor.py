@@ -57,6 +57,15 @@ def test_starts_ends_and_allocates_increasing_gesture_ids():
     assert processor.process(on(67, 80)) == voice(VoiceEventType.VOICE_START, 2, None, 67, 80)
 
 
+def test_reserved_gesture_ids_are_not_reused():
+    processor = MidiVoicePreprocessor()
+    processor.reserve_gesture_ids_through(42)
+
+    assert processor.process(on(60)) == voice(
+        VoiceEventType.VOICE_START, 43, None, 60, 90
+    )
+
+
 def test_overlapping_notes_restore_last_accepted_held_pitch_and_velocity():
     processor = MidiVoicePreprocessor()
     outputs = [

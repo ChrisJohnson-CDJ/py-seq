@@ -13,7 +13,7 @@ from .four_channel_session import CHANNEL_COUNT, TICKS_PER_BEAT, FourChannelSess
 from tape import IntervalInsert, TapeEdit, VoiceInterval
 
 
-_SESSION_FORMAT_VERSION = 1
+_SESSION_FORMAT_VERSION = 2
 
 
 def sessions_dir() -> Path:
@@ -87,6 +87,7 @@ class NoteSnapshot:
     duration: int
     pitch: int
     velocity: int
+    gesture_id: int
 
     def __post_init__(self) -> None:
         if not isinstance(self.start, int) or self.start < 0:
@@ -97,6 +98,8 @@ class NoteSnapshot:
             raise ValueError("pitch must be an integer between 0 and 127")
         if not isinstance(self.velocity, int) or not 1 <= self.velocity <= 127:
             raise ValueError("velocity must be an integer between 1 and 127")
+        if isinstance(self.gesture_id, bool) or not isinstance(self.gesture_id, int):
+            raise TypeError("gesture_id must be an integer")
 
 
 def snapshot_session(session: FourChannelSession) -> SessionSnapshot:
@@ -126,6 +129,7 @@ def snapshot_session(session: FourChannelSession) -> SessionSnapshot:
                 duration=interval.duration,
                 pitch=interval.pitch,
                 velocity=interval.velocity,
+                gesture_id=interval.gesture_id,
             )
             notes.append(note)
 
@@ -247,6 +251,7 @@ def _serialize_snapshot(snapshot: SessionSnapshot) -> dict[str, Any]:
                         "duration": note.duration,
                         "pitch": note.pitch,
                         "velocity": note.velocity,
+                        "gesture_id": note.gesture_id,
                     }
                     for note in channel.notes
                 ],
@@ -304,6 +309,7 @@ def _deserialize_snapshot(data: dict[str, Any]) -> SessionSnapshot:
                 duration=cast(int, note_data.get("duration")),
                 pitch=cast(int, note_data.get("pitch")),
                 velocity=cast(int, note_data.get("velocity")),
+                gesture_id=cast(int, note_data.get("gesture_id")),
             )
             notes.append(note)
 
@@ -356,9 +362,18 @@ def _apply_snapshot_to_session(
                         duration=note.duration,
                         pitch=note.pitch,
                         velocity=note.velocity,
-                        gesture_id=1,
+                        gesture_id=note.gesture_id,
                     )
                 )
+
+    saved_gesture_ids = (
+        note.gesture_id
+        for channel in snapshot.channels
+        for note in channel.notes
+    )
+    max_gesture_id = max(saved_gesture_ids, default=None)
+    if max_gesture_id is not None:
+        session.preprocessor.reserve_gesture_ids_through(max_gesture_id)
 
     for scheduler in session.schedulers:
         scheduler.reset_phase(0)
