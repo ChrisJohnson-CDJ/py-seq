@@ -154,9 +154,11 @@ def _coalesce_gestures(
 ) -> tuple[int, list[tuple[VoiceInterval, tuple[int, int], int]]]:
     """Return the incoming gesture ID and the gesture ID for each surviving fragment.
 
-    Only fragments of the directly affected spans are reassigned. With two
-    surviving spans, the leading span (the one ending just before the incoming
-    start) keeps its ID; the incoming material and trailing span adopt it.
+    Only fragments of the directly affected spans are reassigned. When one
+    interval survives, its trailing fragment adopts the incoming ID if the
+    incoming gesture crossed the interval's beginning. With two surviving
+    spans, the leading span (the one ending just before the incoming start)
+    keeps its ID; the incoming material and trailing span adopt it.
     """
     unchanged = [
         (interval, offsets, interval.gesture_id) for interval, offsets in retained
@@ -166,6 +168,15 @@ def _coalesce_gestures(
         return incoming_gesture_id, unchanged
     if len(spans) == 1:
         (interval,) = spans.values()
+        interval_start_offset = (interval.start - start) % length
+        if (
+            0 < interval_start_offset < duration
+            and interval_start_offset + interval.duration > duration
+        ):
+            return incoming_gesture_id, [
+                (item, offsets, incoming_gesture_id)
+                for item, offsets in retained
+            ]
         return interval.gesture_id, unchanged
     # Tape intervals never overlap, so at most one span crosses each incoming boundary.
     assert len(spans) == 2, "surviving spans cannot exceed the two incoming boundaries"

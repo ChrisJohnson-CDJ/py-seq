@@ -88,7 +88,10 @@ with at least one surviving fragment after threshold filtering, even if those
 intervals share a gesture ID:
 
 - With none, the incoming ID is kept.
-- With one, the incoming material adopts that interval's ID.
+- With one, the incoming material adopts that interval's ID, except when the
+  incoming gesture starts in empty space and crosses the interval's beginning
+  while leaving a trailing fragment. In that case, the incoming material and
+  trailing fragment use the incoming ID.
 - With two, the incoming material and both intervals' surviving fragments adopt
   the leading interval's ID, where leading means immediately before the incoming
   region in circular order.

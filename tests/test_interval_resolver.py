@@ -47,8 +47,8 @@ def gestures_by_span(tape: Tape):
     [
         # Contained: existing gesture 5 survives on both sides.
         ((100, 400), (200, 100), 5, [(100, 100, 5), (300, 200, 5)]),
-        # Crosses the beginning: existing gesture 5 is extended backward.
-        ((100, 400), (50, 100), 5, [(150, 350, 5)]),
+        # Crosses the beginning: the surviving trailing fragment adopts 9.
+        ((100, 400), (50, 100), 9, [(150, 350, 9)]),
         # Crosses the end: existing gesture 5 is extended forward.
         ((100, 400), (400, 200), 5, [(100, 300, 5)]),
         # Envelops: no original material survives, so the incoming ID is kept.
@@ -81,6 +81,18 @@ def test_coalesce_between_two_fragments_keeps_the_leading_gesture_id():
         (100, 100, 5),
         (200, 250, 5),
         (450, 150, 5),
+    ]
+
+
+def test_coalesce_crossing_beginning_works_across_loop_boundary():
+    tape = Tape(10)
+    insert(tape, 1, 4, gesture_id=5)
+
+    apply(tape, InsertCandidate(9, 3, 64, 80, 9), threshold=0, coalesce=True)
+
+    assert sorted(gestures_by_span(tape)) == [
+        (2, 3, 9),
+        (9, 3, 9),
     ]
 
 
