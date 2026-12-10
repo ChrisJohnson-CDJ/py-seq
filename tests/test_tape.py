@@ -216,6 +216,76 @@ def test_trim_end_caps_wrapped_note_that_would_exceed_new_loop_length():
     )
 
 
+def test_trim_start_rebases_surviving_material_and_clips_wrapped_interval():
+    tape = Tape(100)
+    insert(tape, 10, 10)
+    wrapped = insert(tape, 90, 20, gesture_id=4)
+
+    assert tape.trim_extent(20, "start") == 80
+    kept, = tape.intervals()
+    assert (kept.id, kept.start, kept.duration, kept.gesture_id) == (
+        wrapped.id,
+        70,
+        10,
+        4,
+    )
+
+
+def test_extend_splits_seam_spanning_interval_and_preserves_gesture_id():
+    for edge, expected in (
+        ("end", ((0, 10), (90, 10))),
+        ("start", ((10, 10), (100, 10))),
+    ):
+        tape = Tape(100)
+        original = insert(tape, 90, 20, gesture_id=9)
+
+        assert tape.extend_extent(10, edge) == 110
+        intervals = tape.intervals()
+        assert tuple((item.start, item.duration) for item in intervals) == expected
+        assert {item.gesture_id for item in intervals} == {original.gesture_id}
+        assert original.id in {item.id for item in intervals}
+        assert tape.at(105 if edge == "end" else 5) is None
+
+
+def test_trim_count_resolves_edge_and_adjacent_rest_policies():
+    tape = Tape(100)
+    insert(tape, 10, 10)
+    insert(tape, 30, 10)
+    insert(tape, 60, 10)
+
+    assert tape.trim_count(1, "note", "end") == 40
+    assert tape.trim_count(1, "note", "end", rest_policy="discard") == 60
+    assert tape.trim_count(1, "note", "start") == 20
+    assert tape.trim_count(1, "note", "start", rest_policy="discard") == 30
+    assert tape.trim_count(2, "note", "end", absolute=True) == 40
+    assert tape.trim_count(
+        2, "note", "end", absolute=True, rest_policy="discard"
+    ) == 60
+    assert tape.trim_count(2, "note", "start", absolute=True) == 20
+    assert tape.trim_count(
+        2, "note", "start", absolute=True, rest_policy="discard"
+    ) == 30
+    with pytest.raises(ValueError, match="exceeds the 3 available notes"):
+        tape.trim_count(4, "note", "end", absolute=True)
+
+
+def test_trim_count_groups_contiguous_gesture_intervals_and_handles_empty_tape():
+    tape = Tape(100)
+    insert(tape, 10, 10, gesture_id=1)
+    insert(tape, 20, 10, gesture_id=1)
+    insert(tape, 40, 10, gesture_id=2)
+
+    assert tape.trim_count(1, "gesture", "end") == 60
+    assert tape.trim_count(2, "gesture", "end") == 90
+    assert tape.trim_count(1, "gesture", "start") == 30
+    assert tape.trim_count(
+        1, "gesture", "start", rest_policy="discard"
+    ) == 40
+    assert Tape(100).trim_count(1, "note", "end") == 0
+    with pytest.raises(ValueError, match="0 available notes"):
+        Tape(100).trim_count(1, "note", "end", absolute=True)
+
+
 def test_circular_queries_are_half_open_unique_and_validate_arguments():
     tape = Tape(10)
     tail = insert(tape, 8, 2, gesture_id=2)

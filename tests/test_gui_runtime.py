@@ -1529,6 +1529,98 @@ def test_runtime_trim_command_truncates_wrapped_note_at_new_loop_boundary():
         runtime.close()
 
 
+def test_runtime_extend_start_moves_material_and_reports_new_extent():
+    session, _ = make_session()
+    session.tape(0).insert(IntervalInsert(10, 20, 60, 90, 1))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.start()
+    try:
+        runtime.submit(
+            GuiIntentKind.EXTEND_TAPE,
+            channel_id="channel-1",
+            value="extend 1/8 start",
+        )
+        notification = wait_for_notification(runtime, "command_applied")
+
+        assert notification.message == "Loop extended to 4320 ticks"
+        interval, = session.tape(0).intervals()
+        assert (interval.start, interval.duration) == (490, 20)
+    finally:
+        runtime.close()
+
+
+def test_runtime_absolute_extend_and_trim_set_the_requested_loop_length():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.start()
+    try:
+        runtime.submit(
+            GuiIntentKind.EXTEND_TAPE,
+            channel_id="channel-1",
+            value="extend =8",
+        )
+        notification = wait_for_notification(runtime, "command_applied")
+        assert notification.message == "Loop length set to 7680 ticks"
+
+        runtime.submit(
+            GuiIntentKind.TRIM_TAPE,
+            channel_id="channel-1",
+            value="trim =4",
+        )
+        notification = wait_for_notification(runtime, "command_applied")
+        assert notification.message == "Loop length set to 3840 ticks"
+    finally:
+        runtime.close()
+
+
+def test_runtime_rejects_absolute_trim_that_requires_extension():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.start()
+    try:
+        runtime.submit(
+            GuiIntentKind.TRIM_TAPE,
+            channel_id="channel-1",
+            value="trim =5",
+        )
+        notification = wait_for_notification(runtime, "command_rejected")
+
+        assert "use extend instead" in notification.message
+        assert session.tape(0).length_ticks == 3840
+    finally:
+        runtime.close()
+
+
+def test_runtime_trim_note_count_then_retain_absolute_start_count():
+    session, _ = make_session()
+    session.tape(0).insert(IntervalInsert(480, 100, 60, 90, 1))
+    session.tape(0).insert(IntervalInsert(960, 100, 62, 90, 2))
+    session.tape(0).insert(IntervalInsert(1920, 100, 64, 90, 3))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.start()
+    try:
+        runtime.submit(
+            GuiIntentKind.TRIM_TAPE,
+            channel_id="channel-1",
+            value="trim 1n",
+        )
+        notification = wait_for_notification(runtime, "command_applied")
+        assert notification.message == "Loop trimmed to 1920 ticks"
+        assert [item.start for item in session.tape(0).intervals()] == [480, 960]
+
+        runtime.submit(
+            GuiIntentKind.TRIM_TAPE,
+            channel_id="channel-1",
+            value="trim =1n start discard",
+        )
+        notification = wait_for_notification(runtime, "command_applied")
+        assert notification.message == "Loop retains up to 1 note; length is 960 ticks"
+        remaining, = session.tape(0).intervals()
+        assert (remaining.start, remaining.pitch) == (0, 62)
+    finally:
+        runtime.close()
+
+
 def test_bpm_command_preserves_loops_and_changes_subsequent_playback_rate():
     now = [0]
     session, sinks = make_session()

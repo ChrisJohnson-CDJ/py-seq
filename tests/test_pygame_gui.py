@@ -52,6 +52,7 @@ from py_seq.recording_commands import (
     ResetCommand,
     TransposeCommand,
     parse_bpm_command,
+    parse_extend_command,
     parse_length_command,
     parse_midi_output_command,
     parse_musical_length,
@@ -59,6 +60,7 @@ from py_seq.recording_commands import (
     parse_recording_sync_command,
     parse_reset_command,
     parse_trim_command,
+    TapeExtentCommand,
     resolve_keyword,
 )
 from tape import VoiceInterval
@@ -234,10 +236,17 @@ def test_gui_command_parser_maps_text_to_typed_intents():
     trim = parse_gui_command("trim 4-1/64", selected_channel_id=selected_channel)
     assert trim.kind is GuiIntentKind.TRIM_TAPE
     assert trim.channel_id == selected_channel
-    assert trim.value == 3780
+    assert trim.value == TapeExtentCommand(
+        "trim", 3900, False, "end", "duration"
+    )
     assert parse_gui_command(
         "tri 1/8", selected_channel_id=selected_channel
-    ).value == 480
+    ).value == TapeExtentCommand("trim", 480, False, "end", "duration")
+    extend = parse_gui_command("extend 1/8 start", selected_channel_id=selected_channel)
+    assert extend.kind is GuiIntentKind.EXTEND_TAPE
+    assert extend.value == TapeExtentCommand(
+        "extend", 480, False, "start", "duration"
+    )
 
     copy = parse_gui_command("copy 3", selected_channel_id=selected_channel)
     assert copy.kind is GuiIntentKind.COPY_LOOP
@@ -509,15 +518,15 @@ def test_recording_sync_command_parser_supports_modes_and_reference_channel():
     )
     assert (
         parse_recording_sync_command("stop after 4-1/64").stop_after_ticks
-        == 3780
+        == 3900
     )
     assert (
-        parse_recording_sync_command("stop after 4+1/128").stop_after_ticks
-        == 3870
+        parse_recording_sync_command("stop after 4+1/120").stop_after_ticks
+        == 3872
     )
     assert (
-        parse_recording_sync_command("stop after 4-1/128").stop_after_ticks
-        == 3810
+        parse_recording_sync_command("stop after 4-1/120").stop_after_ticks
+        == 3872
     )
     assert (
         parse_recording_sync_command("stop after 1/8").stop_after_ticks
@@ -574,7 +583,6 @@ def test_recording_sync_command_parser_supports_modes_and_reference_channel():
         "stop after 0+1/3",
         "stop after 4+16/16",
         "stop after 4-32/128",
-        "stop after 4+3/8",  # Invalid: numerator 3 >= 8/4
         "stop after 0+1/4",  # Invalid: numerator 1 >= 4/4
         "stop after",
         "start gesture 0",
@@ -601,11 +609,11 @@ def test_reset_command_parser_accepts_only_supported_modes_and_positive_beats():
     fractional_reset = parse_reset_command("reset beat 1+1/16")
     assert fractional_reset.interval_ticks == 1200
     assert fractional_reset.interval_beats == pytest.approx(1.25)
-    fractional_subtraction_reset = parse_reset_command("reset beat 4-1/128")
-    assert fractional_subtraction_reset.interval_ticks == 3810
-    assert parse_reset_command("reset beat 1/128").interval_ticks == 30
-    exactly_representable_reset = parse_reset_command("reset beat 1/256")
-    assert exactly_representable_reset.interval_ticks == 15
+    fractional_compound_reset = parse_reset_command("reset beat 4-1/120")
+    assert fractional_compound_reset.interval_ticks == 3872
+    assert parse_reset_command("reset beat 1/120").interval_ticks == 32
+    exactly_representable_reset = parse_reset_command("reset beat 1/320")
+    assert exactly_representable_reset.interval_ticks == 12
     assert parse_reset_command("reset beat 1/8").interval_ticks == 480
 
     for command in (
@@ -616,8 +624,6 @@ def test_reset_command_parser_accepts_only_supported_modes_and_positive_beats():
         "reset beat 0+1/8",
         "reset beat -1",
         "reset beat 1.5",
-        "reset beat 1+1/3",
-        "reset beat 3+3/8",
         "reset beat 1+1/512",
         "reset beat nope",
         "reset unknown",
@@ -636,16 +642,19 @@ def test_reset_command_parser_accepts_only_supported_modes_and_positive_beats():
         ("1+1/8", 1440),
         ("1+3/16", 1680),
         ("3+3/16", 3600),
-        ("4-1/64", 3780),
-        ("4-1/128", 3810),
-        ("1+1/128", 990),
+        ("4-1/64", 3900),
+        ("2-1/8", 2400),
+        ("1+1/120", 992),
         ("1/8", 480),
-        ("1/128", 30),
-        ("31/128", 930),
+        ("1/120", 32),
+        ("31/120", 992),
         ("3/16", 720),
         ("1/64", 60),
         ("7/32", 840),
         ("15/64", 900),
+        ("3+3/8", 4320),
+        ("2+4/8", 3840),
+        ("1/3", 1280),
     ],
 )
 def test_musical_length_parser_converts_supported_fractions_exactly(expression, ticks):
@@ -656,10 +665,8 @@ def test_musical_length_parser_converts_supported_fractions_exactly(expression, 
     "expression",
     (
         "", "-1", "1.5", "4+", "4+0", "4+1", "1/8+1/16", "0+1/8",
-        "4+1/3", "4+32/128", "4-1/3", "4-32/128", "4-0/8", "0-1/128",
-        "4+16/16", "4+0/0", "3+3/8",
-        "2+4/8", "8/16", "1+1/2", "2/8", "4/16", "8/32", "16/64",
-        "1/2", "1/4", "0/16", "4+0/16", "0/8",
+        "4+1/7", "4+8/8", "4-0/8", "0-1/8", "4+16/16", "4+0/0",
+        "4+0/16", "0/16", "0/8", "1/128", "1/0",
     ),
 )
 def test_musical_length_parser_rejects_malformed_or_unsupported_expressions(expression):
@@ -672,11 +679,11 @@ def test_phase_command_parses_signed_durations_and_rejects_bad_syntax():
     assert parse_phase_command(" PH -2 ") == -1920
     assert parse_phase_command("phase +1/8") == 480
     assert parse_phase_command("phase -1+1/16") == -1200
-    assert parse_phase_command("phase +4-1/64") == 3780
+    assert parse_phase_command("phase +4-1/64") == 3900
 
     for command in (
         "phase", "phase 1", "phase +0", "phase -0", "phase ++1",
-        "phase +1+1", "phase +1 2", "phase +3+1/2",
+        "phase +1+1", "phase +1 2",
     ):
         with pytest.raises(ValueError):
             parse_phase_command(command)
@@ -685,25 +692,55 @@ def test_phase_command_parses_signed_durations_and_rejects_bad_syntax():
 def test_length_command_requires_a_positive_length_and_exact_syntax():
     assert parse_length_command(" LENGTH 1+1/8 ") == 1440
     assert parse_length_command("length 1/8") == 480
-    assert parse_length_command("length 4-1/64") == 3780
+    assert parse_length_command("length 4-1/64") == 3900
 
     for command in (
         "length 0", "length 0/16", "length 0+1/8", "length 1+1",
-        "length 2 3", "length -1", "length 3+1/2", "length 3-32/128",
-        "length 3+3/8",
-        "length 8/16",
+        "length 2 3", "length -1", "length 0+1/8", "length 1/7",
     ):
         with pytest.raises(ValueError):
             parse_length_command(command)
 
 
-def test_trim_command_requires_a_positive_exact_duration():
-    assert parse_trim_command("TRIM 1/8") == 480
-    assert parse_trim_command("trim 4-1/64") == 3780
+def test_trim_command_parses_duration_and_material_count_forms():
+    assert parse_trim_command("TRIM 1/8") == TapeExtentCommand(
+        "trim", 480, False, "end", "duration"
+    )
+    assert parse_trim_command("trim 4-1/64") == TapeExtentCommand(
+        "trim", 3900, False, "end", "duration"
+    )
+    assert parse_trim_command("trim =4n") == TapeExtentCommand(
+        "trim", 4, True, "end", "note"
+    )
+    assert parse_trim_command("trim 1g start discard") == TapeExtentCommand(
+        "trim", 1, False, "start", "gesture", "discard"
+    )
 
-    for command in ("trim", "trim 0", "trim 0+1/8", "trim 1/3", "trim 1 2"):
+    for command in (
+        "trim",
+        "trim 0",
+        "trim 0+1/8",
+        "trim 1/7",
+        "trim 1 2",
+        "trim 1n side",
+        "trim =",
+    ):
         with pytest.raises(ValueError):
             parse_trim_command(command)
+
+
+def test_extend_command_parses_relative_and_absolute_edges():
+    assert parse_extend_command("extend 2") == TapeExtentCommand(
+        "extend", 1920, False, "end", "duration"
+    )
+    assert parse_extend_command("extend =8") == TapeExtentCommand(
+        "extend", 7680, True, "end", "duration"
+    )
+    assert parse_extend_command("extend 1/8 start") == TapeExtentCommand(
+        "extend", 480, False, "start", "duration"
+    )
+    with pytest.raises(ValueError):
+        parse_extend_command("extend 1n")
 
 
 @pytest.mark.parametrize("command", ["length", "stop after", "reset beat 1+1"])

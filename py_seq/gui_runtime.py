@@ -33,8 +33,10 @@ from .recording_commands import (
     RecordingSyncCommand,
     ResetCommand,
     SessionCommand,
+    TapeExtentCommand,
     TransposeCommand,
     parse_bpm_command,
+    parse_extend_command,
     parse_length_command,
     parse_trim_command,
     parse_phase_command,
@@ -66,6 +68,7 @@ GuiIntentValue = (
     | RecordingSyncCommand
     | ResetCommand
     | SessionCommand
+    | TapeExtentCommand
     | TransposeCommand
     | None
 )
@@ -141,6 +144,7 @@ class GuiIntentKind(Enum):
     RESET_CONFIG = auto()
     LOOP_LENGTH = auto()
     TRIM_TAPE = auto()
+    EXTEND_TAPE = auto()
     PHASE_SHIFT = auto()
     COPY_LOOP = auto()
     BPM_CHANGE = auto()
@@ -158,6 +162,27 @@ class GuiIntentKind(Enum):
     TRANSPOSE_CANCEL = auto()
     TUNE = auto()
     SHUTDOWN = auto()
+
+
+def _parse_extent_intent(
+    kind: GuiIntentKind, value: GuiIntentValue
+) -> TapeExtentCommand:
+    operation = "extend" if kind is GuiIntentKind.EXTEND_TAPE else "trim"
+    if isinstance(value, str):
+        command = (
+            parse_extend_command(value)
+            if operation == "extend"
+            else parse_trim_command(value)
+        )
+    elif isinstance(value, TapeExtentCommand):
+        command = value
+    elif isinstance(value, int) and not isinstance(value, bool):
+        command = TapeExtentCommand(operation, value, False, "end", "duration")
+    else:
+        raise TypeError("tape extent command must be text or a parsed command")
+    if command.operation != operation:
+        raise ValueError("tape extent command does not match its intent")
+    return command
 
 
 @dataclass(frozen=True, slots=True)
@@ -1045,19 +1070,46 @@ class FourChannelGuiRuntime:
                 length_ticks,
             )
             return
-        if intent.kind is GuiIntentKind.TRIM_TAPE:
-            if isinstance(intent.value, str):
-                trim_ticks = parse_trim_command(intent.value)
-            elif isinstance(intent.value, int) and not isinstance(
-                intent.value, bool
-            ):
-                trim_ticks = intent.value
+        if intent.kind in (GuiIntentKind.TRIM_TAPE, GuiIntentKind.EXTEND_TAPE):
+            command = _parse_extent_intent(intent.kind, intent.value)
+
+            channel = self._channel_index(intent.channel_id)
+            tape = self.session.tapes[channel]
+            extent_ticks = command.quantity
+            if command.operation == "extend":
+                if command.absolute:
+                    if command.quantity < tape.length_ticks:
+                        raise ValueError(
+                            "extend target is shorter than the current loop; "
+                            "use trim instead"
+                        )
+                    extent_ticks = command.quantity - tape.length_ticks
+                if extent_ticks:
+                    self.session.extend_loop(
+                        channel,
+                        extent_ticks,
+                        command.edge,
+                    )
+            elif command.unit == "duration":
+                if command.absolute:
+                    if command.quantity > tape.length_ticks:
+                        raise ValueError(
+                            "trim target is longer than the current loop; "
+                            "use extend instead"
+                        )
+                    extent_ticks = tape.length_ticks - command.quantity
+                if extent_ticks:
+                    self.session.trim_loop(channel, extent_ticks, command.edge)
             else:
-                raise TypeError("trim command must be text or a parsed value")
-            self.session.trim_loop(
-                self._channel_index(intent.channel_id),
-                trim_ticks,
-            )
+                extent_ticks = tape.trim_count(
+                    command.quantity,
+                    command.unit,
+                    command.edge,
+                    absolute=command.absolute,
+                    rest_policy=command.rest_policy,
+                )
+                if extent_ticks:
+                    self.session.trim_loop(channel, extent_ticks, command.edge)
             return
         if intent.kind is GuiIntentKind.PHASE_SHIFT:
             displacement_ticks = intent.value
@@ -1618,11 +1670,25 @@ class FourChannelGuiRuntime:
                 self._channel_index(intent.channel_id)
             ].length_ticks
             return f"Loop length set to {length} ticks"
-        if intent.kind is GuiIntentKind.TRIM_TAPE:
-            length = self.session.tapes[
-                self._channel_index(intent.channel_id)
-            ].length_ticks
-            return f"Loop trimmed to {length} ticks"
+        if intent.kind in (GuiIntentKind.TRIM_TAPE, GuiIntentKind.EXTEND_TAPE):
+            channel = self._channel_index(intent.channel_id)
+            tape = self.session.tapes[channel]
+            command = _parse_extent_intent(intent.kind, intent.value)
+            if command.operation == "extend":
+                if command.absolute:
+                    return f"Loop length set to {tape.length_ticks} ticks"
+                return f"Loop extended to {tape.length_ticks} ticks"
+            if command.absolute and command.unit != "duration":
+                unit = "note" if command.unit == "note" else "gesture"
+                if command.quantity != 1:
+                    unit += "s"
+                return (
+                    f"Loop retains up to {command.quantity} {unit}; "
+                    f"length is {tape.length_ticks} ticks"
+                )
+            if command.absolute:
+                return f"Loop length set to {tape.length_ticks} ticks"
+            return f"Loop trimmed to {tape.length_ticks} ticks"
         if intent.kind is GuiIntentKind.COPY_LOOP:
             source_channel = intent.value
             if not isinstance(source_channel, int) or isinstance(source_channel, bool):
@@ -1704,6 +1770,7 @@ class FourChannelGuiRuntime:
             GuiIntentKind.BANK_PROGRAM,
             GuiIntentKind.LOOP_LENGTH,
             GuiIntentKind.TRIM_TAPE,
+            GuiIntentKind.EXTEND_TAPE,
             GuiIntentKind.PHASE_SHIFT,
             GuiIntentKind.COPY_LOOP,
         ) and intent.channel_id is None:
@@ -1772,14 +1839,18 @@ class FourChannelGuiRuntime:
             )
         ):
             raise TypeError("LOOP_LENGTH requires text or a parsed value")
-        if intent.kind is GuiIntentKind.TRIM_TAPE and not (
+        if intent.kind in (
+            GuiIntentKind.TRIM_TAPE,
+            GuiIntentKind.EXTEND_TAPE,
+        ) and not (
             isinstance(intent.value, str)
+            or isinstance(intent.value, TapeExtentCommand)
             or (
                 isinstance(intent.value, int)
                 and not isinstance(intent.value, bool)
             )
         ):
-            raise TypeError("TRIM_TAPE requires text or a parsed value")
+            raise TypeError(f"{intent.kind.name} requires text or a parsed command")
         if intent.kind is GuiIntentKind.PHASE_SHIFT and (
             isinstance(intent.value, bool) or not isinstance(intent.value, int)
         ):

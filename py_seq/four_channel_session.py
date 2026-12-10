@@ -1003,19 +1003,14 @@ class FourChannelSession:
         ):
             self._disable_loop_reset()
 
-    def trim_loop(self, channel: int, trim_ticks: int) -> int:
-        channel = self._channel_index(channel)
-        trim_ticks = _validate_tick(trim_ticks)
-        if trim_ticks == 0:
-            raise ValueError("trim amount must be greater than zero")
-
+    def _validate_loop_extent_change(self, channel: int, operation: str) -> None:
         recorder = self.recorders[channel]
         if self._recording_state is not RecordingState.IDLE and (
             self._recording_channel == channel
             or self._reference_channel == channel
         ):
             raise RuntimeError(
-                "cannot trim a loop during a pending or active recording"
+                f"cannot {operation} a loop during a pending or active recording"
             )
         if (
             recorder.record_armed
@@ -1023,10 +1018,20 @@ class FourChannelSession:
             or self._definition_channel == channel
         ):
             raise RuntimeError(
-                "cannot trim a loop while its channel is armed or recording"
+                f"cannot {operation} a loop while its channel is armed or recording"
             )
 
-        length = self.coordinator.trim_tape(channel, self.current_tick, trim_ticks)
+    def trim_loop(self, channel: int, trim_ticks: int, edge: str = "end") -> int:
+        channel = self._channel_index(channel)
+        trim_ticks = _validate_tick(trim_ticks)
+        if trim_ticks == 0:
+            raise ValueError("trim amount must be greater than zero")
+
+        self._validate_loop_extent_change(channel, "trim")
+
+        length = self.coordinator.trim_tape(
+            channel, self.current_tick, trim_ticks, edge
+        )
         if (
             self._reset_mode is ResetMode.LOOP
             and self._reference_channel == channel
@@ -1034,6 +1039,14 @@ class FourChannelSession:
         ):
             self._disable_loop_reset()
         return length
+
+    def extend_loop(self, channel: int, extend_ticks: int, edge: str = "end") -> int:
+        channel = self._channel_index(channel)
+        extend_ticks = _validate_tick(extend_ticks)
+        self._validate_loop_extent_change(channel, "extend")
+        return self.coordinator.extend_tape(
+            channel, self.current_tick, extend_ticks, edge
+        )
 
     def _cancel_pending_recording_for_cleared_reference(
         self, channel: int

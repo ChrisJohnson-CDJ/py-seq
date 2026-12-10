@@ -109,7 +109,8 @@ numbers, or MIDI device names.
 | --- | --- |
 | `q` or `quit` | Shut down the host and release MIDI resources |
 | `length {beats\|m/n\|beats+m/n\|beats-m/n}` | Set the selected empty channel's loop length |
-| `trim {beats\|m/n\|beats+m/n\|beats-m/n}` | Shorten the selected loop from its end |
+| `extend [=]duration [start\|end]` | Add empty tape at the selected edge |
+| `trim [=](duration\|Nn\|Ng) [start\|end] [retain\|discard]` | Shorten the selected loop or retain a material count |
 | `copy {1-4}` | Overwrite the selected channel's loop with another channel's length, notes, phase origin, and transpose |
 | `phase +{duration}` or `phase -{duration}` | Advance or retard the selected channel's playback phase |
 | `bpm {value}` or `tempo {value}` | Set playback tempo in beats per minute |
@@ -347,19 +348,18 @@ Beat intervals and lengths use the same notation:
 | Form | Meaning | Example |
 | --- | --- | --- |
 | `N` | Whole beats | `4` is 4 beats |
-| `m/n` | A nonzero whole-note fraction; must be less than one beat | `1/8` is 0.5 beats |
+| `m/n` | A nonzero whole-note fraction smaller than one whole note | `1/8` is 0.5 beats |
 | `N+m/n` | Whole beats plus a fraction | `3+3/16` is 3.75 beats |
-| `N-m/n` | Whole beats minus a fraction | `4-1/64` is 3.9375 beats |
+| `N-m/n` | Whole beats followed by a fractional duration; `-` is a delimiter | `2-1/8` is 2.5 beats |
 
 The denominator is required. A fraction is of a whole note, which is 4 beats in
-4/4, so `m/n` means `4m/n` beats. The numerator must be nonzero and the fraction
-must be less than one beat (`m < n/4`). For `length`, `stop after`, and `phase`,
-the allowed denominators are 8, 16, 32, 64, and 128. `1/4` would be a full beat
-and `1/2` would be two beats, so they are rejected. Lengths are exact at 960 PPQN.
+4/4, so `m/n` means `4m/n` beats. The numerator must satisfy `0 < m < n`, and
+the denominator must be a positive divisor of 960. These fractions are exact at
+the internal 960 PPQN resolution and need not be reduced.
 
-`1+1/8` is 1.5 beats; `4-1/64` subtracts a 64th note from 4 beats. A fraction
-always needs a denominator, so `4+1` is invalid. Omit zero beats: write `1/8`,
-not `0+1/8`.
+Both `+` and `-` work as compound delimiters and add the fraction:
+`1+1/8` and `1-1/8` are both 1.5 beats. A fraction always needs a denominator,
+so `4+1` is invalid. Omit zero beats: write `1/8`, not `0+1/8`.
 
 ### Transposition
 
@@ -418,7 +418,7 @@ not limited to that range.
 
 ### Loop length
 
-`length` sets an empty channel's loop length, using
+`length` sets an empty channel's initial loop length, using
 [beat and loop-length notation](#beat-and-loop-length-notation) (for example
 `length 4`, `length 1/64`, or `length 3+3/16`, which is 3.75 beats).
 It requires stopped transport, an empty selected channel, and no active or
@@ -426,27 +426,33 @@ pending recording on that channel. It keeps that channel's phase origin and does
 not reset musical position or change other channels. Resizing a loop that
 contains notes is not supported.
 
-### Trim loop
+### Extend and trim loop
 
-`trim` removes the specified duration from the selected loop's end, using
-[beat and loop-length notation](#beat-and-loop-length-notation). For example,
-`trim 1/8` removes half a beat and `trim 4-1/64` removes 3.9375 beats. The
-amount must be positive. If it is greater than or equal to the current loop
-length, the loop becomes empty with length zero. Trimming is allowed during
-playback, but not while that channel is armed or participating in a pending or
-active recording.
+`extend [=]duration [start|end]` adds empty tape; `trim
+[=](duration|Nn|Ng) [start|end] [retain|discard]` removes tape.
+The default edge is `end`, and the default rest policy is `retain`. A duration
+without `=` is a relative change; with `=`, it is the desired resulting loop
+length. `extend 2` appends two beats, `extend 1/8 start` prepends half a beat,
+and `extend =8` grows the loop to eight beats. Absolute targets that would need
+the opposite operation are rejected with an error.
 
-While playing, trimming keeps the channel's current position within its loop.
-If the playhead falls in the removed portion, it wraps into the new loop with
-modulo. Trimming does not shift the channel's phase relative to elapsed
-iterations.
+`trim 2` removes two beats from the end, while `trim =4` shortens the loop to
+four beats. Count suffixes select notes (`n`) or gestures (`g`): `trim 2n`
+removes the last two notes, `trim =4n` retains the first four, `trim 1g start`
+removes the first gesture, and `trim =3g start` retains the last three gestures.
+Material-relative trimming resolves a temporal boundary; it does not selectively
+delete events. `retain` keeps the adjacent rest. `discard` also removes the rest
+between the trim boundary and the nearest surviving material. This is mirrored
+for start-edge trims. An absolute note or gesture target greater than the
+available material count is rejected rather than adding material.
 
-Non-wrapping notes beyond the new loop end are deleted; notes crossing it are
-shortened to the boundary. A wrapped note whose start remains before the new
-boundary keeps its start and wrapped endpoint, with its duration shortened. If
-its start is beyond the new boundary, the note is moved to the loop start and
-continues to its original wrapped endpoint. If that endpoint is also beyond the
-new boundary, the note occupies the full shortened loop.
+Both operations preserve the time spacing of surviving material rather than
+scaling it. Notes cut by a trim boundary are shortened; material crossing an
+extended former loop seam is split while retaining its gesture identity.
+Trimming and extending are allowed during playback, but not while that channel
+is armed or participating in a pending or active recording. The playhead phase
+is reconciled against the changed extent, and a trim that reaches zero length
+empties the loop.
 
 ### Copy loop
 

@@ -303,10 +303,32 @@ class PlaybackCoordinator:
         self._reconcile(channel, tick)
 
     def trim_tape(
-        self, channel_index: int, tick: int, trim_ticks: int
+        self, channel_index: int, tick: int, trim_ticks: int, edge: str = "end"
+    ) -> int:
+        return self._modify_tape_extent(
+            channel_index, tick, trim_ticks, edge, extending=False
+        )
+
+    def extend_tape(
+        self, channel_index: int, tick: int, extend_ticks: int, edge: str = "end"
+    ) -> int:
+        return self._modify_tape_extent(
+            channel_index, tick, extend_ticks, edge, extending=True
+        )
+
+    def _modify_tape_extent(
+        self,
+        channel_index: int,
+        tick: int,
+        extent_ticks: int,
+        edge: str,
+        *,
+        extending: bool,
     ) -> int:
         tick = _tick(tick)
-        trim_ticks = _tick(trim_ticks, "trim_ticks")
+        extent_ticks = _tick(extent_ticks, "extent_ticks")
+        if edge not in ("start", "end"):
+            raise ValueError("edge must be 'start' or 'end'")
         self._advance_to(tick)
         channel = self._channel(channel_index)
         tape = channel.scheduler.tape
@@ -317,9 +339,16 @@ class PlaybackCoordinator:
             if old_length
             else None
         )
-        length = tape.trim_end(trim_ticks)
-        if old_phase is not None and 0 < length < old_length:
-            new_origin = tick - old_phase % length
+        if extending:
+            length = tape.extend_extent(extent_ticks, edge)
+        else:
+            length = tape.trim_extent(extent_ticks, edge)
+        if old_phase is not None and length > 0 and extent_ticks > 0:
+            phase_offset = 0
+            if edge == "start":
+                phase_offset = extent_ticks if extending else -extent_ticks
+            new_phase = (old_phase + phase_offset) % length
+            new_origin = tick - new_phase
             channel.recorder.set_phase_origin_tick(new_origin)
             channel.scheduler.set_phase_origin_tick(new_origin)
         if previous is not None:

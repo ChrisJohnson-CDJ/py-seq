@@ -35,6 +35,7 @@ from .recording_commands import (
     MidiConfigCommand,
     MidiOutputCommand,
     parse_bpm_command,
+    parse_extend_command,
     parse_length_command,
     parse_trim_command,
     parse_phase_command,
@@ -87,6 +88,7 @@ _GUI_COMMAND_KEYWORDS = (
     "reset",
     "length",
     "trim",
+    "extend",
     "phase",
     "copy",
     "start",
@@ -354,6 +356,12 @@ def parse_gui_command(
             GuiIntentKind.TRIM_TAPE,
             selected_channel_id,
             parse_trim_command(command),
+        )
+    if command_word == "extend":
+        return ParsedGuiCommand(
+            GuiIntentKind.EXTEND_TAPE,
+            selected_channel_id,
+            parse_extend_command(command),
         )
     if command_word == "phase":
         return ParsedGuiCommand(

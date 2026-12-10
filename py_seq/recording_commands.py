@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from .four_channel_session import (
     CHANNEL_COUNT,
@@ -14,12 +14,12 @@ from .four_channel_session import (
 )
 
 _MUSICAL_LENGTH = re.compile(
-    r"(?:(?P<beats>[0-9]+)(?P<beat_operator>[+-]))?"
+    r"(?:(?P<beats>[0-9]+)[+-])?"
     r"(?P<numerator>[0-9]+)/(?P<denominator>[0-9]+)"
     r"|(?P<whole>[0-9]+)"
 )
+_MATERIAL_COUNT = re.compile(r"(?P<count>[0-9]+)(?P<unit>[ng])")
 _NUMERIC_ARGUMENT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\Z")
-_SUPPORTED_LENGTH_DENOMINATORS = {8, 16, 32, 64, 128}
 
 MIDI_CONFIG_TARGETS = ("in", "out", "label")
 MIDI_LABEL_CLEAR = "clear"
@@ -93,6 +93,36 @@ class SessionCommand(NamedTuple):
     name: str
 
 
+@dataclass(frozen=True)
+class TapeExtentCommand:
+    operation: Literal["extend", "trim"]
+    quantity: int
+    absolute: bool
+    edge: Literal["start", "end"]
+    unit: Literal["duration", "note", "gesture"]
+    rest_policy: Literal["retain", "discard"] = "retain"
+
+    def __post_init__(self) -> None:
+        if self.operation not in ("extend", "trim"):
+            raise ValueError("operation must be 'extend' or 'trim'")
+        if isinstance(self.quantity, bool) or not isinstance(self.quantity, int):
+            raise TypeError("quantity must be an integer")
+        if self.quantity <= 0:
+            raise ValueError("quantity must be greater than zero")
+        if not isinstance(self.absolute, bool):
+            raise TypeError("absolute must be a bool")
+        if self.edge not in ("start", "end"):
+            raise ValueError("edge must be 'start' or 'end'")
+        if self.unit not in ("duration", "note", "gesture"):
+            raise ValueError("unit must be 'duration', 'note', or 'gesture'")
+        if self.operation == "extend" and self.unit != "duration":
+            raise ValueError("extend accepts durations only")
+        if self.rest_policy not in ("retain", "discard"):
+            raise ValueError("rest_policy must be 'retain' or 'discard'")
+        if self.operation == "extend" and self.rest_policy != "retain":
+            raise ValueError("extend does not accept a rest policy")
+
+
 def parse_midi_config_command(command: str) -> tuple[str, int | None, str]:
     parts = command.strip().split(maxsplit=2)
     if len(parts) < 3:
@@ -115,17 +145,11 @@ def parse_midi_config_command(command: str) -> tuple[str, int | None, str]:
     return target, channel, arguments[1].strip()
 
 
-def parse_musical_length(
-    expression: str,
-    *,
-    allow_exact_binary_denominators: bool = False,
-) -> int:
-    """Parse beats, m/n, or beats +/- m/n into integer 960-PPQN ticks.
+def parse_musical_length(expression: str) -> int:
+    """Parse beats, m/n, or beats followed by a fractional duration.
 
-    Fractions are whole-note durations: 3+3/16 is 3.75 beats, while 4-1/64
-    subtracts a 64th note from 4 beats. Nonzero numerators must be less than one
-    quarter of their denominator. Beat reset also accepts other exactly
-    representable power-of-two denominators.
+    Fractions are whole-note durations; a hyphen in a compound form is a
+    delimiter and does not subtract the fraction.
     """
     if not isinstance(expression, str):
         raise TypeError("musical length must be a string")
@@ -133,7 +157,7 @@ def parse_musical_length(
     if match is None:
         raise ValueError(
             "use beats, m/n, beats+m/n, or beats-m/n "
-            "(e.g., '4', '1/8', '3+1/16', '4-1/64')"
+            "(e.g., '4', '1/8', '3+1/16', '2-1/8')"
         )
     if match.group("whole") is not None:
         return int(match.group("whole")) * TICKS_PER_BEAT
@@ -147,25 +171,14 @@ def parse_musical_length(
         raise ValueError(
             "fraction numerator must be nonzero; omit the fraction for whole beats"
         )
-    if denominator not in _SUPPORTED_LENGTH_DENOMINATORS:
-        if not allow_exact_binary_denominators:
-            raise ValueError("denominator must be one of 8, 16, 32, 64, or 128")
-        if denominator < 2 or denominator & (denominator - 1):
-            raise ValueError("denominator must be a power of two greater than one")
-    max_numerator = denominator // 4
-    if numerator >= max_numerator:
-        raise ValueError(
-            f"numerator {numerator} must be less than {max_numerator} "
-            f"({denominator} / 4); fraction must be less than one beat"
-        )
+    if denominator <= 0 or TICKS_PER_BEAT % denominator:
+        raise ValueError("denominator must be a positive divisor of 960")
     if numerator >= denominator:
         raise ValueError("fraction numerator must be less than its denominator")
 
     fractional_ticks, remainder = divmod(numerator * 4 * TICKS_PER_BEAT, denominator)
     if remainder:
         raise ValueError("fractional beat is not exactly representable in ticks")
-    if match.group("beat_operator") == "-":
-        fractional_ticks = -fractional_ticks
     return beats * TICKS_PER_BEAT + fractional_ticks
 
 
@@ -183,18 +196,74 @@ def parse_length_command(command: str) -> int:
     return length_ticks
 
 
-def parse_trim_command(command: str) -> int:
+def _parse_tape_extent_command(
+    command: str, operation: Literal["extend", "trim"]
+) -> TapeExtentCommand:
     if not isinstance(command, str):
         raise TypeError("command must be a string")
     parts = command.strip().lower().split()
     if parts:
-        parts[0] = resolve_keyword(parts[0], ("trim",))
-    if len(parts) != 2:
-        raise ValueError("use 'trim {beats|m/n|beats+m/n|beats-m/n}'")
-    trim_ticks = parse_musical_length(parts[1])
-    if trim_ticks <= 0:
-        raise ValueError("trim amount must be greater than zero")
-    return trim_ticks
+        parts[0] = resolve_keyword(parts[0], (operation,))
+    if len(parts) < 2:
+        raise ValueError(
+            f"use '{operation} [=]duration"
+            + ("|[=]Nn|[=]Ng" if operation == "trim" else "")
+            + " [start|end]'"
+        )
+
+    argument = parts[1]
+    absolute = argument.startswith("=")
+    if absolute:
+        argument = argument[1:]
+    if not argument:
+        raise ValueError("extent amount must not be empty")
+
+    unit: Literal["duration", "note", "gesture"] = "duration"
+    count_match = _MATERIAL_COUNT.fullmatch(argument)
+    if count_match is not None:
+        if operation != "trim":
+            raise ValueError("extend accepts durations only")
+        quantity = int(count_match.group("count"))
+        if quantity <= 0:
+            raise ValueError("material count must be greater than zero")
+        unit = "note" if count_match.group("unit") == "n" else "gesture"
+    else:
+        quantity = parse_musical_length(argument)
+        if quantity <= 0:
+            raise ValueError(f"{operation} amount must be greater than zero")
+
+    edge: Literal["start", "end"] = "end"
+    rest_policy: Literal["retain", "discard"] = "retain"
+    remaining = parts[2:]
+    if remaining and remaining[0] in ("start", "end"):
+        edge_token = remaining.pop(0)
+        edge = "start" if edge_token == "start" else "end"
+    if remaining and operation == "trim" and remaining[0] in ("retain", "discard"):
+        rest_token = remaining.pop(0)
+        rest_policy = "retain" if rest_token == "retain" else "discard"
+    if remaining:
+        raise ValueError(
+            f"use '{operation} [=]duration"
+            + ("|[=]Nn|[=]Ng" if operation == "trim" else "")
+            + " [start|end] [retain|discard]'"
+        )
+
+    return TapeExtentCommand(
+        operation,
+        quantity,
+        absolute,
+        edge,
+        unit,
+        rest_policy,
+    )
+
+
+def parse_trim_command(command: str) -> TapeExtentCommand:
+    return _parse_tape_extent_command(command, "trim")
+
+
+def parse_extend_command(command: str) -> TapeExtentCommand:
+    return _parse_tape_extent_command(command, "extend")
 
 
 def parse_phase_command(command: str) -> int:
@@ -275,9 +344,7 @@ def parse_reset_command(command: str) -> ResetCommand:
         interval = (
             TICKS_PER_BEAT
             if len(parts) == 2
-            else parse_musical_length(
-                parts[2], allow_exact_binary_denominators=True
-            )
+            else parse_musical_length(parts[2])
         )
         if interval <= 0:
             raise ValueError("reset beat interval must be greater than zero")
@@ -499,10 +566,12 @@ __all__ = [
     "parse_bpm_command",
     "parse_length_command",
     "parse_trim_command",
+    "parse_extend_command",
     "parse_phase_command",
     "parse_copy_command",
     "parse_midi_output_command",
     "parse_musical_length",
+    "TapeExtentCommand",
     "RecordingSyncCommand",
     "ResetCommand",
     "MidiConfigCommand",

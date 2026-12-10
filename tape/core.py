@@ -330,9 +330,15 @@ class Tape:
 
     def trim_end(self, trim_ticks: int) -> int:
         """Shorten the loop by trimming its end and adapting crossing intervals."""
+        return self.trim_extent(trim_ticks, "end")
+
+    def trim_extent(self, trim_ticks: int, edge: str) -> int:
+        """Shorten one edge, preserving the surviving timeline without scaling."""
         trim_ticks = _require_integer(trim_ticks, "trim_ticks")
         if trim_ticks < 0:
             raise ValueError("trim_ticks must be nonnegative")
+        if edge not in ("start", "end"):
+            raise ValueError("edge must be 'start' or 'end'")
         if trim_ticks == 0 or self._length_ticks == 0:
             return self._length_ticks
 
@@ -340,7 +346,18 @@ class Tape:
         new_length = max(0, old_length - trim_ticks)
         candidate: dict[int, VoiceInterval] = {}
         if new_length:
-            for interval in self._intervals.values():
+            for original in self._intervals.values():
+                interval = original
+                if edge == "start":
+                    interval = VoiceInterval(
+                        original.id,
+                        (original.start - trim_ticks) % old_length,
+                        original.duration,
+                        original.pitch,
+                        original.velocity,
+                        original.gesture_id,
+                    )
+
                 end = interval.start + interval.duration
                 if end <= old_length:
                     if interval.start >= new_length:
@@ -374,6 +391,176 @@ class Tape:
             self._length_provisional = True
         self._revision += 1
         return new_length
+
+    def extend_extent(self, extend_ticks: int, edge: str) -> int:
+        """Add empty extent at one edge, splitting intervals across the old seam."""
+        extend_ticks = _require_integer(extend_ticks, "extend_ticks")
+        if extend_ticks < 0:
+            raise ValueError("extend_ticks must be nonnegative")
+        if edge not in ("start", "end"):
+            raise ValueError("edge must be 'start' or 'end'")
+        if extend_ticks == 0:
+            return self._length_ticks
+
+        old_length = self._length_ticks
+        new_length = old_length + extend_ticks
+        candidate: dict[int, VoiceInterval] = {}
+        next_id = self._next_id
+        for interval in self._intervals.values():
+            end = interval.start + interval.duration
+            shifted_start = interval.start + (
+                extend_ticks if edge == "start" else 0
+            )
+            if end <= old_length:
+                candidate[interval.id] = VoiceInterval(
+                    interval.id,
+                    shifted_start,
+                    interval.duration,
+                    interval.pitch,
+                    interval.velocity,
+                    interval.gesture_id,
+                )
+                continue
+
+            tail_duration = old_length - interval.start
+            head_duration = end - old_length
+            tail_start = shifted_start
+            head_start = extend_ticks if edge == "start" else 0
+            candidate[interval.id] = VoiceInterval(
+                interval.id,
+                tail_start,
+                tail_duration,
+                interval.pitch,
+                interval.velocity,
+                interval.gesture_id,
+            )
+            candidate[next_id] = VoiceInterval(
+                next_id,
+                head_start,
+                head_duration,
+                interval.pitch,
+                interval.velocity,
+                interval.gesture_id,
+            )
+            next_id += 1
+
+        self._validate_non_overlapping(candidate.values(), length_ticks=new_length)
+        self._length_ticks = new_length
+        self._intervals = candidate
+        self._next_id = next_id
+        self._length_provisional = False
+        self._revision += 1
+        return new_length
+
+    def trim_count(
+        self,
+        count: int,
+        unit: str,
+        edge: str,
+        *,
+        absolute: bool = False,
+        rest_policy: str = "retain",
+    ) -> int:
+        """Resolve a note or gesture count to a trim duration at one edge."""
+        count = _require_integer(count, "count")
+        if count <= 0:
+            raise ValueError("count must be greater than zero")
+        if unit not in ("note", "gesture"):
+            raise ValueError("unit must be 'note' or 'gesture'")
+        if edge not in ("start", "end"):
+            raise ValueError("edge must be 'start' or 'end'")
+        if not isinstance(absolute, bool):
+            raise TypeError("absolute must be a bool")
+        if rest_policy not in ("retain", "discard"):
+            raise ValueError("rest_policy must be 'retain' or 'discard'")
+        if self._length_ticks == 0:
+            return 0
+
+        segments: list[tuple[int, int, int, int]] = []
+        for interval in self._intervals.values():
+            end = interval.start + interval.duration
+            if end <= self._length_ticks:
+                segments.append(
+                    (interval.start, end, interval.id, interval.gesture_id)
+                )
+            else:
+                segments.append(
+                    (interval.start, self._length_ticks, interval.id, interval.gesture_id)
+                )
+                segments.append(
+                    (0, end - self._length_ticks, interval.id, interval.gesture_id)
+                )
+        segments.sort()
+
+        runs: list[tuple[int, int, int]] = []
+        for start, end, interval_id, gesture_id in segments:
+            identity = interval_id if unit == "note" else gesture_id
+            if (
+                unit == "gesture"
+                and runs
+                and runs[-1][2] == identity
+                and start <= runs[-1][1]
+            ):
+                previous_start, previous_end, previous_identity = runs[-1]
+                runs[-1] = (
+                    previous_start,
+                    max(previous_end, end),
+                    previous_identity,
+                )
+            else:
+                runs.append((start, end, identity))
+
+        identities: dict[int, list[tuple[int, int, int]]] = {}
+        for run in runs:
+            identities.setdefault(run[2], []).append(run)
+        units = [
+            min(parts, key=lambda part: part[0])
+            if edge == "start"
+            else max(parts, key=lambda part: part[0])
+            for parts in identities.values()
+        ]
+        units.sort(key=lambda part: part[0])
+        if absolute and count > len(units):
+            requested_label = unit if count == 1 else f"{unit}s"
+            available_label = unit if len(units) == 1 else f"{unit}s"
+            raise ValueError(
+                f"trim target of {count} {requested_label} exceeds the "
+                f"{len(units)} available {available_label}"
+            )
+        if not units:
+            return 0
+
+        if absolute:
+            if count == len(units):
+                return 0
+            selected = units[count:] if edge == "end" else units[:-count]
+        else:
+            selected = units[-count:] if edge == "end" else units[:count]
+
+        boundary = (
+            min(unit_start for unit_start, _, _ in selected)
+            if edge == "end"
+            else max(unit_end for _, unit_end, _ in selected)
+        )
+        if rest_policy == "discard":
+            unselected = [unit for unit in units if unit not in selected]
+            if edge == "end":
+                previous_ends = [
+                    unit_end
+                    for _, unit_end, _ in unselected
+                    if unit_end <= boundary
+                ]
+                boundary = max(previous_ends, default=0)
+            else:
+                following_starts = [
+                    unit_start
+                    for unit_start, _, _ in unselected
+                    if unit_start >= boundary
+                ]
+                boundary = min(following_starts, default=self._length_ticks)
+
+        boundary = min(max(boundary, 0), self._length_ticks)
+        return self._length_ticks - boundary if edge == "end" else boundary
 
     def set_empty_length_ticks(self, length_ticks: int) -> None:
         """Set an empty tape's loop length without changing its phase origin."""
