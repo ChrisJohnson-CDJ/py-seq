@@ -144,6 +144,7 @@ numbers, or MIDI device names.
 | `coalesce off` | Disable gesture coalescing for subsequent overdubs |
 | `skip` | Exclude the selected channel from Tab and Page Up/Down navigation; repeating the command has no further effect |
 | `skip none` | Include all channels in Tab and Page Up/Down navigation again |
+| `scale vertical fixed\|auto` | Set vertical note scaling for all loop displays |
 | `tune C0` through `tune C4` | Hold a tuning note on all configured MIDI outputs |
 | `+N` | Transpose the selected channel up by N semitones (relative to its current offset) |
 | `-N` | Transpose the selected channel down by N semitones (relative to its current offset) |
@@ -582,6 +583,20 @@ bank and program numbers, loop length, and playback position. While a
 transposition selection is pending, the channel shows `TRANSPOSE +?` or
 `TRANSPOSE -?` instead of its current offset. Recorded notes keep their
 original pitches.
+
+Vertical note scaling defaults to `auto` for each application session. An empty
+loop starts with a 60-semitone scale centered on C2 (MIDI note 36). In auto
+mode, each channel independently fits the lowest and highest recorded notes in
+its entire loop, including notes outside the current view; a single pitch is
+centered. The scale updates as the loop changes. Live notes use the same
+scale but do not determine it. The displays are for relative comparison, so
+the same vertical position can represent different pitches in different
+channels.
+
+Use `scale vertical fixed` to use the 60-semitone C2-centered scale for all
+channels, or `scale vertical auto` to restore independent automatic scaling.
+In fixed mode, pitches outside the scale are shown at its edges. This setting
+applies to the display only and is not saved between application sessions.
 
 Timeline beat grid lines follow the global beat origin used by `start beat` and
 `stop beat`. A reset places beat zero and unlocked channels' loop phase zero

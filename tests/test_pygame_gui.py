@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Literal, cast
 
 import mido
 import pytest
@@ -18,7 +19,9 @@ from py_seq.pygame_gui import (
     GuiCommandError,
     GRID,
     LOOP_BOUNDARY,
+    LocalGuiIntentKind,
     _is_quit_command,
+    _is_complete_command,
     PLAYHEAD,
     _beat_to_x,
     _draw_note_lane,
@@ -317,6 +320,9 @@ def test_quit_command_does_not_match_shortcuts_or_extra_arguments(command):
         ("clock o", "clock off"),
         ("mute ", "mute all"),
         ("skip n", "skip none"),
+        ("sc ", "sc vertical"),
+        ("sc v ", "sc v fixed"),
+        ("scale vertical a", "scale vertical auto"),
         ("tune", "tune C0"),
         ("tune ", "tune C0"),
         ("tune C4", "tune C0"),
@@ -329,6 +335,83 @@ def test_command_completion_uses_command_context(text, expected):
     preview, error = CommandCompletion().complete(text)
     assert preview == expected
     assert error is None
+
+
+def test_vertical_scale_command_parsing_and_completion():
+    fixed = parse_gui_command("sc v f", selected_channel_id="channel-1")
+    assert fixed.kind is LocalGuiIntentKind.VERTICAL_SCALE
+    assert fixed.value == "fixed"
+    auto = parse_gui_command("SCALE VERTICAL AUTO", selected_channel_id="channel-1")
+    assert auto.kind is LocalGuiIntentKind.VERTICAL_SCALE
+    assert auto.value == "auto"
+    assert _is_complete_command("scale vertical auto", "channel-1")
+    for text in ("scale", "scale vertical", "scale horizontal auto",
+                 "scale vertical other", "scale vertical auto extra"):
+        with pytest.raises(ValueError):
+            parse_gui_command(text, selected_channel_id="channel-1")
+        assert not _is_complete_command(text, "channel-1")
+
+
+def test_vertical_scale_commands_apply_in_gui_and_enter_history(monkeypatch):
+    pygame = pytest.importorskip("pygame")
+    import py_seq.pygame_gui as gui
+
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    routes = tuple(MidiRoute(str(i), i, CollectingMidiSink()) for i in range(4))
+    session = FourChannelSession(
+        (0, 0, 0, 0), 120, (routes[0], routes[1], routes[2], routes[3])
+    )
+    snapshot = FourChannelGuiRuntime(session).get_snapshot()
+
+    class Runtime:
+        lifecycle = "running"
+        shutdown_timeout = 1
+
+        def start(self):
+            pass
+
+        def close(self, **kwargs):
+            session.close()
+
+        def get_snapshot(self):
+            return snapshot
+
+        def drain_notifications(self):
+            return ()
+
+        def submit(self, kind, **kwargs):
+            assert kind is GuiIntentKind.SHUTDOWN
+            self.lifecycle = "stopped"
+
+    def key(keycode, text=""):
+        return pygame.event.Event(pygame.KEYDOWN, key=keycode, unicode=text)
+
+    def command(text):
+        return [key(pygame.K_ESCAPE)] + [
+            key(0, char) for char in text
+        ] + [key(pygame.K_RETURN)]
+
+    events = iter([
+        [],
+        command("scale vertical fixed"),
+        [key(0, char) for char in "scale vertical auto"] + [key(pygame.K_RETURN)],
+        [key(pygame.K_UP)],
+        [key(pygame.K_ESCAPE)] + [key(0, char) for char in "scale vertical bad"]
+        + [key(pygame.K_RETURN)],
+        [pygame.event.Event(pygame.QUIT)],
+    ])
+    monkeypatch.setattr(pygame.event, "get", lambda: next(events))
+    frames = []
+    monkeypatch.setattr(gui, "_draw_ui", lambda *args: frames.append(args))
+
+    gui.run_gui(cast(FourChannelGuiRuntime, Runtime()), fps=1000)
+
+    assert [frame[-1] for frame in frames] == [
+        "auto", "fixed", "auto", "auto", "auto", "auto"
+    ]
+    assert frames[3][7] == "scale vertical auto"
+    assert "Unknown keyword 'bad'" in frames[4][8]
 
 
 def test_command_completion_cycles_and_resets():
@@ -979,7 +1062,7 @@ def test_beat_position_format_rounds_to_nearest_64th_and_carries():
     assert _format_beat_position(127 + 63.5 / 64) == "128:00"
 
 
-def test_pitch_and_beat_coordinates_preserve_existing_scale():
+def test_pitch_and_beat_coordinates_use_fixed_scale_centered_on_c2():
     class Timeline:
         x = 10
         width = 160
@@ -988,12 +1071,79 @@ def test_pitch_and_beat_coordinates_preserve_existing_scale():
 
     timeline = Timeline()
 
-    assert _pitch_to_y(24, timeline) == 112
-    assert _pitch_to_y(54, timeline) == 70
-    assert _pitch_to_y(84, timeline) == 28
+    assert _pitch_to_y(6, timeline) == 112
+    assert _pitch_to_y(36, timeline) == 70
+    assert _pitch_to_y(66, timeline) == 28
     assert _pitch_to_y(0, timeline) == 112
     assert _pitch_to_y(127, timeline) == 28
     assert _beat_to_x(8.25, 4.25, timeline) == 50
+
+
+def test_auto_lane_scaling_uses_all_notes_per_channel_and_tracks_edits():
+    pygame = pytest.importorskip("pygame")
+
+    class Draw:
+        def __init__(self):
+            self.notes = []
+
+        def line(self, *args):
+            pass
+
+        def rect(self, surface, color, rect, **kwargs):
+            self.notes.append((color, rect.copy(), kwargs))
+
+    class Surface:
+        def get_clip(self):
+            return None
+
+        def set_clip(self, clip):
+            pass
+
+    class Font:
+        def size(self, text):
+            return (100, 10)
+
+    class Pygame:
+        Rect = pygame.Rect
+
+        def __init__(self):
+            self.draw = Draw()
+
+    def interval(id, start, pitch):
+        return VoiceInterval(id, start, 960, pitch, 100, id)
+
+    channel = GuiChannelSnapshot(
+        "channel-1", "OUT", 0, 0, 0, 32 * 960, 0, 0,
+        (interval(1, 0, 36), interval(2, 24 * 960, 84)),
+        live_pitch=36, live_start_tick=0,
+    )
+    timeline = pygame.Rect(0, 0, 160, 100)
+
+    def positions(channel, beat, mode: Literal["fixed", "auto"] = "auto"):
+        renderer = Pygame()
+        _draw_note_lane(renderer, Surface(), channel, (1, 2, 3), timeline,
+                        beat, set(), Font(), mode)
+        return [(rect.x, rect.centery, kwargs) for color, rect, kwargs in renderer.draw.notes
+                if color == (1, 2, 3) or color == (230, 238, 244)]
+
+    # The high note is outside the first view, but still determines the scale.
+    first = positions(channel, 0)
+    assert any(y == 90 for _, y, kwargs in first if kwargs.get("border_radius"))
+    assert any(y == 90 for _, y, kwargs in first if kwargs.get("width") == 1)
+    later = positions(channel, 24)
+    assert any(y == 10 for _, y, kwargs in later if kwargs.get("border_radius"))
+    other = replace(channel, channel_id="channel-2", intervals=(interval(3, 0, 36),),
+                    live_pitch=None)
+    assert positions(other, 0)[0][1] == 50
+    assert positions(replace(channel, intervals=(interval(1, 0, 36),)), 0)[0][1] == 50
+    assert positions(channel, 0, "fixed")[0][1] == 50
+    assert positions(replace(channel, intervals=(interval(1, 0, 0), interval(2, 24 * 960, 127))),
+                     0)[0][1] == 90
+    empty = replace(channel, intervals=())
+    assert positions(empty, 0)[0][1] == 50
+    single = replace(channel, intervals=(interval(1, 0, 36),), live_pitch=127)
+    assert any(y == 10 for _, y, kwargs in positions(single, 0)
+               if kwargs.get("width") == 1)
 
 
 def test_footer_configuration_spreads_fields_and_truncates_when_narrow():

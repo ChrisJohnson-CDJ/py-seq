@@ -8,8 +8,9 @@ import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from enum import Enum, auto
 from math import ceil, floor, isfinite
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import mido
 
@@ -84,6 +85,8 @@ NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 _PROGRAM_COMMAND = re.compile(r"[pP](\d{3})(?::(\d{3}))?\Z")
 _COMMAND_HISTORY_LIMIT = 50
 _SKIP_KEYWORDS = ("none",)
+_VERTICAL_SCALE_MODES = ("fixed", "auto")
+VerticalScaleMode = Literal["fixed", "auto"]
 _GUI_COMMAND_KEYWORDS = (
     "reset",
     "length",
@@ -102,6 +105,7 @@ _GUI_COMMAND_KEYWORDS = (
     "mute",
     "coalesce",
     "skip",
+    "scale",
     "tune",
 )
 _RECORDING_MODE_LABELS = {
@@ -125,9 +129,13 @@ class ParsedProgramCommand:
     program: int
 
 
+class LocalGuiIntentKind(Enum):
+    VERTICAL_SCALE = auto()
+
+
 @dataclass(frozen=True, slots=True)
 class ParsedGuiCommand:
-    kind: GuiIntentKind
+    kind: GuiIntentKind | LocalGuiIntentKind
     channel_id: str | None = None
     value: GuiIntentValue = None
     bank_msb: int | None = None
@@ -277,10 +285,14 @@ class CommandCompletion:
                         "mute": MUTE_TARGETS,
                         "coalesce": COALESCE_TARGETS,
                         "skip": _SKIP_KEYWORDS,
+                        "scale": ("vertical",),
                     }.get(command, ())
                 elif len(context) == 2 and command == "midi":
                     target = resolve_keyword(context[1].lower(), MIDI_CONFIG_TARGETS)
                     keywords = (MIDI_LABEL_CLEAR,) if target == "label" else ()
+                elif len(context) == 2 and command == "scale":
+                    resolve_keyword(context[1].lower(), ("vertical",))
+                    keywords = _VERTICAL_SCALE_MODES
                 elif command == "stop" and len(context) in (2, 3):
                     mode = resolve_keyword(context[1].lower(), RECORDING_STOP_MODES)
                     count_valid = (
@@ -428,6 +440,15 @@ def parse_gui_command(
             resolve_keyword(parts[1], _SKIP_KEYWORDS)
             return ParsedGuiCommand(GuiIntentKind.SKIP_CHANNEL)
         raise GuiCommandError("use 'skip' or 'skip none'")
+    if command_word == "scale":
+        parts = command_stripped.lower().split()
+        if len(parts) != 3:
+            raise GuiCommandError("use 'scale vertical fixed' or 'scale vertical auto'")
+        resolve_keyword(parts[1], ("vertical",))
+        return ParsedGuiCommand(
+            LocalGuiIntentKind.VERTICAL_SCALE,
+            value=resolve_keyword(parts[2], _VERTICAL_SCALE_MODES),
+        )
     if command_word == "tune":
         raise GuiCommandError("use 'tune C0' through 'tune C4'")
 
@@ -713,9 +734,17 @@ def _draw_text(surface, text, font, color, position) -> None:
     surface.blit(font.render(text, True, color), position)
 
 
-def _pitch_to_y(pitch: int, timeline) -> int:
-    pitch_fraction = min(1.0, max(0.0, (pitch - 24) / 60))
-    return timeline.bottom - 8 - round(pitch_fraction * (timeline.height - 16))
+def _pitch_to_y(
+    pitch: int, timeline, pitch_range: tuple[int, int] = (6, 66), margin: int = 8
+) -> int:
+    low, high = pitch_range
+    if high == low:
+        pitch_fraction = 0.5 if pitch == low else float(pitch > high)
+    else:
+        pitch_fraction = min(1.0, max(0.0, (pitch - low) / (high - low)))
+    return timeline.bottom - margin - round(
+        pitch_fraction * (timeline.height - 2 * margin)
+    )
 
 
 def _beat_to_x(beat: float, view_start: float, timeline) -> int:
@@ -732,11 +761,18 @@ def _draw_note_lane(
     display_beats: float,
     recent_occurrences: set[tuple[str, int, int]],
     note_font,
+    vertical_scale: VerticalScaleMode = "auto",
 ) -> None:
     loop_beats = channel.loop_length_ticks / TICKS_PER_BEAT
     phase_beats = channel.phase_origin_tick / TICKS_PER_BEAT
     view_start = display_beats - VISIBLE_BEATS * PLAYHEAD_POSITION
     pixels_per_beat = timeline.width / VISIBLE_BEATS
+    pitch_range = (6, 66)
+    margin = 8
+    if vertical_scale == "auto" and channel.intervals:
+        pitches = [interval.pitch for interval in channel.intervals]
+        pitch_range = (min(pitches), max(pitches))
+        margin = 10
     previous_clip = surface.get_clip()
     try:
         first_grid = floor(view_start)
@@ -765,7 +801,7 @@ def _draw_note_lane(
                     onset = phase_beats + onset_in_loop + cycle * loop_beats
                     x = _beat_to_x(onset, view_start, timeline)
                     width = max(2, round(duration * pixels_per_beat))
-                    center_y = _pitch_to_y(interval.pitch, timeline)
+                    center_y = _pitch_to_y(interval.pitch, timeline, pitch_range, margin)
                     note_rect = pygame.Rect(x, center_y - 9, width, 18)
                     pygame.draw.rect(surface, color, note_rect, border_radius=3)
 
@@ -804,7 +840,7 @@ def _draw_note_lane(
             duration = max(0.12, display_beats - onset)
             x = _beat_to_x(onset, view_start, timeline)
             width = max(3, round(duration * pixels_per_beat))
-            center_y = _pitch_to_y(channel.live_pitch, timeline)
+            center_y = _pitch_to_y(channel.live_pitch, timeline, pitch_range, margin)
             pygame.draw.rect(
                 surface,
                 PRIMARY,
@@ -863,6 +899,7 @@ def _draw_ui(
     status_text: str,
     recent_occurrences: set[tuple[str, int, int]],
     completion_preview: str | None = None,
+    vertical_scale: VerticalScaleMode = "auto",
 ) -> None:
     width, height = screen.get_size()
     screen.fill(BACKGROUND)
@@ -1046,6 +1083,7 @@ def _draw_ui(
             display_beats,
             recent_occurrences,
             fonts["note"],
+            vertical_scale,
         )
 
     footer_y = height - footer_height + 3
@@ -1163,6 +1201,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
         completion = CommandCompletion()
         tuning_pitch: int | None = None
         show_seconds = False
+        vertical_scale: VerticalScaleMode = "auto"
         closing = False
         status_text = "Ready"
         status_until = 0.0
@@ -1304,15 +1343,27 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                         command_text,
                                         selected_channel_id=snapshot.selected_channel_id,
                                     )
-                                    request_id = runtime.submit(
-                                        command.kind,
-                                        channel_id=command.channel_id,
-                                        value=command.value,
-                                        bank_msb=command.bank_msb,
-                                    )
-                                    command_history.submitted(
-                                        request_id, command_text
-                                    )
+                                    if command.kind is LocalGuiIntentKind.VERTICAL_SCALE:
+                                        if command.value == "fixed":
+                                            vertical_scale = "fixed"
+                                        elif command.value == "auto":
+                                            vertical_scale = "auto"
+                                        else:
+                                            raise GuiCommandError("Invalid vertical scale")
+                                        command_history.add(command_text)
+                                        status_text = f"Vertical scale: {vertical_scale}"
+                                        status_until = time.monotonic() + 2
+                                        status_severity = "info"
+                                    else:
+                                        request_id = runtime.submit(
+                                            command.kind,
+                                            channel_id=command.channel_id,
+                                            value=command.value,
+                                            bank_msb=command.bank_msb,
+                                        )
+                                        command_history.submitted(
+                                            request_id, command_text
+                                        )
                                 except (
                                     GuiCommandError,
                                     GuiCommandQueueFull,
@@ -1446,6 +1497,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                 status_text,
                 recent_occurrences,
                 completion.preview,
+                vertical_scale,
             )
             if status_severity == "error":
                 pygame.display.set_caption(f"PY-SEQ - {status_text[:80]}")
