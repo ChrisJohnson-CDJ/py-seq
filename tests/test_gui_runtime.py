@@ -192,14 +192,116 @@ def test_phase_navigation_resets_and_rejects_full_or_undefined_loops():
     session.set_phase_offset(1, 600)
     session.reset(0)
     assert session.phase_offset_tick(0) == 240
-    assert session.phase_offset_tick(1) == 0
+    assert session.phase_offset_tick(1) == 600
     session.set_phase_locked(0, False)
-    session.reset(0)
+    session.reset(0, hard=True)
     assert session.phase_offset_tick(0) == 0
+    assert session.phase_offset_tick(1) == 0
     session.trim_loop(1, 4800)
     with pytest.raises(RuntimeError, match="undefined"):
         runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.PHASE_NAVIGATE, "channel-2", "forward 1"), 0)
     assert session.phase_offset_tick(1) == 0
+    runtime.close()
+
+
+@pytest.mark.parametrize(
+    ("text", "phase", "playhead"),
+    [
+        ("forward 2", 3, 4),
+        ("forward 2 immediate", 3, 6),
+        ("rewind 2", 7, 4),
+        ("rewind 2 immediate", 7, 2),
+        ("position 5", 5, 4),
+        ("position 5 immediate", 5, 0),
+        ("position 0", 0, 4),
+    ],
+)
+@pytest.mark.parametrize("running", [False, True])
+def test_phase_navigation_separates_origin_and_playhead(text, phase, playhead, running):
+    session, _ = make_session()
+    session.set_loop_length(0, 8 * 960)
+    session.set_phase_offset(0, 960, immediate=True)
+    if running:
+        session.toggle_transport()
+    session.advance(3 * 960)
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime._apply_intent(
+        GuiIntent(1, 0, GuiIntentKind.PHASE_NAVIGATE, "channel-1", text),
+        session.current_tick,
+    )
+    assert session.phase_offset_tick(0) == phase * 960
+    assert (session.current_tick - session.phase_origin_tick(0)) % (8 * 960) == playhead * 960
+    runtime.close()
+
+
+@pytest.mark.parametrize("immediate", [False, True])
+@pytest.mark.parametrize(
+    ("text", "offset"),
+    [
+        ("forward 1", 960),
+        ("position 2n", 1200),
+        ("position 2g", 1200),
+        ("position 1r", 400),
+    ],
+)
+def test_phase_navigation_units_control_only_selected_playhead(immediate, text, offset):
+    session, _ = make_session()
+    tape = session.tape(0)
+    tape.insert(IntervalInsert(0, 400, 60, 90, 1))
+    tape.insert(IntervalInsert(1200, 200, 62, 90, 2))
+    before = tape.snapshot()
+    session.toggle_transport()
+    session.advance(200)
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime._apply_intent(
+        GuiIntent(1, 0, GuiIntentKind.PHASE_NAVIGATE, "channel-1", text + (" immediate" if immediate else "")),
+        200,
+    )
+    assert session.phase_offset_tick(0) == offset
+    assert (200 - session.phase_origin_tick(0)) % 3840 == (200 + (offset if immediate else 0)) % 3840
+    assert session.phase_origin_tick(1) == 0
+    assert tape.snapshot() == before
+    runtime.close()
+
+
+def test_mixed_phase_commands_preserve_progression_and_playback_articulation():
+    session, sinks = make_session()
+    session.tape(0).insert(IntervalInsert(0, 3840, 60, 90, 1))
+    session.tape(1).insert(IntervalInsert(0, 4800, 62, 90, 2))
+    session.toggle_transport()
+    session.advance(100)
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    before = tuple(len(sink.messages) for sink in sinks)
+    for text in ("forward 3", "forward 2", "rewind 1 immediate"):
+        runtime._apply_intent(
+            GuiIntent(1, 0, GuiIntentKind.PHASE_NAVIGATE, "channel-1", text), 100
+        )
+        if text != "rewind 1 immediate":
+            assert tuple(len(sink.messages) for sink in sinks) == before
+            assert session.phase_origin_tick(0) == 0
+    assert session.phase_offset_tick(0) == 0
+    assert (100 - session.phase_origin_tick(0)) % 3840 == 2980
+    assert [(m.type, m.note) for m in sinks[0].messages[before[0]:]] == [("note_off", 60)]
+    assert len(sinks[1].messages) == before[1]
+    session.advance(1060)
+    assert (session.current_tick - session.phase_origin_tick(0)) % 3840 == 100
+    runtime.close()
+
+
+def test_reset_commands_keep_automatic_mode_and_hard_reset_locked_channel():
+    session, _ = make_session()
+    session.configure_reset(ResetMode.BEAT, interval_ticks=960)
+    session.set_phase_offset(0, 240)
+    session.set_phase_offset(1, 600)
+    session.set_phase_locked(1, True)
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    for text, expected in (("reset", 240), ("reset hard", 0)):
+        parsed = parse_gui_command(text, selected_channel_id="channel-1")
+        assert parsed.kind is GuiIntentKind.RESET
+        runtime._apply_intent(GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value), 0)
+        assert session.phase_offset_tick(0) == expected
+        assert session.phase_offset_tick(1) == 600
+        assert session.reset_mode is ResetMode.BEAT
     runtime.close()
 
 def test_phase_offset_stays_normalized_after_empty_loop_resizing():

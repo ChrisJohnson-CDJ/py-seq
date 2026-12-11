@@ -387,8 +387,9 @@ class FourChannelSession:
             if resume_tick > tick:
                 break
             self._advance_playback_to(resume_tick, on_reset=on_reset)
-            del self._deferred_resumes[channel]
-            self.coordinator.resume_playback(channel, resume_tick)
+            if self._deferred_resumes.get(channel) == resume_tick:
+                del self._deferred_resumes[channel]
+                self.coordinator.resume_playback(channel, resume_tick)
         self._advance_playback_to(tick, on_reset=on_reset)
 
     def _advance_playback_to(
@@ -408,19 +409,22 @@ class FourChannelSession:
         self,
         tick: int,
         *,
+        hard: bool = False,
         on_reset: Callable[[int], None] | None = None,
     ) -> None:
-        """Immediately reset musical position and all loop phases at ``tick``."""
+        """Reset unlocked playheads to their stored origins, or to source zero."""
         tick = _validate_tick(tick)
+        if not isinstance(hard, bool):
+            raise TypeError("hard must be a bool")
         if tick < self.current_tick:
             raise ValueError("tick must be nondecreasing")
         self._process_boundaries(
             tick, inclusive=False, on_reset=on_reset
         )
-        if self._last_automatic_reset_tick == tick:
+        if self._last_automatic_reset_tick == tick and not hard:
             return
         coincides_with_reset = self._next_reset_tick == tick
-        self._execute_reset(tick, on_reset=on_reset)
+        self._execute_reset(tick, hard=hard, on_reset=on_reset)
         if coincides_with_reset:
             self._last_automatic_reset_tick = tick
             self._schedule_next_reset(tick)
@@ -513,6 +517,7 @@ class FourChannelSession:
         tick: int,
         *,
         automatic: bool = False,
+        hard: bool = False,
         preserve_transport_start: bool = False,
         on_reset: Callable[[int], None] | None = None,
     ) -> None:
@@ -541,6 +546,10 @@ class FourChannelSession:
         before_reset = None
         if on_reset is not None:
             before_reset = lambda: on_reset(tick)
+        if hard:
+            for index, locked in enumerate(self._phase_locked):
+                if not locked:
+                    self._phase_offsets[index] = 0
         try:
             self.coordinator.reset_phases(
                 tick,
@@ -548,13 +557,17 @@ class FourChannelSession:
                 phase_locked_channels=frozenset(
                     index for index, locked in enumerate(self._phase_locked) if locked
                 ),
+                phase_offsets=tuple(
+                    self.phase_offset_tick(index) for index in range(CHANNEL_COUNT)
+                ),
                 before_reset=before_reset,
             )
         finally:
-            for index, locked in enumerate(self._phase_locked):
-                if not locked:
-                    self._phase_offsets[index] = 0
             self._schedule_next_reset(tick)
+        for channel in tuple(self._deferred_resumes):
+            if not self._phase_locked[channel]:
+                del self._deferred_resumes[channel]
+                self.coordinator.resume_playback(channel, tick)
         if self.transport_running:
             self._mark_beat_boundaries_processed(tick)
 
@@ -1107,21 +1120,27 @@ class FourChannelSession:
             self._phase_offsets[channel] + displacement_ticks
         ) % self.tapes[channel].length_ticks
 
-    def set_phase_offset(self, channel: int, offset: int) -> None:
-        """Set a normalized source-relative offset while retaining playback state."""
+    def set_phase_offset(
+        self, channel: int, offset: int, *, immediate: bool = False
+    ) -> None:
+        """Set the stored source-relative offset, optionally moving playback."""
         channel = self._channel_index(channel)
         if isinstance(offset, bool) or not isinstance(offset, int):
             raise TypeError("phase offset must be an integer")
+        if not isinstance(immediate, bool):
+            raise TypeError("immediate must be a bool")
         length = self.tapes[channel].length_ticks
         if not length:
             raise RuntimeError("cannot rephase a channel with an undefined loop length")
         self._require_rephase_idle(channel)
         offset %= length
         old_offset = self.phase_offset_tick(channel)
-        origin = self.phase_origin_tick(channel) + old_offset - offset
-        self.coordinator.set_phase_origin(channel, self.current_tick, origin)
+        origin = self.phase_origin_tick(channel)
         self._phase_offsets[channel] = offset
-        if channel in self._deferred_resumes:
+        if immediate:
+            origin += old_offset - offset
+            self.coordinator.displace_phase(channel, self.current_tick, origin)
+        if immediate and channel in self._deferred_resumes:
             delay = self._ticks_until_note_start(channel, self.current_tick - origin)
             if delay:
                 self._deferred_resumes[channel] = self.current_tick + delay

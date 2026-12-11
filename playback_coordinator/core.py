@@ -181,6 +181,7 @@ class PlaybackCoordinator:
         *,
         disarm_channels: tuple[int, ...] = (),
         phase_locked_channels: frozenset[int] = frozenset(),
+        phase_offsets: tuple[int, ...] | None = None,
         before_reset: Callable[[], None] | None = None,
     ) -> None:
         """Atomically rebase loop phases; locked channels keep their playhead."""
@@ -191,6 +192,12 @@ class PlaybackCoordinator:
             self._channel(index)
         for index in phase_locked_channels:
             self._channel(index)
+        if phase_offsets is None:
+            phase_offsets = (0,) * len(self.channels)
+        if len(phase_offsets) != len(self.channels):
+            raise ValueError("phase offsets must match the channel count")
+        for offset in phase_offsets:
+            _tick(offset, "phase offset")
 
         errors: list[MidiOutputError] = []
         for channel in self.channels:
@@ -230,8 +237,9 @@ class PlaybackCoordinator:
                 channel.recorder.set_phase_origin_tick(origin)
                 channel.scheduler.set_phase_origin_tick(origin)
             else:
-                channel.recorder.set_phase_origin_tick(tick)
+                channel.recorder.set_phase_origin_tick(tick - phase_offsets[index])
                 channel.scheduler.reset_phase(tick)
+                channel.scheduler.set_phase_origin_tick(tick - phase_offsets[index])
 
         for channel in self.channels:
             if channel.scheduler.running:
@@ -277,6 +285,21 @@ class PlaybackCoordinator:
         channel.recorder.set_phase_origin_tick(origin_tick)
         channel.scheduler.set_phase_origin_tick(origin_tick)
         self._reconcile(channel, tick)
+
+    def displace_phase(self, channel_index: int, tick: int, origin_tick: int) -> None:
+        """Rebase one playhead, releasing playback before reconciliation."""
+        tick = _tick(tick)
+        origin_tick = _origin(origin_tick, "phase origin tick")
+        self._advance_to(tick)
+        channel = self._channel(channel_index)
+        actions = channel.articulator.reset_playback()
+        try:
+            self._emit_for_channel(channel, actions)
+        finally:
+            channel.recorder.set_phase_origin_tick(origin_tick)
+            channel.scheduler.reset_phase(tick)
+            channel.scheduler.set_phase_origin_tick(origin_tick)
+            self._reconcile(channel, tick)
 
     def suspend_playback(self, channel_index: int, tick: int) -> None:
         tick = _tick(tick)

@@ -2548,6 +2548,19 @@ def test_copy_loop_copies_length_notes_origin_and_transpose():
     session.close()
 
 
+def test_copy_preserves_distinct_stored_phase_and_playhead():
+    session, _ = make_session((960, 960, 960, 960))
+    session.advance(300)
+    session.set_phase_offset(1, 200)
+    session.copy_loop(1, 0)
+    assert session.phase_offset_tick(0) == 200
+    assert session.phase_origin_tick(0) == session.phase_origin_tick(1) == 0
+    session.reset(300)
+    assert (300 - session.phase_origin_tick(0)) % 960 == 200
+    assert (300 - session.phase_origin_tick(1)) % 960 == 200
+    session.close()
+
+
 def test_copy_loop_rejects_same_channel_and_busy_recording():
     session, _ = make_session()
     with pytest.raises(ValueError):
@@ -2635,7 +2648,7 @@ def test_phase_offset_reschedules_copy_deferred_playback():
     session.advance(100)
     session.copy_loop(0, 1)
     assert not session.schedulers[1].running
-    session.set_phase_offset(1, 200)
+    session.set_phase_offset(1, 200, immediate=True)
     session.advance(759)
     assert _note_ons(sinks[1]) == []
     session.advance(760)
@@ -2656,7 +2669,7 @@ def test_shift_phase_rejects_undefined_loop_and_recording_channels():
     session.close()
 
 
-def test_global_reset_discards_phase_displacements():
+def test_global_reset_preserves_phase_displacements():
     session, _ = make_session((960, 960, 960, 960))
     session.advance(1000)
     session.shift_phase(0, 240)
@@ -2664,7 +2677,115 @@ def test_global_reset_discards_phase_displacements():
 
     session.reset(1000)
 
-    assert tuple(session.phase_origin_tick(i) for i in range(4)) == (1000,) * 4
+    assert tuple(session.phase_origin_tick(i) for i in range(4)) == (760, 160, 1000, 1000)
+    assert tuple(session.phase_offset_tick(i) for i in range(4)) == (240, 840, 0, 0)
+    session.close()
+
+
+@pytest.mark.parametrize("running", [False, True])
+@pytest.mark.parametrize("hard", [False, True])
+def test_reset_moves_only_unlocked_playheads_and_preserves_locked_articulation(running, hard):
+    session, sinks = make_session((960, 960, 960, 960))
+    for channel, pitch in ((0, 60), (1, 62)):
+        session.tape(channel).insert(IntervalInsert(0, 960, pitch, 90, channel + 1))
+        session.set_phase_offset(channel, 240)
+    session.set_phase_locked(1, True)
+    if running:
+        session.toggle_transport()
+    session.advance(100)
+    before = [len(sink.messages) for sink in sinks]
+    session.reset(100, hard=hard)
+    assert session.phase_offset_tick(0) == (0 if hard else 240)
+    assert session.phase_offset_tick(1) == 240
+    assert (100 - session.phase_origin_tick(0)) % 960 == (0 if hard else 240)
+    assert (100 - session.phase_origin_tick(1)) % 960 == 100
+    if running:
+        assert any(m.type == "note_off" for m in sinks[0].messages[before[0]:])
+        assert len(sinks[1].messages) == before[1]
+    session.close()
+
+
+@pytest.mark.parametrize("mode", [ResetMode.BEAT, ResetMode.LOOP, ResetMode.TRANSPORT])
+def test_automatic_resets_preserve_offset_and_mode(mode):
+    session, _ = make_session((960, 960, 960, 960))
+    session.set_phase_offset(0, 240)
+    session.configure_recording_sync(reference_channel=0)
+    if mode is ResetMode.BEAT:
+        session.configure_reset(mode, interval_ticks=960)
+    else:
+        session.configure_reset(mode)
+    session.toggle_transport()
+    if mode is ResetMode.TRANSPORT:
+        session.process_midi_message(mido.Message("start"), 960)
+    else:
+        session.advance(960)
+    assert session.position_origin_tick == 960
+    assert session.phase_offset_tick(0) == 240
+    assert (960 - session.phase_origin_tick(0)) % 960 == 240
+    assert session.reset_mode is mode
+    session.close()
+
+
+def test_stored_phase_does_not_change_loop_synchronized_boundaries():
+    session, _ = make_session((960, 960, 960, 960))
+    session.configure_recording_sync(reference_channel=0)
+    session.configure_reset(ResetMode.LOOP)
+    session.toggle_transport()
+    session.advance(100)
+    session.set_phase_offset(0, 800)
+    session.advance(959)
+    assert session.position_origin_tick == 0
+    session.advance(960)
+    assert session.position_origin_tick == 960
+    assert session.phase_offset_tick(0) == 800
+    session.advance(1119)
+    assert session.position_origin_tick == 960
+    session.advance(1120)
+    assert session.position_origin_tick == 1120
+    session.close()
+
+
+def test_reset_resumes_deferred_copy_at_its_new_phase():
+    session, sinks = make_session((960, 960, 960, 960))
+    session.tape(0).insert(IntervalInsert(0, 480, 60, 90, 1))
+    session.toggle_transport()
+    session.advance(100)
+    session.copy_loop(0, 1)
+    session.set_phase_offset(1, 0)
+    session.reset(200)
+    assert session.schedulers[1].running
+    assert _note_ons(sinks[1]) == [60]
+    session.advance(960)
+    session.close()
+
+
+def test_automatic_reset_before_deferred_copy_resume():
+    session, sinks = make_session((960, 960, 960, 960))
+    session.tape(0).insert(IntervalInsert(0, 480, 60, 90, 1))
+    session.toggle_transport()
+    session.advance(100)
+    session.copy_loop(0, 1)
+    session.configure_reset(ResetMode.BEAT, interval_ticks=200)
+    session.advance(960)
+    assert session.schedulers[1].running
+    assert _note_ons(sinks[1]) == [60] * 4
+    session.close()
+
+
+def test_recording_loop_start_uses_playhead_after_stored_phase_change():
+    session, _ = make_session((960, 960, 960, 960))
+    session.set_phase_offset(1, 300)
+    session.toggle_transport()
+    session.advance(100)
+    session.configure_recording_sync(
+        start_mode=RecordingStartMode.NEXT_REFERENCE_LOOP_START,
+        reference_channel=1,
+    )
+    session.set_recording_armed(True)
+    session.advance(959)
+    assert session.recording_state is RecordingState.WAITING_START
+    session.advance(960)
+    assert session.recording_state is RecordingState.RECORDING
     session.close()
 
 

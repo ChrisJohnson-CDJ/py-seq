@@ -280,7 +280,7 @@ class CommandCompletion:
                 if len(context) == 1:
                     keywords = {
                         "midi": MIDI_CONFIG_TARGETS,
-                        "reset": RESET_MODES,
+                        "reset": (*RESET_MODES, "hard"),
                         "start": RECORDING_START_MODES,
                         "stop": RECORDING_STOP_MODES,
                         "transport": MIDI_OUTPUT_MODES,
@@ -296,6 +296,8 @@ class CommandCompletion:
                 elif len(context) == 2 and command == "scale":
                     resolve_keyword(context[1].lower(), ("vertical",))
                     keywords = _VERTICAL_SCALE_MODES
+                elif len(context) == 2 and command in ("forward", "rewind", "position"):
+                    keywords = ("immediate",)
                 elif command == "stop" and len(context) in (2, 3):
                     mode = resolve_keyword(context[1].lower(), RECORDING_STOP_MODES)
                     count_valid = (
@@ -356,6 +358,13 @@ def parse_gui_command(
         )
 
     if command_word == "reset":
+        reset_parts = command_stripped.lower().split()
+        if len(reset_parts) == 1:
+            return ParsedGuiCommand(GuiIntentKind.RESET)
+        if len(reset_parts) == 2 and resolve_keyword(
+            reset_parts[1], (*RESET_MODES, "hard")
+        ) == "hard":
+            return ParsedGuiCommand(GuiIntentKind.RESET, value=True)
         return ParsedGuiCommand(
             GuiIntentKind.RESET_CONFIG,
             value=parse_reset_command(command),

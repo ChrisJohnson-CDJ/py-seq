@@ -19,7 +19,7 @@ GUI redraws do not control transport or recording.
 | Delete | Clear the selected channel's tape and immediately stop any sounding playback note |
 | D | Toggle loop-length display between beats and seconds |
 | M | Toggle mute for the selected channel; any sounding note is stopped immediately, while recording and playback continue silently |
-| R | Reset the global beat origin, grid, and all loop phases to zero, except phase-locked channels, which keep their loop-relative playhead |
+| R | Reset the global beat origin and unlocked playheads to their stored phase origins |
 | P | Toggle phase lock for the selected channel; locked channels keep their playhead across resets |
 | `+` / `-` (including keypad) | Arm positive or negative MIDI transposition for the selected channel (see [Transposition](#transposition)) |
 | Esc | Open command entry; clear a command or exit on an empty prompt; cancel a pending transposition |
@@ -112,9 +112,9 @@ numbers, or MIDI device names.
 | `extend [=]duration [start\|end]` | Add empty tape at the selected edge |
 | `trim [=](duration\|Nn\|Ng) [start\|end] [retain\|discard]` | Shorten the selected loop or retain a material count |
 | `copy {1-4}` | Copy another channel's loop, phase and transpose to the selected channel |
-| `forward duration\|Nn\|Ng\|Nr` | Advance the selected channel's phase |
-| `rewind duration\|Nn\|Ng\|Nr` | Move the selected channel's phase backward |
-| `position duration\|Nn\|Ng\|Nr` | Set the selected channel's phase relative to the source origin |
+| `forward duration\|Nn\|Ng\|Nr [immediate]` | Advance the selected channel's phase origin |
+| `rewind duration\|Nn\|Ng\|Nr [immediate]` | Move the selected channel's phase origin backward |
+| `position duration\|Nn\|Ng\|Nr [immediate]` | Set the selected channel's phase origin relative to the source origin |
 | `bpm {value}` or `tempo {value}` | Set playback tempo in beats per minute |
 | `start immediate` | Begin recording as soon as armed |
 | `start beat` | Begin at the next eligible beat boundary from the current origin |
@@ -130,6 +130,8 @@ numbers, or MIDI device names.
 | `stop loop` | Stop at the next wrap of the reference channel |
 | `stop transport` | Automatically stop on an incoming MIDI Stop message |
 | `reference` | Use the selected channel as the reference for loop-synchronized start/stop |
+| `reset` | Reset unlocked playheads to their stored phase origins |
+| `reset hard` | Clear unlocked phase offsets and reset their playheads to source zero |
 | `reset off` | Disable automatic resets without changing position |
 | `reset beat [length]` | Reset at interval multiples from the current beat origin (default: 1 beat) |
 | `reset loop` | Reset at each future wrap of the reference channel |
@@ -493,11 +495,14 @@ the channel status. Crossing the loop boundary, including a complete rotation,
 shows a brief wrap warning. Phase remains a duration even when it was selected
 by material count, so later edits do not make it follow an onset. Source notes,
 gesture IDs, loop length, other channels and global timing are unchanged.
-Changes apply immediately while running or stopped, including when muted.
+By default, changes affect the stored origin only: playback and sounding notes
+continue uninterrupted, and the next reset uses the new origin. Add `immediate`
+to also move the playhead by the phase change and release sounding playback notes.
+This works while running or stopped, including when muted.
 
 Navigation is rejected for undefined loop lengths, unavailable material, or
-active or pending recording involving the channel. A global reset discards the
-offset unless the channel is phase-locked. Copy and session save/load preserve it.
+active or pending recording involving the channel. Normal resets, copy, and
+session save/load preserve the offset; `reset hard` clears unlocked offsets.
 
 ### Tempo
 
@@ -511,11 +516,13 @@ subject to this restriction.
 
 ### Resets
 
-The **R** key performs one immediate reset without changing the configured
-automatic reset mode. A reset commits active recording at the reset tick,
+The **R** key and `reset` perform one normal reset without changing the configured
+automatic reset mode. `reset hard` additionally clears stored phase offsets for
+unlocked channels. A reset commits active recording at the reset tick,
 cancels a waiting start (except as noted below), and rephases unlocked lanes to
-zero, releasing their playback notes. Phase-locked channels keep their
-loop-relative playhead and sounding playback notes. The reset preserves live MIDI
+their stored phase origins, releasing their playback notes. Phase-locked channels
+keep their offsets, loop-relative playhead and sounding playback notes, even on a
+hard reset. The reset preserves live MIDI
 input, tapes, tempo, and transport state. It also establishes the new global beat
 origin: the beat grid and beat-synchronized recording align to the reset,
 regardless of earlier loop or recording offsets.
@@ -530,7 +537,7 @@ reset immediately. A manual reset establishes a new beat origin and restarts
 this schedule from that origin.
 
 An automatic beat reset repeats after its configured interval from each reset.
-A loop reset waits for a complete reference-loop traversal after each reset.
+A loop reset follows the next actual reference-loop wrap after each reset.
 With `reset transport`, an incoming MIDI Start resets the lanes and beat origin
 as described above, even when playback is paused. If recording is armed with
 `start transport`, it begins at that same reset. Other waiting starts are
@@ -614,7 +621,7 @@ In fixed mode, pitches outside the scale are shown at its edges. This setting
 applies to the display only and is not saved between application sessions.
 
 Timeline beat grid lines follow the global beat origin used by `start beat` and
-`stop beat`. A reset places beat zero and unlocked channels' loop phase zero
+`stop beat`. A reset places beat zero and unlocked channels' stored phase origins
 under the playhead without changing recorded note offsets or loop lengths.
 Phase-locked channels retain their loop-relative playhead. Subsequent loop
 boundaries diverge according to each loop's length. An immediate start can still

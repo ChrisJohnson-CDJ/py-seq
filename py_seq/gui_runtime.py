@@ -949,7 +949,7 @@ class FourChannelGuiRuntime:
     def _apply_intent(self, intent: GuiIntent, tick: int) -> None:
         if intent.kind is GuiIntentKind.RESET:
             previous_reset_mode = self.session.reset_mode
-            self.session.reset(tick, on_reset=self._on_session_reset)
+            self.session.reset(tick, hard=intent.value is True, on_reset=self._on_session_reset)
             self._report_invalidated_loop_reset(previous_reset_mode)
             return
         self._advance_to(tick)
@@ -1174,7 +1174,7 @@ class FourChannelGuiRuntime:
                 raise TypeError("phase navigation requires text or a parsed command")
             channel = self._channel_index(intent.channel_id)
             offset, wrapped = _resolve_phase_navigation(self.session, channel, command)
-            self.session.set_phase_offset(channel, offset)
+            self.session.set_phase_offset(channel, offset, immediate=command.immediate)
             self._phase_wrap_request_id = intent.request_id if wrapped else None
             return
         if intent.kind is GuiIntentKind.COPY_LOOP:
@@ -1711,7 +1711,7 @@ class FourChannelGuiRuntime:
         if intent.kind is GuiIntentKind.BPM_CHANGE:
             return f"Tempo set to {self.session.bpm:g} BPM"
         if intent.kind is GuiIntentKind.RESET:
-            return "Musical position reset"
+            return "Musical position hard reset" if intent.value is True else "Musical position reset"
         if intent.kind is GuiIntentKind.RESET_CONFIG:
             if self.session.reset_mode is ResetMode.BEAT:
                 return (
@@ -1842,6 +1842,8 @@ class FourChannelGuiRuntime:
             GuiIntentKind.OVERWRITE,
         ) and not isinstance(intent.value, bool):
             raise TypeError(f"{intent.kind.name} requires a bool value")
+        if intent.kind is GuiIntentKind.RESET and intent.value is not None and not isinstance(intent.value, bool):
+            raise TypeError("RESET requires a bool or no value")
         if intent.kind is GuiIntentKind.RECORDING_SYNC and not isinstance(
             intent.value, (str, RecordingSyncCommand)
         ):

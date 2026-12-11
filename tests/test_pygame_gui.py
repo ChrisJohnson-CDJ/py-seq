@@ -232,6 +232,9 @@ def test_gui_command_parser_maps_text_to_typed_intents():
     assert reset.kind is GuiIntentKind.RESET_CONFIG
     assert isinstance(reset.value, ResetCommand)
     assert reset.value.interval_ticks == 2 * 960
+    assert parse_gui_command("reset", selected_channel_id=selected_channel).kind is GuiIntentKind.RESET
+    hard = parse_gui_command("reset hard", selected_channel_id=selected_channel)
+    assert hard.kind is GuiIntentKind.RESET and hard.value is True
 
     length = parse_gui_command("length 1+1/8", selected_channel_id=selected_channel)
     assert length.kind is GuiIntentKind.LOOP_LENGTH
@@ -262,6 +265,7 @@ def test_gui_command_parser_maps_text_to_typed_intents():
     assert phase.kind is GuiIntentKind.PHASE_NAVIGATE
     assert phase.channel_id == selected_channel
     assert phase.value == PhaseNavigationCommand("rewind", 1200, "duration")
+    assert parse_gui_command("rewind 1n imm", selected_channel_id=selected_channel).value == PhaseNavigationCommand("rewind", 1, "note", True)
     with pytest.raises(ValueError, match="1 to 4"):
         parse_gui_command("copy 5", selected_channel_id=selected_channel)
 
@@ -779,6 +783,11 @@ def test_phase_offset_display_uses_duration_notation():
     assert _format_phase_offset(480) == "1/8"
     assert _format_phase_offset(1200) == "1+1/16"
     assert _format_phase_offset(1) == "1/3840"
+
+
+def test_phase_and_hard_reset_keyword_completion():
+    assert CommandCompletion().complete("forward 1 im") == ("forward 1 immediate", None)
+    assert CommandCompletion().complete("reset h") == ("reset hard", None)
 
 
 def test_length_command_requires_a_positive_length_and_exact_syntax():

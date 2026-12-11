@@ -151,8 +151,9 @@ class TestSnapshotSessionState:
 
     def test_phase_round_trip_and_legacy_session(self, tmp_path: Path) -> None:
         source, _ = make_session()
-        source.shift_phase(0, 240)
+        source.set_phase_offset(0, 240)
         source.shift_phase(1, -120)
+        assert source.phase_origin_tick(0) == 0
         path = tmp_path / "phase.json"
         save_session(source, path)
 

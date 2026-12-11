@@ -128,6 +128,7 @@ class PhaseNavigationCommand:
     operation: Literal["forward", "rewind", "position"]
     quantity: int
     unit: Literal["duration", "note", "gesture", "rest"]
+    immediate: bool = False
 
     def __post_init__(self) -> None:
         if self.operation not in ("forward", "rewind", "position"):
@@ -136,6 +137,8 @@ class PhaseNavigationCommand:
             raise TypeError("phase navigation quantity must be an integer")
         if self.unit not in ("duration", "note", "gesture", "rest"):
             raise ValueError("invalid phase navigation unit")
+        if not isinstance(self.immediate, bool):
+            raise TypeError("immediate must be a bool")
         if self.quantity < 0 or (
             self.quantity == 0
             and (self.operation != "position" or self.unit != "duration")
@@ -290,8 +293,11 @@ def parse_phase_navigation_command(command: str) -> PhaseNavigationCommand:
     if not isinstance(command, str):
         raise TypeError("command must be a string")
     parts = command.strip().lower().split()
-    if len(parts) != 2:
-        raise ValueError("use 'forward|rewind|position duration|Nn|Ng|Nr'")
+    if len(parts) not in (2, 3):
+        raise ValueError("use 'forward|rewind|position duration|Nn|Ng|Nr [immediate]'")
+    immediate = len(parts) == 3
+    if immediate:
+        resolve_keyword(parts[2], ("immediate",))
     operation = resolve_keyword(parts[0], ("forward", "rewind", "position"))
     if operation not in ("forward", "rewind", "position"):
         raise ValueError("invalid phase navigation operation")
@@ -300,8 +306,8 @@ def parse_phase_navigation_command(command: str) -> PhaseNavigationCommand:
         units: dict[str, Literal["note", "gesture", "rest"]] = {
             "n": "note", "g": "gesture", "r": "rest"
         }
-        return PhaseNavigationCommand(operation, int(match.group("count")), units[match.group("unit")])
-    return PhaseNavigationCommand(operation, parse_musical_length(parts[1]), "duration")
+        return PhaseNavigationCommand(operation, int(match.group("count")), units[match.group("unit")], immediate)
+    return PhaseNavigationCommand(operation, parse_musical_length(parts[1]), "duration", immediate)
 
 
 def parse_copy_command(command: str) -> int:
