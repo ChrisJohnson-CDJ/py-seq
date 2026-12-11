@@ -111,8 +111,10 @@ numbers, or MIDI device names.
 | `length {beats\|m/n\|beats+m/n\|beats-m/n}` | Set the selected empty channel's loop length |
 | `extend [=]duration [start\|end]` | Add empty tape at the selected edge |
 | `trim [=](duration\|Nn\|Ng) [start\|end] [retain\|discard]` | Shorten the selected loop or retain a material count |
-| `copy {1-4}` | Overwrite the selected channel's loop with another channel's length, notes, phase origin, and transpose |
-| `phase +{duration}` or `phase -{duration}` | Advance or retard the selected channel's playback phase |
+| `copy {1-4}` | Copy another channel's loop, phase and transpose to the selected channel |
+| `forward duration\|Nn\|Ng\|Nr` | Advance the selected channel's phase |
+| `rewind duration\|Nn\|Ng\|Nr` | Move the selected channel's phase backward |
+| `position duration\|Nn\|Ng\|Nr` | Set the selected channel's phase relative to the source origin |
 | `bpm {value}` or `tempo {value}` | Set playback tempo in beats per minute |
 | `start immediate` | Begin recording as soon as armed |
 | `start beat` | Begin at the next eligible beat boundary from the current origin |
@@ -470,19 +472,32 @@ destination stays silent until the next note start in the copied timeline.
 
 ### Phase
 
-`phase +{duration}` advances the selected channel's playback phase, so its
-notes occur earlier. `phase -{duration}` retards it. Durations use the same
-notation as `length`, for example `phase +1`, `phase -2`, `phase +1/8`, or
-`phase -1+1/16`. A duration can also subtract a fraction, as in
-`phase +4-1/64`. Displacements are cumulative and may exceed the loop length,
-where they wrap. The change applies immediately whether transport is running or
-stopped, including muted channels. Recorded notes, loop lengths, other channels,
-and global timing are unchanged. A global reset discards phase displacements
-unless the channel is phase-locked.
+`forward` and `rewind` move the selected channel's stored phase offset
+relative to its current value; `position` sets it relative to the source
+origin. For example, `forward 2`, `rewind 1/8` and `position 0` advance two
+beats, retreat half a beat and restore the original phase. Rewind does not
+reverse playback. Durations use the same notation as `length`, including
+`forward 2-1/8` (2.5 beats).
 
-Phase is rejected when the channel has an undefined loop length or an active or
-pending recording. It is never rejected because of elapsed session time or
-stopped transport.
+Alternatively, append `n`, `g`, or `r` to a positive integer to navigate
+note, contiguous gesture, or rest onsets: `forward 2n`, `rewind 1g`,
+`position 1r`. Relative navigation counts strictly beyond the stored offset,
+not the moving playhead; from inside material, rewind counts its onset.
+Absolute material positions are one-based in source order. Notes and gestures
+that span the seam have one onset, as does a seam-spanning rest. A defined
+empty loop has one rest at zero; a fully occupied loop has none. Navigation
+counts cyclically, even for counts larger than the number of onsets.
+
+The resulting offset is normalized to the loop length and shown as `PHASE` in
+the channel status. Crossing the loop boundary, including a complete rotation,
+shows a brief wrap warning. Phase remains a duration even when it was selected
+by material count, so later edits do not make it follow an onset. Source notes,
+gesture IDs, loop length, other channels and global timing are unchanged.
+Changes apply immediately while running or stopped, including when muted.
+
+Navigation is rejected for undefined loop lengths, unavailable material, or
+active or pending recording involving the channel. A global reset discards the
+offset unless the channel is phase-locked. Copy and session save/load preserve it.
 
 ### Tempo
 

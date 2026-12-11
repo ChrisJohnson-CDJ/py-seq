@@ -7,6 +7,7 @@ py-seq supports saving and loading session state, allowing recorded MIDI loops t
 A session file contains:
 
 - **Loop lengths** (in ticks) for each of the four channels
+- **Normalized phase offsets** (in ticks) for each channel
 - **Recorded note data** for each loop:
   - Pitch (0–127)
   - Velocity (1–127)
@@ -18,7 +19,7 @@ A session file contains:
 
 ## What is NOT saved
 
-- Playback position (global tick or per-channel phase offset)
+- Playback position (global tick)
 - Transport state (running or stopped)
 - Recording state (armed, idle, or recording)
 - Pending recording operations
@@ -56,10 +57,10 @@ Replaces the current session with a saved session file. The session must have:
 
 After loading:
 
-- All loops have their saved content, lengths, and tempo
-- All loop phases are reset to zero
+- All loops have their saved content, lengths, phase offsets, and tempo
+- Each loop's source origin is anchored at the current tick
 - Transport remains stopped
-- Transport position is reset
+- The current transport position is not saved or restored
 
 If the load fails (e.g., file not found, incompatible format), the current session is not modified.
 
@@ -79,12 +80,13 @@ Session files are JSON with the following structure:
 
 ```json
 {
-  "version": 1,
+  "version": 3,
   "bpm": 120.0,
   "ticks_per_beat": 960,
   "channels": [
     {
       "length_ticks": 3840,
+      "phase_offset_ticks": 240,
       "notes": [
         {
           "start": 0,
@@ -100,8 +102,9 @@ Session files are JSON with the following structure:
 }
 ```
 
-The format is versioned to allow future evolution. Only version 2 is currently
-supported. Version 2 requires a `gesture_id` for every note.
+The format is versioned. Version 3 saves phase offsets; version 2 remains
+readable and defaults each offset to zero. Both require a `gesture_id` for
+every note.
 
 ## Usage from the GUI
 
@@ -126,9 +129,11 @@ Saving and loading a session preserves:
 
 Fractional-beat note positions are preserved exactly.
 
-### Phase reset behavior
+### Phase behavior
 
-When a session is loaded, all loops reset their phase origins to zero (the global playback tick at session load time). This intentionally discards any inter-loop phase relationships from the original session. The different loop lengths continue to produce evolving phase relationships during new playback.
+Loading restores each stored phase offset relative to the load tick. Global
+playback position is not restored. Older version 2 sessions load with zero
+offsets.
 
 ### Atomic writes
 

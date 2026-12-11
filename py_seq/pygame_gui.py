@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
+from fractions import Fraction
 from math import ceil, floor, isfinite
 from typing import Any, Literal, cast
 
@@ -39,7 +40,7 @@ from .recording_commands import (
     parse_extend_command,
     parse_length_command,
     parse_trim_command,
-    parse_phase_command,
+    parse_phase_navigation_command,
     parse_copy_command,
     parse_midi_output_command,
     parse_midi_config_command,
@@ -92,7 +93,9 @@ _GUI_COMMAND_KEYWORDS = (
     "length",
     "trim",
     "extend",
-    "phase",
+    "forward",
+    "rewind",
+    "position",
     "copy",
     "start",
     "stop",
@@ -375,11 +378,11 @@ def parse_gui_command(
             selected_channel_id,
             parse_extend_command(command),
         )
-    if command_word == "phase":
+    if command_word in ("forward", "rewind", "position"):
         return ParsedGuiCommand(
-            GuiIntentKind.PHASE_SHIFT,
+            GuiIntentKind.PHASE_NAVIGATE,
             selected_channel_id,
-            parse_phase_command(command),
+            parse_phase_navigation_command(command),
         )
     if command_word == "copy":
         return ParsedGuiCommand(
@@ -501,6 +504,13 @@ def _loop_label(position_beats: float, loop_beats: float) -> str:
     phase = (position_beats % loop_beats) if loop_beats else 0.0
     percentage = min(99, max(0, int(phase / loop_beats * 100)))
     return f"{_format_beat_position(phase)} ({percentage:3d}%)"
+
+def _format_phase_offset(ticks: int) -> str:
+    beats, remainder = divmod(ticks, TICKS_PER_BEAT)
+    if not remainder:
+        return str(beats)
+    fraction = Fraction(remainder, 4 * TICKS_PER_BEAT)
+    return f"{beats}+{fraction}" if beats else str(fraction)
 
 
 def _footer_lines(
@@ -1000,7 +1010,7 @@ def _draw_ui(
             f"{chr(ord('A') + index)} {channel.name}   {offset_display}   "
             f"MIDI CH {channel.midi_channel + 1:02d}   "
             f"BANK {channel.bank_msb:03d}  PRG {channel.program:03d}   "
-            f"LOOP {length_label}   {loop_label}"
+            f"LOOP {length_label}   PHASE {_format_phase_offset(channel.phase_offset_ticks)}   {loop_label}"
         )
         state_label = ""
         if selected and snapshot.recording_state == "WAITING_START":

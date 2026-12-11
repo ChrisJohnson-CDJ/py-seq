@@ -6,6 +6,7 @@ import logging
 import queue
 import threading
 import time
+from bisect import bisect_left, bisect_right
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
@@ -34,12 +35,13 @@ from .recording_commands import (
     ResetCommand,
     SessionCommand,
     TapeExtentCommand,
+    PhaseNavigationCommand,
     TransposeCommand,
     parse_bpm_command,
     parse_extend_command,
     parse_length_command,
     parse_trim_command,
-    parse_phase_command,
+    parse_phase_navigation_command,
     parse_copy_command,
     parse_midi_output_command,
     parse_midi_config_command,
@@ -69,6 +71,7 @@ GuiIntentValue = (
     | ResetCommand
     | SessionCommand
     | TapeExtentCommand
+    | PhaseNavigationCommand
     | TransposeCommand
     | None
 )
@@ -146,6 +149,7 @@ class GuiIntentKind(Enum):
     TRIM_TAPE = auto()
     EXTEND_TAPE = auto()
     PHASE_SHIFT = auto()
+    PHASE_NAVIGATE = auto()
     COPY_LOOP = auto()
     BPM_CHANGE = auto()
     OVERWRITE = auto()
@@ -224,6 +228,38 @@ class GuiChannelSnapshot:
     loop_definition_active: bool = False
     pending_transpose_direction: str | None = None
     phase_locked: bool = False
+    phase_offset_ticks: int = 0
+
+
+def _resolve_phase_navigation(
+    session: FourChannelSession, channel: int, command: PhaseNavigationCommand
+) -> tuple[int, bool]:
+    tape = session.tapes[channel]
+    length = tape.length_ticks
+    if not length:
+        raise RuntimeError("cannot rephase a channel with an undefined loop length")
+    current = session.phase_offset_tick(channel)
+    if command.unit == "duration":
+        if command.operation == "forward":
+            target = current + command.quantity
+        elif command.operation == "rewind":
+            target = current - command.quantity
+        else:
+            target = command.quantity
+        return target % length, target < 0 or target >= length
+
+    onsets = tape.material_onsets(command.unit)
+    if not onsets:
+        raise ValueError(f"loop has no {command.unit} onsets")
+    if command.operation == "position":
+        cycles, index = divmod(command.quantity - 1, len(onsets))
+        return onsets[index], cycles > 0
+    if command.operation == "forward":
+        index = bisect_right(onsets, current) + command.quantity - 1
+    else:
+        index = bisect_left(onsets, current) - command.quantity
+    cycles, index = divmod(index, len(onsets))
+    return onsets[index], cycles != 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -372,6 +408,7 @@ class FourChannelGuiRuntime:
         self._input_overflow_lock = threading.Lock()
         self._midi_input_overflow_count = 0
         self._notification_overflow_count = 0
+        self._phase_wrap_request_id: int | None = None
         self._request_id = 0
         self._last_processed_request_id = 0
         self._skipped_channels: set[int] = set()
@@ -828,6 +865,11 @@ class FourChannelGuiRuntime:
                                 request_id=intent.request_id,
                                 kind="command_applied",
                                 message=self._success_message(intent),
+                                severity=(
+                                    "warning"
+                                    if intent.request_id == self._phase_wrap_request_id
+                                    else "info"
+                                ),
                                 channel_id=intent.channel_id,
                                 tick=tick,
                             )
@@ -1121,6 +1163,19 @@ class FourChannelGuiRuntime:
                 self._channel_index(intent.channel_id),
                 displacement_ticks,
             )
+            return
+        if intent.kind is GuiIntentKind.PHASE_NAVIGATE:
+            command = (
+                parse_phase_navigation_command(intent.value)
+                if isinstance(intent.value, str)
+                else intent.value
+            )
+            if not isinstance(command, PhaseNavigationCommand):
+                raise TypeError("phase navigation requires text or a parsed command")
+            channel = self._channel_index(intent.channel_id)
+            offset, wrapped = _resolve_phase_navigation(self.session, channel, command)
+            self.session.set_phase_offset(channel, offset)
+            self._phase_wrap_request_id = intent.request_id if wrapped else None
             return
         if intent.kind is GuiIntentKind.COPY_LOOP:
             source_channel = intent.value
@@ -1529,6 +1584,7 @@ class FourChannelGuiRuntime:
             loop_definition_active=self.session.loop_definition_channel == index,
             pending_transpose_direction=pending_direction,
             phase_locked=self.session.phase_locked(index),
+            phase_offset_ticks=self.session.phase_offset_tick(index),
         )
 
     def _publish_snapshot(self, now_ns: int) -> None:
@@ -1703,6 +1759,10 @@ class FourChannelGuiRuntime:
                 raise RuntimeError("validated phase intent has no displacement")
             direction = "advanced" if displacement_ticks > 0 else "retarded"
             return f"Phase {direction} by {abs(displacement_ticks)} ticks"
+        if intent.kind is GuiIntentKind.PHASE_NAVIGATE:
+            channel = self._channel_index(intent.channel_id)
+            suffix = " (wrapped)" if self._phase_wrap_request_id == intent.request_id else ""
+            return f"Phase set to {self.session.phase_offset_tick(channel)} ticks{suffix}"
         if intent.kind is GuiIntentKind.OVERWRITE:
             return "Overwrite enabled" if intent.value else "Overwrite disabled"
         if intent.kind is GuiIntentKind.CLEAR_TAPE:
@@ -1772,6 +1832,7 @@ class FourChannelGuiRuntime:
             GuiIntentKind.TRIM_TAPE,
             GuiIntentKind.EXTEND_TAPE,
             GuiIntentKind.PHASE_SHIFT,
+            GuiIntentKind.PHASE_NAVIGATE,
             GuiIntentKind.COPY_LOOP,
         ) and intent.channel_id is None:
             raise ValueError(f"{intent.kind.name} requires a channel ID")
@@ -1855,6 +1916,10 @@ class FourChannelGuiRuntime:
             isinstance(intent.value, bool) or not isinstance(intent.value, int)
         ):
             raise TypeError("PHASE_SHIFT requires a signed tick count")
+        if intent.kind is GuiIntentKind.PHASE_NAVIGATE and not isinstance(
+            intent.value, (str, PhaseNavigationCommand)
+        ):
+            raise TypeError("PHASE_NAVIGATE requires text or a parsed command")
         if intent.kind is GuiIntentKind.COPY_LOOP and (
             isinstance(intent.value, bool)
             or not isinstance(intent.value, int)

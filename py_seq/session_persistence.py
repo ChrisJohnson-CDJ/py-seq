@@ -10,10 +10,10 @@ from pathlib import Path
 from typing import Any, cast
 
 from .four_channel_session import CHANNEL_COUNT, TICKS_PER_BEAT, FourChannelSession
-from tape import IntervalInsert, TapeEdit, VoiceInterval
+from tape import IntervalInsert
 
 
-_SESSION_FORMAT_VERSION = 2
+_SESSION_FORMAT_VERSION = 3
 
 
 def sessions_dir() -> Path:
@@ -67,6 +67,7 @@ class ChannelSnapshot:
 
     length_ticks: int
     notes: tuple[NoteSnapshot, ...]
+    phase_offset_ticks: int = 0
 
     def __post_init__(self) -> None:
         if not isinstance(self.length_ticks, int) or self.length_ticks < 0:
@@ -77,6 +78,17 @@ class ChannelSnapshot:
             raise ValueError("all notes must be NoteSnapshot objects")
         if self.length_ticks == 0 and self.notes:
             raise ValueError("a zero-length loop cannot contain notes")
+        if (
+            isinstance(self.phase_offset_ticks, bool)
+            or not isinstance(self.phase_offset_ticks, int)
+            or self.phase_offset_ticks < 0
+            or (
+                self.phase_offset_ticks >= self.length_ticks
+                if self.length_ticks
+                else self.phase_offset_ticks != 0
+            )
+        ):
+            raise ValueError("phase_offset_ticks must be normalized to the loop length")
 
 
 @dataclass(frozen=True)
@@ -137,6 +149,7 @@ def snapshot_session(session: FourChannelSession) -> SessionSnapshot:
             ChannelSnapshot(
                 length_ticks=snapshot.length_ticks,
                 notes=tuple(notes),
+                phase_offset_ticks=session.phase_offset_tick(channel_index),
             )
         )
 
@@ -245,6 +258,7 @@ def _serialize_snapshot(snapshot: SessionSnapshot) -> dict[str, Any]:
         "channels": [
             {
                 "length_ticks": channel.length_ticks,
+                "phase_offset_ticks": channel.phase_offset_ticks,
                 "notes": [
                     {
                         "start": note.start,
@@ -271,7 +285,7 @@ def _deserialize_snapshot(data: dict[str, Any]) -> SessionSnapshot:
         raise ValueError("session data must be a dictionary")
 
     version = data.get("version")
-    if not isinstance(version, int) or version != _SESSION_FORMAT_VERSION:
+    if not isinstance(version, int) or version not in (2, _SESSION_FORMAT_VERSION):
         raise ValueError(f"unsupported session format version: {version}")
 
     bpm = data.get("bpm")
@@ -298,6 +312,9 @@ def _deserialize_snapshot(data: dict[str, Any]) -> SessionSnapshot:
         notes_data = channel_data.get("notes")
         if not isinstance(notes_data, list):
             raise ValueError("channel notes must be a list")
+        phase_offset = 0 if version == 2 else channel_data.get("phase_offset_ticks")
+        if isinstance(phase_offset, bool) or not isinstance(phase_offset, int):
+            raise ValueError("channel phase_offset_ticks must be an integer")
 
         notes = []
         for note_data in notes_data:
@@ -317,6 +334,7 @@ def _deserialize_snapshot(data: dict[str, Any]) -> SessionSnapshot:
             ChannelSnapshot(
                 length_ticks=length_ticks,
                 notes=tuple(notes),
+                phase_offset_ticks=phase_offset,
             )
         )
 
@@ -342,7 +360,7 @@ def _apply_snapshot_to_session(
 ) -> None:
     """Apply a snapshot to a FourChannelSession, replacing its content.
 
-    The session is left with all phases at tick 0 and transport stopped.
+    The transport remains stopped; saved phase offsets are restored at this tick.
     """
     session.set_bpm(snapshot.bpm)
 
@@ -351,10 +369,9 @@ def _apply_snapshot_to_session(
         channel_snapshot = snapshot.channels[channel_index]
 
         tape.clear()
+        tape.set_empty_length_ticks(channel_snapshot.length_ticks)
 
         if channel_snapshot.length_ticks > 0:
-            tape.set_empty_length_ticks(channel_snapshot.length_ticks)
-
             for note in channel_snapshot.notes:
                 tape.insert(
                     IntervalInsert(
@@ -375,8 +392,8 @@ def _apply_snapshot_to_session(
     if max_gesture_id is not None:
         session.preprocessor.reserve_gesture_ids_through(max_gesture_id)
 
-    for scheduler in session.schedulers:
-        scheduler.reset_phase(0)
+    for channel_index, channel in enumerate(snapshot.channels):
+        session.restore_phase_offset(channel_index, channel.phase_offset_ticks)
 
 
 __all__ = [

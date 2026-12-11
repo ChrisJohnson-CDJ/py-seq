@@ -28,6 +28,7 @@ from py_seq.pygame_gui import (
     _draw_footer_configuration,
     _draw_ui,
     _format_beat_position,
+    _format_phase_offset,
     _footer_lines,
     _handle_notification,
     _loop_label,
@@ -59,7 +60,8 @@ from py_seq.recording_commands import (
     parse_length_command,
     parse_midi_output_command,
     parse_musical_length,
-    parse_phase_command,
+    parse_phase_navigation_command,
+    PhaseNavigationCommand,
     parse_recording_sync_command,
     parse_reset_command,
     parse_trim_command,
@@ -256,10 +258,10 @@ def test_gui_command_parser_maps_text_to_typed_intents():
     assert copy.channel_id == selected_channel
     assert copy.value == 2
 
-    phase = parse_gui_command("phase -1+1/16", selected_channel_id=selected_channel)
-    assert phase.kind is GuiIntentKind.PHASE_SHIFT
+    phase = parse_gui_command("rewind 1+1/16", selected_channel_id=selected_channel)
+    assert phase.kind is GuiIntentKind.PHASE_NAVIGATE
     assert phase.channel_id == selected_channel
-    assert phase.value == -1200
+    assert phase.value == PhaseNavigationCommand("rewind", 1200, "duration")
     with pytest.raises(ValueError, match="1 to 4"):
         parse_gui_command("copy 5", selected_channel_id=selected_channel)
 
@@ -284,11 +286,11 @@ def test_gui_command_rejects_removed_program_commands(command):
         parse_gui_command(command, selected_channel_id="channel-1")
 
 
-def test_phase_command_accepts_p_prefix():
-    command = parse_gui_command("p +1", selected_channel_id="channel-2")
-    assert command.kind is GuiIntentKind.PHASE_SHIFT
+def test_position_command_accepts_p_prefix():
+    command = parse_gui_command("p 1", selected_channel_id="channel-2")
+    assert command.kind is GuiIntentKind.PHASE_NAVIGATE
     assert command.channel_id == "channel-2"
-    assert command.value == 960
+    assert command.value == PhaseNavigationCommand("position", 960, "duration")
 
 
 @pytest.mark.parametrize("command", ["quit", " QUIT ", "Quit", "q", " Q "])
@@ -757,19 +759,26 @@ def test_musical_length_parser_rejects_malformed_or_unsupported_expressions(expr
         parse_musical_length(expression)
 
 
-def test_phase_command_parses_signed_durations_and_rejects_bad_syntax():
-    assert parse_phase_command("phase +1") == 960
-    assert parse_phase_command(" PH -2 ") == -1920
-    assert parse_phase_command("phase +1/8") == 480
-    assert parse_phase_command("phase -1+1/16") == -1200
-    assert parse_phase_command("phase +4-1/64") == 3900
-
+def test_phase_navigation_parser():
+    assert parse_phase_navigation_command("forward 1") == PhaseNavigationCommand("forward", 960, "duration")
+    assert parse_phase_navigation_command(" REW 1/8 ") == PhaseNavigationCommand("rewind", 480, "duration")
+    assert parse_phase_navigation_command("position 0") == PhaseNavigationCommand("position", 0, "duration")
+    assert parse_phase_navigation_command("forward 4-1/64") == PhaseNavigationCommand("forward", 3900, "duration")
+    assert parse_phase_navigation_command("position 3n") == PhaseNavigationCommand("position", 3, "note")
+    assert parse_phase_navigation_command("rewind 2g") == PhaseNavigationCommand("rewind", 2, "gesture")
+    assert parse_phase_navigation_command("forward 1r") == PhaseNavigationCommand("forward", 1, "rest")
     for command in (
-        "phase", "phase 1", "phase +0", "phase -0", "phase ++1",
-        "phase +1+1", "phase +1 2",
+        "phase +1", "forward", "forward 0", "rewind 0", "position 0n",
+        "forward +1", "rewind -1", "position 1 2", "forward 1+1",
     ):
         with pytest.raises(ValueError):
-            parse_phase_command(command)
+            parse_phase_navigation_command(command)
+
+def test_phase_offset_display_uses_duration_notation():
+    assert _format_phase_offset(0) == "0"
+    assert _format_phase_offset(480) == "1/8"
+    assert _format_phase_offset(1200) == "1+1/16"
+    assert _format_phase_offset(1) == "1/3840"
 
 
 def test_length_command_requires_a_positive_length_and_exact_syntax():
@@ -1729,7 +1738,7 @@ def test_zero_tempo_uses_beats_and_title_bar_displays_input_bpm(
         set(),
     )
 
-    assert any("LOOP 4 BEATS   --:-- ( --%)" in text for text in screen.texts)
+    assert any("LOOP 4 BEATS   PHASE 0" in text for text in screen.texts)
     assert expected_text in screen.texts
     assert "0 BPM" in screen.texts
     status_text = "MIDI IN --  OUT 0/4"

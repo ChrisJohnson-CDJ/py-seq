@@ -187,6 +187,7 @@ class FourChannelSession:
         self._last_processed_beat_boundary_tick: int | None = None
         self._muted_channels: set[int] = set()
         self._phase_locked = [False] * CHANNEL_COUNT
+        self._phase_offsets = [0] * CHANNEL_COUNT
         self._transpose_offsets = [0] * CHANNEL_COUNT
 
     @property
@@ -334,6 +335,11 @@ class FourChannelSession:
 
     def phase_origin_tick(self, channel: int) -> int:
         return self.schedulers[self._channel_index(channel)].phase_origin_tick
+
+    def phase_offset_tick(self, channel: int) -> int:
+        channel = self._channel_index(channel)
+        length = self.tapes[channel].length_ticks
+        return self._phase_offsets[channel] % length if length else 0
 
     def phase_locked(self, channel: int) -> bool:
         return self._phase_locked[self._channel_index(channel)]
@@ -545,6 +551,9 @@ class FourChannelSession:
                 before_reset=before_reset,
             )
         finally:
+            for index, locked in enumerate(self._phase_locked):
+                if not locked:
+                    self._phase_offsets[index] = 0
             self._schedule_next_reset(tick)
         if self.transport_running:
             self._mark_beat_boundaries_processed(tick)
@@ -1032,6 +1041,7 @@ class FourChannelSession:
         length = self.coordinator.trim_tape(
             channel, self.current_tick, trim_ticks, edge
         )
+        self._phase_offsets[channel] = self.phase_offset_tick(channel)
         if (
             self._reset_mode is ResetMode.LOOP
             and self._reference_channel == channel
@@ -1044,9 +1054,11 @@ class FourChannelSession:
         channel = self._channel_index(channel)
         extend_ticks = _validate_tick(extend_ticks)
         self._validate_loop_extent_change(channel, "extend")
-        return self.coordinator.extend_tape(
+        length = self.coordinator.extend_tape(
             channel, self.current_tick, extend_ticks, edge
         )
+        self._phase_offsets[channel] = self._phase_offsets[channel] % length if length else 0
+        return length
 
     def _cancel_pending_recording_for_cleared_reference(
         self, channel: int
@@ -1067,6 +1079,7 @@ class FourChannelSession:
             self.coordinator.suspend_playback(channel, self.current_tick)
         tape = self.tapes[channel]
         tape.truncate()
+        self._phase_offsets[channel] = 0
         self.coordinator.set_phase_origin(
             channel, self.current_tick, self.current_tick
         )
@@ -1090,6 +1103,45 @@ class FourChannelSession:
         tick = self.current_tick
         origin = self.phase_origin_tick(channel) - displacement_ticks
         self.coordinator.set_phase_origin(channel, tick, origin)
+        self._phase_offsets[channel] = (
+            self._phase_offsets[channel] + displacement_ticks
+        ) % self.tapes[channel].length_ticks
+
+    def set_phase_offset(self, channel: int, offset: int) -> None:
+        """Set a normalized source-relative offset while retaining playback state."""
+        channel = self._channel_index(channel)
+        if isinstance(offset, bool) or not isinstance(offset, int):
+            raise TypeError("phase offset must be an integer")
+        length = self.tapes[channel].length_ticks
+        if not length:
+            raise RuntimeError("cannot rephase a channel with an undefined loop length")
+        self._require_rephase_idle(channel)
+        offset %= length
+        old_offset = self.phase_offset_tick(channel)
+        origin = self.phase_origin_tick(channel) + old_offset - offset
+        self.coordinator.set_phase_origin(channel, self.current_tick, origin)
+        self._phase_offsets[channel] = offset
+        if channel in self._deferred_resumes:
+            delay = self._ticks_until_note_start(channel, self.current_tick - origin)
+            if delay:
+                self._deferred_resumes[channel] = self.current_tick + delay
+            else:
+                del self._deferred_resumes[channel]
+                self.coordinator.resume_playback(channel, self.current_tick)
+
+    def restore_phase_offset(self, channel: int, offset: int) -> None:
+        """Restore an offset with the current tick as the new source origin."""
+        channel = self._channel_index(channel)
+        if isinstance(offset, bool) or not isinstance(offset, int):
+            raise TypeError("phase offset must be an integer")
+        length = self.tapes[channel].length_ticks
+        if offset < 0 or (offset >= length if length else offset != 0):
+            raise ValueError("phase offset must be normalized to the loop length")
+        self._require_rephase_idle(channel)
+        self.coordinator.set_phase_origin(
+            channel, self.current_tick, self.current_tick - offset
+        )
+        self._phase_offsets[channel] = offset
 
     def _require_rephase_idle(self, channel: int) -> None:
         recorder = self.recorders[channel]
@@ -1150,6 +1202,7 @@ class FourChannelSession:
                 )
             )
         self.coordinator.set_phase_origin(destination, tick, origin)
+        self._phase_offsets[destination] = self.phase_offset_tick(source)
         self.set_transpose_offset(destination, self.transpose_offset(source))
 
         if self._reset_mode is ResetMode.LOOP:
@@ -1221,7 +1274,9 @@ class FourChannelSession:
             )
 
         phase_origin = self.phase_origin_tick(channel)
+        phase_offset = self.phase_offset_tick(channel)
         tape.set_empty_length_ticks(length_ticks)
+        self._phase_offsets[channel] = phase_offset % length_ticks
         self.coordinator.set_phase_origin(channel, self.current_tick, phase_origin)
 
     def change_program(self, program: int) -> None:
@@ -1371,6 +1426,7 @@ class FourChannelSession:
         if self.schedulers[channel].running:
             self.coordinator.suspend_playback(channel, tick)
         self.coordinator.set_phase_origin(channel, tick, tick)
+        self._phase_offsets[channel] = 0
         self._definition_channel = channel
         self._definition_start_tick = tick
 

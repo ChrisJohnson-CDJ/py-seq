@@ -2628,6 +2628,20 @@ def test_shift_phase_reconciles_running_note_without_retrigger():
     assert [m.note for m in sinks[0].messages[seen:] if m.type == "note_on"] == [60, 62]
     session.close()
 
+def test_phase_offset_reschedules_copy_deferred_playback():
+    session, sinks = make_session((960, 960, 960, 960))
+    session.tape(0).insert(IntervalInsert(0, 480, 60, 90, 1))
+    session.toggle_transport()
+    session.advance(100)
+    session.copy_loop(0, 1)
+    assert not session.schedulers[1].running
+    session.set_phase_offset(1, 200)
+    session.advance(759)
+    assert _note_ons(sinks[1]) == []
+    session.advance(760)
+    assert _note_ons(sinks[1]) == [60]
+    session.close()
+
 
 def test_shift_phase_rejects_undefined_loop_and_recording_channels():
     session, _ = make_session((0, 960, 960, 960))

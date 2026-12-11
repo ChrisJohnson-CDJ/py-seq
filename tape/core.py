@@ -211,6 +211,33 @@ class Tape:
             )
         )
 
+    def material_onsets(self, unit: str) -> tuple[int, ...]:
+        """Return cyclic note, contiguous gesture, or unoccupied-region onsets."""
+        if unit not in ("note", "gesture", "rest"):
+            raise ValueError("unit must be 'note', 'gesture', or 'rest'")
+        if self._length_ticks == 0:
+            raise ValueError("undefined loop has no material onsets")
+        intervals = self.intervals()
+        if unit == "note":
+            return tuple(item.start for item in intervals)
+        if unit == "gesture":
+            onsets = []
+            for item in intervals:
+                previous = self.at(item.start - 1)
+                if previous is None or previous.gesture_id != item.gesture_id:
+                    onsets.append(item.start)
+            # A gesture covering the entire loop has no preceding boundary.
+            if not onsets and intervals:
+                onsets.append(intervals[0].start)
+            return tuple(onsets)
+        if not intervals:
+            return (0,)
+        return tuple(sorted({
+            (item.start + item.duration) % self._length_ticks
+            for item in intervals
+            if self.at(item.start + item.duration) is None
+        }))
+
     def insert(self, interval: IntervalInsert) -> VoiceInterval:
         """Insert one interval and return the Tape-assigned stored value."""
         self._validate_insertion(interval)

@@ -19,6 +19,7 @@ _MUSICAL_LENGTH = re.compile(
     r"|(?P<whole>[0-9]+)"
 )
 _MATERIAL_COUNT = re.compile(r"(?P<count>[0-9]+)(?P<unit>[ng])")
+_PHASE_MATERIAL_COUNT = re.compile(r"(?P<count>[0-9]+)(?P<unit>[ngr])")
 _NUMERIC_ARGUMENT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\Z")
 
 MIDI_CONFIG_TARGETS = ("in", "out", "label")
@@ -121,6 +122,25 @@ class TapeExtentCommand:
             raise ValueError("rest_policy must be 'retain' or 'discard'")
         if self.operation == "extend" and self.rest_policy != "retain":
             raise ValueError("extend does not accept a rest policy")
+
+@dataclass(frozen=True)
+class PhaseNavigationCommand:
+    operation: Literal["forward", "rewind", "position"]
+    quantity: int
+    unit: Literal["duration", "note", "gesture", "rest"]
+
+    def __post_init__(self) -> None:
+        if self.operation not in ("forward", "rewind", "position"):
+            raise ValueError("invalid phase navigation operation")
+        if isinstance(self.quantity, bool) or not isinstance(self.quantity, int):
+            raise TypeError("phase navigation quantity must be an integer")
+        if self.unit not in ("duration", "note", "gesture", "rest"):
+            raise ValueError("invalid phase navigation unit")
+        if self.quantity < 0 or (
+            self.quantity == 0
+            and (self.operation != "position" or self.unit != "duration")
+        ):
+            raise ValueError("phase navigation amount must be greater than zero")
 
 
 def parse_midi_config_command(command: str) -> tuple[str, int | None, str]:
@@ -266,22 +286,22 @@ def parse_extend_command(command: str) -> TapeExtentCommand:
     return _parse_tape_extent_command(command, "extend")
 
 
-def parse_phase_command(command: str) -> int:
-    """Parse ``phase +{length}`` or ``phase -{length}`` into signed ticks."""
+def parse_phase_navigation_command(command: str) -> PhaseNavigationCommand:
     if not isinstance(command, str):
         raise TypeError("command must be a string")
     parts = command.strip().lower().split()
-    if parts:
-        parts[0] = resolve_keyword(parts[0], ("phase",))
-    if len(parts) != 2 or parts[1][:1] not in ("+", "-"):
-        raise ValueError(
-            "use 'phase +{beats|m/n|beats+m/n|beats-m/n}' "
-            "or 'phase -{beats|m/n|beats+m/n|beats-m/n}'"
-        )
-    displacement = parse_musical_length(parts[1][1:])
-    if displacement == 0:
-        raise ValueError("phase displacement must be greater than zero")
-    return -displacement if parts[1][0] == "-" else displacement
+    if len(parts) != 2:
+        raise ValueError("use 'forward|rewind|position duration|Nn|Ng|Nr'")
+    operation = resolve_keyword(parts[0], ("forward", "rewind", "position"))
+    if operation not in ("forward", "rewind", "position"):
+        raise ValueError("invalid phase navigation operation")
+    match = _PHASE_MATERIAL_COUNT.fullmatch(parts[1])
+    if match:
+        units: dict[str, Literal["note", "gesture", "rest"]] = {
+            "n": "note", "g": "gesture", "r": "rest"
+        }
+        return PhaseNavigationCommand(operation, int(match.group("count")), units[match.group("unit")])
+    return PhaseNavigationCommand(operation, parse_musical_length(parts[1]), "duration")
 
 
 def parse_copy_command(command: str) -> int:
@@ -567,7 +587,7 @@ __all__ = [
     "parse_length_command",
     "parse_trim_command",
     "parse_extend_command",
-    "parse_phase_command",
+    "parse_phase_navigation_command",
     "parse_copy_command",
     "parse_midi_output_command",
     "parse_musical_length",

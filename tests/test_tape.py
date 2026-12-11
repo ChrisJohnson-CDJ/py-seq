@@ -53,6 +53,24 @@ def test_tape_and_interval_validation():
     with pytest.raises(FrozenInstanceError):
         setattr(IntervalInsert(0, 1, 60, 90, 1), "start", 2)
 
+def test_material_onsets_merge_cyclic_gestures_and_rests():
+    tape = Tape(100)
+    assert tape.material_onsets("rest") == (0,)
+    assert tape.material_onsets("note") == ()
+    insert(tape, 80, 30, gesture_id=1)
+    insert(tape, 10, 10, gesture_id=1)
+    insert(tape, 40, 10, gesture_id=2)
+    assert tape.material_onsets("note") == (10, 40, 80)
+    assert tape.material_onsets("gesture") == (40, 80)
+    assert tape.material_onsets("rest") == (20, 50)
+
+    tape = Tape(100)
+    insert(tape, 20, 30, gesture_id=1)
+    assert tape.material_onsets("rest") == (50,)
+    insert(tape, 50, 70, gesture_id=1)
+    assert tape.material_onsets("gesture") == (20,)
+    assert tape.material_onsets("rest") == ()
+
 
 @pytest.mark.parametrize(
     ("field", "value", "error"),

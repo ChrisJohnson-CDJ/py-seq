@@ -82,6 +82,8 @@ def test_coalesce_between_two_fragments_keeps_the_leading_gesture_id():
         (200, 250, 5),
         (450, 150, 5),
     ]
+    assert tape.material_onsets("gesture") == (100,)
+    assert tape.material_onsets("note") == (100, 200, 450)
 
 
 def test_coalesce_crossing_beginning_works_across_loop_boundary():
@@ -94,6 +96,7 @@ def test_coalesce_crossing_beginning_works_across_loop_boundary():
         (2, 3, 9),
         (9, 3, 9),
     ]
+    assert tape.material_onsets("gesture") == (9,)
 
 
 def test_coalesce_leaves_unaffected_spans_with_the_reassigned_id_unchanged():

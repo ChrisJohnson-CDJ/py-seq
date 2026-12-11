@@ -2,6 +2,7 @@
 
 import tempfile
 from pathlib import Path
+import json
 
 import pytest
 
@@ -137,7 +138,7 @@ class TestSnapshotSessionState:
         session, _ = make_session()
         snapshot = snapshot_session(session)
 
-        assert snapshot.version == 2
+        assert snapshot.version == 3
         assert snapshot.bpm == 120.0
         assert snapshot.ticks_per_beat == TICKS_PER_BEAT
         assert len(snapshot.channels) == 4
@@ -147,6 +148,34 @@ class TestSnapshotSessionState:
             assert channel.notes == ()
 
         session.close()
+
+    def test_phase_round_trip_and_legacy_session(self, tmp_path: Path) -> None:
+        source, _ = make_session()
+        source.shift_phase(0, 240)
+        source.shift_phase(1, -120)
+        path = tmp_path / "phase.json"
+        save_session(source, path)
+
+        target, _ = make_session()
+        target.advance(1500)
+        load_session(target, path)
+        assert [target.phase_offset_tick(i) for i in range(4)] == [240, 1800, 0, 0]
+        assert target.phase_origin_tick(0) == 1260
+        assert target.recorder(0).phase_origin_tick == 1260
+        target.copy_loop(0, 2)
+        assert target.phase_offset_tick(2) == 240
+        target.set_phase_offset(2, 0)
+        assert target.phase_offset_tick(0) == 240
+
+        data = json.loads(path.read_text())
+        data["version"] = 2
+        for channel in data["channels"]:
+            del channel["phase_offset_ticks"]
+        path.write_text(json.dumps(data))
+        load_session(target, path)
+        assert [target.phase_offset_tick(i) for i in range(4)] == [0, 0, 0, 0]
+        source.close()
+        target.close()
 
     def test_snapshot_session_with_notes(self) -> None:
         session, _ = make_session()

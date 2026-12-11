@@ -91,6 +91,126 @@ def test_runtime_applies_parsed_gui_command_without_reparsing(monkeypatch):
     assert runtime._success_message(intent) == "MIDI clock on"
     runtime.close()
 
+def test_phase_navigation_mixes_durations_and_cyclic_material_onsets():
+    session, _ = make_session()
+    tape = session.tape(0)
+    tape.insert(IntervalInsert(3000, 1000, 60, 90, 1))
+    tape.insert(IntervalInsert(160, 240, 62, 90, 1))
+    tape.insert(IntervalInsert(800, 200, 64, 90, 2))
+    tape.insert(IntervalInsert(1200, 200, 65, 90, 2))
+    before = tape.snapshot()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+
+    def navigate(text, expected, wrapped=False):
+        parsed = parse_gui_command(text, selected_channel_id="channel-1")
+        intent = GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value)
+        runtime._apply_intent(intent, 0)
+        assert session.phase_offset_tick(0) == expected
+        assert ("wrapped" in runtime._success_message(intent)) == wrapped
+
+    navigate("position 2n", 800)
+    navigate("rewind 1n", 160)
+    navigate("forward 1g", 800)
+    navigate("forward 1n", 1200)
+    navigate("rewind 1g", 800)
+    navigate("position 1g", 800)
+    navigate("position 2g", 1200)
+    navigate("position 3g", 3000)
+    navigate("position 4g", 800, True)
+    navigate("position 1r", 400)
+    navigate("forward 1r", 1000)
+    navigate("rewind 1r", 400)
+    navigate("rewind 1r", 1400, True)
+    navigate("position 1", 960)
+    navigate("rewind 1n", 800)
+    navigate("forward 4n", 800, True)
+    navigate("forward 8", 800, True)
+    navigate("position 0", 0)
+    assert tape.snapshot() == before
+    navigate("position 2n", 800)
+    tape.clear()
+    tape.insert(IntervalInsert(2000, 100, 67, 80, 3))
+    assert session.phase_offset_tick(0) == 800
+    navigate("forward 1n", 2000)
+    runtime.close()
+
+
+def test_phase_navigation_wrap_notifications_and_rejections():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.start()
+    try:
+        for text, expected, severity in (
+            ("position 3", 2880, "info"),
+            ("forward 1", 0, "warning"),
+            ("rewind 1", 2880, "warning"),
+            ("forward 8", 2880, "warning"),
+            ("position 10", 1920, "warning"),
+            ("position 0", 0, "info"),
+            ("forward 1r", 0, "warning"),
+        ):
+            parsed = parse_gui_command(text, selected_channel_id="channel-1")
+            runtime.submit(parsed.kind, channel_id=parsed.channel_id, value=parsed.value)
+            notification = wait_for_notification(runtime, "command_applied")
+            assert notification.severity == severity
+            assert ("wrapped" in notification.message) == (severity == "warning")
+            assert session.phase_offset_tick(0) == expected
+
+        for text in ("forward 1n", "rewind 1g"):
+            parsed = parse_gui_command(text, selected_channel_id="channel-1")
+            runtime.submit(parsed.kind, channel_id=parsed.channel_id, value=parsed.value)
+            assert wait_for_notification(runtime, "command_rejected").severity == "error"
+            assert session.phase_offset_tick(0) == 0
+    finally:
+        runtime.close()
+
+
+def test_phase_navigation_uses_offset_not_playhead_and_respects_recording():
+    session, _ = make_session()
+    session.tape(0).insert(IntervalInsert(500, 300, 60, 90, 1))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    session.toggle_transport()
+    session.advance(2000)
+    intent = GuiIntent(1, 0, GuiIntentKind.PHASE_NAVIGATE, "channel-1", "forward 1n")
+    runtime._apply_intent(intent, 2000)
+    assert session.phase_offset_tick(0) == 500
+    session.set_recording_armed(True)
+    with pytest.raises(RuntimeError, match="recording"):
+        runtime._apply_intent(intent, 2000)
+    assert session.phase_offset_tick(0) == 500
+    runtime.close()
+
+def test_phase_navigation_resets_and_rejects_full_or_undefined_loops():
+    session, _ = make_session()
+    session.tape(0).insert(IntervalInsert(0, 3840, 60, 90, 1))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    session.set_phase_offset(0, 240)
+    with pytest.raises(ValueError, match="rest"):
+        runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.PHASE_NAVIGATE, "channel-1", "position 1r"), 0)
+    assert session.phase_offset_tick(0) == 240
+    session.set_phase_locked(0, True)
+    session.set_phase_offset(1, 600)
+    session.reset(0)
+    assert session.phase_offset_tick(0) == 240
+    assert session.phase_offset_tick(1) == 0
+    session.set_phase_locked(0, False)
+    session.reset(0)
+    assert session.phase_offset_tick(0) == 0
+    session.trim_loop(1, 4800)
+    with pytest.raises(RuntimeError, match="undefined"):
+        runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.PHASE_NAVIGATE, "channel-2", "forward 1"), 0)
+    assert session.phase_offset_tick(1) == 0
+    runtime.close()
+
+def test_phase_offset_stays_normalized_after_empty_loop_resizing():
+    session, _ = make_session()
+    session.set_phase_offset(0, 3000)
+    session.set_loop_length(0, 1920)
+    assert session.phase_offset_tick(0) == 1080
+    session.set_loop_length(0, 3840)
+    assert session.phase_offset_tick(0) == 1080
+    session.close()
+
 
 def test_reference_without_number_uses_selected_channel_and_rejects_stale_selection():
     session, _ = make_session()
