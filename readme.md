@@ -1,94 +1,81 @@
 # py-seq
 
-A four-channel MIDI looper with independent loops and a Pygame interface.
+A four-channel MIDI looper for capturing phrases, reshaping them, and letting
+independent loops move against one another. Each channel has a monophonic
+circular tape; all four share a transport while keeping their own loop lengths
+and phases.
 
-<img width="1025" height="630" alt="screenshot" src="./docs/assets/screenshot.jpg" />
+Overdub, overwrite, and pitch replacement develop recorded material; note or
+gesture erasure and time-relative punching make silence performable. Copying,
+trimming, transposition, phase navigation, and resets provide further ways to
+vary a phrase. The Pygame interface displays the loops without driving their
+playback clock.
 
-## Current behavior
+<img width="1025" height="630" alt="Four Py-SEQ loop channels" src="./docs/assets/screenshot.jpg" />
 
-- Shared monotonic transport with independent four-channel loop lengths/phases
-- MIDI input and loop playback through selected output routes
-- Display-only MIDI input BPM, averaged from incoming clock ticks
-- Immediate, beat-, reference-loop-, gesture-, and MIDI transport-synchronized recording
-- Overdub and overwrite recording, with loop state held in memory
-- Optional Pygame interface; host timing is independent of GUI redraws
+## Documentation
 
-The global position is displayed as zero-based beats with a rounded 1/64-beat
-fraction. This display does not reduce internal tick precision.
+Start with the [quickstart](docs/quickstart.md), then explore:
 
-## Fresh installation
+- [Concepts](docs/concepts.md) — tapes, gestures, playheads, and origins.
+- [Recording](docs/recording.md) — lifecycle, synchronization, modes, and erasure.
+- [Loop operations](docs/loop_operations.md) — length, edits, copying, and pitch.
+- [Timing](docs/timing.md) — notation, phase, tempo, and resets.
+- [Musical workflows](docs/musical_workflows.md) — ways to combine operations.
+- [Pygame interface](docs/pygame_gui.md) and [command reference](docs/commands.md).
+- [MIDI](docs/midi.md) — routing, configuration, transport, and clock.
 
-Python 3.12 is required (`.python-version` pins 3.12.3). Create a project virtual environment, then install the project in editable mode. This installs the application dependencies Mido and python-rtmidi; testing and development tools are optional.
+For developers: [playback](docs/playback.md), the
+[recording pipeline](docs/recording_pipeline_api.md), and the
+[session persistence API](docs/session_persistence.md). The latter is not
+currently exposed through the Pygame command prompt.
 
-### Windows PowerShell
+## Development
 
-From the project directory:
-
-```powershell
-py -3.12 --version
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -e .
-```
-
-If PowerShell blocks virtual-environment activation, allow activation for the
-current user or invoke `.venv\Scripts\python.exe` directly for the pip and run
-commands.
-
-### Linux
-
-Use an installed Python 3.12 interpreter. On Debian/Ubuntu, the `venv` package may need to be installed for that Python version first.
+Tests use fake clocks and MIDI ports, so no MIDI hardware is needed. Some
+worker and GUI integration tests use bounded real-time waits or polling. In
+the project virtual environment, install the GUI and development extras:
 
 ```bash
-python3.12 --version
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e .
+python -m pip install -e ".[gui,dev]"
+python -m pyright --pythonpath .venv/bin/python
+python -m pytest -q
 ```
 
-If `python-rtmidi` cannot install a compatible wheel and pip attempts a source build, install a C/C++ compiler and the system ALSA development headers first. For Debian/Ubuntu these are commonly provided by `build-essential` and `libasound2-dev`; package names vary by distribution. MIDI hardware is not needed to install the project or run its tests.
+On Windows, use `.venv\Scripts\python.exe` in the Pyright command. Pyright
+uses Node.js; install it locally or allow the Python wrapper to provision it.
 
-After installation on either OS, verify the application setup with:
+The session owns transport and note handling; the GUI is a presentation and
+control adapter. The playback and recording developer guides linked above
+describe the corresponding module boundaries.
 
-```text
-python -m py_seq.pygame_gui --help
-```
+### Documentation assets
 
-## Run with MIDI devices
-
-### Pygame GUI
-
-Install the optional GUI dependency with the project, then start the GUI with
-the same four-channel MIDI routing and loop-length options:
+From the repository root, install the optional documentation dependencies and
+regenerate the proof-of-concept illustrations and screenshots:
 
 ```bash
-python -m pip install -e ".[gui]"
-python -m py_seq.pygame_gui --list-midi
-python -m py_seq.pygame_gui \
-  --midi-in 0 \
-  --midi-out 1 0 0 CASIO \
-  --midi-out 2 0 1 CASIO \
-  --midi-out 3 1 0 DRUMS \
-  --midi-out 4 1 1 BASS \
-  --length 16 16 8 32 \
-  --bpm 120 \
-  --fps 15
+python -m pip install -e ".[docs]"
+python -m tools.generate_doc_assets
 ```
 
-All of these options are optional. Running `python -m py_seq.pygame_gui` with
-no arguments starts the GUI with unassigned MIDI routes, empty loops, and 10 BPM.
-MIDI settings saved from earlier sessions are restored, and loop lengths, tempo,
-and MIDI routing can also be set from command mode in the GUI.
+The script uses fixed-tick sessions and in-memory MIDI sinks; it needs no MIDI
+hardware or desktop. The shared scenarios are also exercised by tests without
+generating assets. Concept diagrams remain Mermaid in the guides. SVG metadata
+and IDs are stabilized, but exact output across platforms is not guaranteed:
+Pygame's system font lookup and rendering libraries can differ. The screenshot
+generator uses the current private GUI draw and snapshot helpers, so changes
+to those helpers may require updating it. The proof-of-concept tape plot does
+not yet render notes crossing the circular seam.
 
-The GUI defaults to 15 FPS. Its host worker advances playback independently of
-redraws; MIDI timing does not use GUI-interpolated position. GUI quit requests
-orderly looper shutdown, MIDI panic/release, and port cleanup. See
-[docs/playback.md](docs/playback.md) for playback and transport behavior,
-[docs/recording_pipeline_api.md](docs/recording_pipeline_api.md) for the
-recording modules, and [docs/pygame_gui.md](docs/pygame_gui.md) for controls
-and commands.
+## License
+
+Copyright (C) 2026 Christopher Johnson
+
+Source code: https://github.com/ChrisJohnson-CDJ/py-seq
+
+Py-SEQ is licensed under the GNU General Public License v3.0. See
+[LICENSE](LICENSE) for the full text.
 
 ## Testing
 

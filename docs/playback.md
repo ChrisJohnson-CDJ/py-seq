@@ -42,6 +42,9 @@ onsets; entering an already-active interval does not start a note. A new
 playback onset releases any previous note before retriggering. Live input takes
 priority on the focused channel. When live input ends, playback does not
 resume in the middle of an interval; it waits for a later onset.
+Subtractive modes use silent control input instead of live audition. Punch-out
+is a specific exception to the usual mid-interval rule: a surviving suffix can
+sound immediately. See [subtractive recording](recording.md#subtractive-recording).
 
 [`midi_output/core.py`](../midi_output/core.py) maps note actions to Mido
 messages on a configured MIDI channel. `CollectingMidiSink` supports tests

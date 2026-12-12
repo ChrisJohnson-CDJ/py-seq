@@ -27,6 +27,10 @@ dev = [
   "pyright==1.1.407",
   "pytest>=8.0.0",
 ]
+docs = [
+  "matplotlib==3.10.8",
+  "pygame==2.6.1",
+]
 
 [project.scripts]
 py-seq-gui = "py_seq.pygame_gui:main"

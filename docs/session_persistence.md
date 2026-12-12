@@ -1,6 +1,8 @@
-# Session Persistence
+# Session persistence API
 
-py-seq supports saving and loading session state, allowing recorded MIDI loops to persist between application restarts.
+The Python API can save and load session state. The Pygame interface does not
+currently expose a Session menu or `session save` / `session load` commands.
+These operations are available to callers embedding the session or host API.
 
 ## What is saved
 
@@ -25,61 +27,49 @@ A session file contains:
 - Pending recording operations
 - MIDI device configuration (managed separately)
 - Per-channel MIDI program or bank settings
+- Transposition, mute, recording mode, and synchronization settings
 - Articulator/voice state
 - An in-progress tempo transition (only its current stepped BPM is saved)
 
-## Commands
+## Python API
 
-### Save a session
+Use an existing `FourChannelSession` and a `pathlib.Path`. For this example,
+stop transport and recording before loading. The helper `session_file_path`
+constructs a path in the standard session directory:
 
-```text
-session save {name}
+```python
+from py_seq.session_persistence import load_session, save_session, session_file_path
+
+path = session_file_path("my_session")
+save_session(session, path)
+load_session(session, path)
 ```
 
-Saves the current session with the given name. The session must have:
+`save_session` does not require the transport to be stopped or recording to be
+idle. It snapshots committed tape contents and the current BPM, not pending
+recording operations. A file is written atomically using a temporary file and
+rename. Save and load propagate errors to the caller.
 
-- Transport stopped
-- Recording inactive (not armed, not waiting to start, not recording)
-
-The file is written atomically to `~/.local/share/py-seq/sessions/{name}.json` (Linux) or the Windows equivalent under `%APPDATA%`.
-
-Errors (e.g., invalid session state, I/O failures) are reported but do not modify existing saved sessions.
-
-### Load a session
-
-```text
-session load {name}
-```
-
-Replaces the current session with a saved session file. The session must have:
-
-- Transport stopped
-- Recording inactive
-
-After loading:
-
-- All loops have their saved content, lengths, phase offsets, and tempo
-- Each loop's source origin is anchored at the current tick
-- Transport remains stopped
-- The current transport position is not saved or restored
-
-If the load fails (e.g., file not found, incompatible format), the current session is not modified.
+`load_session` replaces the current loops and tempo and requires stopped
+transport and recording state `IDLE`. Playback position is not restored; the
+saved phase offset is placed at the current tick. **A failed load is not
+guaranteed to leave the session unchanged.** For example, overlapping notes in
+an otherwise valid file can fail during insertion after tempo or tape contents
+have already been changed. Keep a separate backup before loading.
 
 ## Session storage location
 
-Sessions are stored in a user-specific directory:
-
-- **Linux**: `~/.local/share/py-seq/sessions/`
-- **Windows**: `%APPDATA%\py-seq\sessions\` (usually `C:\Users\{username}\AppData\Roaming\py-seq\sessions\`)
-- **macOS**: `~/Library/Application Support/py-seq/sessions/`
-
-Sessions use the directory defined by `XDG_DATA_HOME` on Linux if set.
+`sessions_dir()` uses `$XDG_DATA_HOME/py-seq/sessions` if `XDG_DATA_HOME` is
+absolute, otherwise `~/.local/share/py-seq/sessions`, on all platforms.
+`session_file_path(name)` adds `.json`; names cannot be empty, start with a
+dot, or contain `/` or `\`. The save and load functions also accept other
+explicit paths.
 
 ## Session file format
 
 Session files are JSON with the following structure:
 
-```json
+```jsonc
 {
   "version": 3,
   "bpm": 120.0,
@@ -107,15 +97,6 @@ The format is versioned. Version 3 saves phase offsets; version 2 remains
 readable and defaults each offset to zero. Both require a `gesture_id` for
 every note.
 
-## Usage from the GUI
-
-In the Pygame GUI, use the **Session** menu or type commands directly:
-
-- `session save my_session` — Save
-- `session load my_session` — Load
-
-A confirmation message indicates success or failure.
-
 ## Implementation details
 
 ### Round-trip fidelity
@@ -132,9 +113,9 @@ Fractional-beat note positions are preserved exactly.
 
 ### Phase behavior
 
-Loading restores each stored phase offset relative to the load tick. Global
-playback position is not restored. Older version 2 sessions load with zero
-offsets.
+Loading places each saved phase position at the load tick; source zero is
+correspondingly offset by the saved amount. Global playback position is not
+restored. Older version 2 sessions load with zero offsets.
 
 ### Atomic writes
 
@@ -142,13 +123,14 @@ Session files are written atomically using a temporary file and rename operation
 
 ### Compatibility
 
-Sessions saved with py-seq format version 2 require:
+Sessions saved with py-seq format version 2 or 3 require:
 
 - The same `ticks_per_beat` resolution (currently fixed at 960)
-- Compatible BPM range (1–300)
+- Compatible BPM range (greater than 0 and at most 300)
 - Valid MIDI note data (pitch 0–127, velocity 1–127)
 
-Loading a session with an incompatible version or invalid data reports an error and leaves the current session unchanged.
+An incompatible version or invalid data raises an error; see the partial-load
+warning above.
 
 ## Notes on musical content
 
@@ -160,7 +142,7 @@ Loading a session with an incompatible version or invalid data reports an error 
 
 ## Limitations
 
-- **Autosave** is not implemented; save manually or on exit.
+- **Autosave** is not implemented; callers must save explicitly.
 - **MIDI file import/export** is not supported; sessions use the native JSON format.
 - **Individual channel import/export** is not supported; sessions are all-or-nothing.
 - **Session metadata** (creation date, author, tags) is not stored.
