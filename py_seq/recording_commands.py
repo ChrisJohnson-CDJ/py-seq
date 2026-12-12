@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import math
 from dataclasses import dataclass
 from typing import Literal, NamedTuple
 
@@ -92,6 +93,28 @@ class MidiOutputCommand(NamedTuple):
 class SessionCommand(NamedTuple):
     operation: str
     name: str
+
+
+@dataclass(frozen=True)
+class BpmTransitionCommand:
+    target: float
+    seconds: float
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.target, bool)
+            or not isinstance(self.target, (int, float))
+            or not math.isfinite(self.target)
+            or not 1 <= self.target <= MAX_BPM
+        ):
+            raise ValueError(f"BPM must be between 1 and {MAX_BPM}")
+        if (
+            isinstance(self.seconds, bool)
+            or not isinstance(self.seconds, (int, float))
+            or not math.isfinite(self.seconds * 1_000_000_000)
+            or self.seconds < 1e-9
+        ):
+            raise ValueError("transition seconds must be a positive finite number of at least 1 nanosecond")
 
 
 @dataclass(frozen=True)
@@ -324,18 +347,23 @@ def parse_copy_command(command: str) -> int:
     return int(parts[1]) - 1
 
 
-def parse_bpm_command(command: str) -> float:
+def parse_bpm_command(command: str) -> float | BpmTransitionCommand:
     if not isinstance(command, str):
         raise TypeError("command must be a string")
     parts = command.strip().lower().split()
-    if len(parts) != 2:
-        raise ValueError("use 'bpm {value}' or 'tempo {value}'")
+    if len(parts) not in (2, 3):
+        raise ValueError("use 'bpm {value} [seconds]' or 'tempo {value} [seconds]'")
     resolve_keyword(parts[0], ("bpm", "tempo"))
     if not _NUMERIC_ARGUMENT.fullmatch(parts[1]):
         raise ValueError(f"BPM must be a number between 1 and {MAX_BPM}")
     bpm = float(parts[1])
     if not 1 <= bpm <= MAX_BPM:
         raise ValueError(f"BPM must be between 1 and {MAX_BPM}")
+    if len(parts) == 3:
+        if not _NUMERIC_ARGUMENT.fullmatch(parts[2]):
+            raise ValueError("transition seconds must be a positive finite number")
+        seconds = float(parts[2])
+        return BpmTransitionCommand(bpm, seconds)
     return bpm
 
 
@@ -589,6 +617,7 @@ def parse_transpose_command(command: str) -> TransposeCommand:
 
 
 __all__ = [
+    "BpmTransitionCommand",
     "parse_bpm_command",
     "parse_length_command",
     "parse_trim_command",

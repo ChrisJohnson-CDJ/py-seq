@@ -26,9 +26,11 @@ from .four_channel_session import (
     TICKS_PER_BEAT,
     FourChannelSession,
     MidiRoute,
+    RecordingState,
     ResetMode,
 )
 from .recording_commands import (
+    BpmTransitionCommand,
     MidiConfigCommand,
     MidiOutputCommand,
     RecordingSyncCommand,
@@ -73,6 +75,7 @@ GuiIntentValue = (
     | TapeExtentCommand
     | PhaseNavigationCommand
     | TransposeCommand
+    | BpmTransitionCommand
     | None
 )
 _MIDI_CLOCKS_PER_BEAT = 24
@@ -80,6 +83,16 @@ _MIDI_CLOCK_AVERAGING_BEATS = 4
 _MIDI_CLOCK_WINDOW_SIZE = _MIDI_CLOCK_AVERAGING_BEATS * _MIDI_CLOCKS_PER_BEAT + 1
 _MIDI_CLOCK_TIMEOUT_NS = 2_000_000_000
 _MIDI_CLOCK_STABILITY_TOLERANCE_PERCENT = 5
+
+
+@dataclass
+class _TempoTransition:
+    start_bpm: float
+    target_bpm: float
+    duration_ns: int
+    elapsed_ns: int
+    last_ns: int
+    paused: bool = False
 
 
 class _GuiLifecycle(Enum):
@@ -427,6 +440,7 @@ class FourChannelGuiRuntime:
         self._midi_clock_tempo = _MidiClockTempo()
         self._tick_origin = float(session.current_tick)
         self._tempo_bpm = session.bpm
+        self._tempo_transition: _TempoTransition | None = None
         output_routes: list[MidiMessageSink] = []
         seen_sinks: set[int] = set()
         for route in session.routes:
@@ -824,7 +838,8 @@ class FourChannelGuiRuntime:
                     self._midi_clock_tempo.observe(timestamp_ns)
                 try:
                     self.session.process_midi_message(
-                        message, tick, on_reset=self._on_session_reset
+                        message, tick, on_reset=self._on_session_reset,
+                        on_recording_change=self._on_recording_boundary,
                     )
                 except Exception as error:
                     self._record_tape_changes(tick, None)
@@ -875,6 +890,7 @@ class FourChannelGuiRuntime:
                             )
                         )
                 self._last_processed_request_id = intent.request_id
+            self._step_tempo_transition(timestamp_ns)
         clock_sent = (
             self._midi_realtime.process_due(
                 now_ns=cutoff_ns,
@@ -886,6 +902,7 @@ class FourChannelGuiRuntime:
         )
         if not self._stop_requested.is_set():
             self._advance_to(self._tick_at(cutoff_ns))
+            self._step_tempo_transition(cutoff_ns)
             if processed:
                 self._publish_snapshot(cutoff_ns)
         return cutoff_ns
@@ -949,7 +966,10 @@ class FourChannelGuiRuntime:
     def _apply_intent(self, intent: GuiIntent, tick: int) -> None:
         if intent.kind is GuiIntentKind.RESET:
             previous_reset_mode = self.session.reset_mode
-            self.session.reset(tick, hard=intent.value is True, on_reset=self._on_session_reset)
+            self.session.reset(
+                tick, hard=intent.value is True, on_reset=self._on_session_reset,
+                on_recording_change=self._on_recording_boundary,
+            )
             self._report_invalidated_loop_reset(previous_reset_mode)
             return
         self._advance_to(tick)
@@ -1044,13 +1064,23 @@ class FourChannelGuiRuntime:
             return
         if intent.kind is GuiIntentKind.BPM_CHANGE:
             if isinstance(intent.value, str):
-                bpm = parse_bpm_command(intent.value)
-            elif isinstance(intent.value, float):
-                bpm = intent.value
+                command = parse_bpm_command(intent.value)
+            elif isinstance(intent.value, (float, BpmTransitionCommand)):
+                command = intent.value
             else:
                 raise TypeError("BPM command must be text or a parsed value")
-            self.session.set_bpm(bpm)
-            self._update_tempo(intent.submitted_at_ns)
+            self._step_tempo_transition(intent.submitted_at_ns)
+            if isinstance(command, BpmTransitionCommand):
+                self.session.set_bpm(self.session.bpm)
+                self._tempo_transition = _TempoTransition(
+                    self.session.bpm, command.target,
+                    round(command.seconds * 1_000_000_000), 0,
+                    intent.submitted_at_ns,
+                )
+            else:
+                self.session.set_bpm(command)
+                self._tempo_transition = None
+                self._update_tempo(intent.submitted_at_ns)
             return
         if intent.kind is GuiIntentKind.RECORDING_ARM:
             self.session.set_recording_armed(bool(intent.value))
@@ -1223,6 +1253,8 @@ class FourChannelGuiRuntime:
             try:
                 file_path = session_file_path(command.name)
                 load_session(self.session, file_path)
+                self._tempo_transition = None
+                self._update_tempo(intent.submitted_at_ns)
                 self._notify(GuiNotification(
                     request_id=intent.request_id,
                     kind="session_loaded",
@@ -1357,7 +1389,10 @@ class FourChannelGuiRuntime:
     def _advance_to(self, tick: int) -> None:
         if tick > self.session.current_tick:
             previous_reset_mode = self.session.reset_mode
-            self.session.advance(tick, on_reset=self._on_session_reset)
+            self.session.advance(
+                tick, on_reset=self._on_session_reset,
+                on_recording_change=self._on_recording_boundary,
+            )
             self._report_invalidated_loop_reset(previous_reset_mode)
             self._record_tape_changes(tick, None)
 
@@ -1373,6 +1408,37 @@ class FourChannelGuiRuntime:
             )
         self._tempo_bpm = bpm
         self._midi_realtime.set_tempo(now_ns, bpm)
+
+    def _sync_tempo_transition(self, now_ns: int, state: RecordingState) -> None:
+        transition = self._tempo_transition
+        if transition is None:
+            return
+        now_ns = max(now_ns, transition.last_ns)
+        if not transition.paused:
+            transition.elapsed_ns = min(
+                transition.duration_ns,
+                transition.elapsed_ns + now_ns - transition.last_ns,
+            )
+        transition.last_ns = now_ns
+        if state in (RecordingState.RECORDING, RecordingState.WAITING_STOP):
+            transition.paused = True
+        elif state is RecordingState.IDLE:
+            transition.paused = False
+
+    def _on_recording_boundary(self, tick: int, state: RecordingState) -> None:
+        self._sync_tempo_transition(self._timestamp_at_tick(tick), state)
+
+    def _step_tempo_transition(self, now_ns: int) -> None:
+        self._sync_tempo_transition(now_ns, self.session.recording_state)
+        transition = self._tempo_transition
+        if transition is None or transition.paused:
+            return
+        fraction = transition.elapsed_ns / transition.duration_ns
+        bpm = transition.start_bpm + (transition.target_bpm - transition.start_bpm) * fraction
+        self.session.set_bpm(bpm)
+        self._update_tempo(now_ns)
+        if transition.elapsed_ns >= transition.duration_ns:
+            self._tempo_transition = None
 
     def _advance_before_realtime(self, deadline_ns: int) -> None:
         if not self.session.transport_running:
@@ -1709,6 +1775,10 @@ class FourChannelGuiRuntime:
         if intent.kind is GuiIntentKind.MIDI_CONFIG:
             return "MIDI configuration updated"
         if intent.kind is GuiIntentKind.BPM_CHANGE:
+            if self._tempo_transition is not None:
+                return (
+                    f"Tempo transitioning to {self._tempo_transition.target_bpm:g} BPM"
+                )
             return f"Tempo set to {self.session.bpm:g} BPM"
         if intent.kind is GuiIntentKind.RESET:
             return "Musical position hard reset" if intent.value is True else "Musical position reset"
@@ -1891,7 +1961,7 @@ class FourChannelGuiRuntime:
             else:
                 raise ValueError("MIDI_CONFIG target must be in, out, or label")
         if intent.kind is GuiIntentKind.BPM_CHANGE and not isinstance(
-            intent.value, (str, float)
+            intent.value, (str, float, BpmTransitionCommand)
         ):
             raise TypeError("BPM_CHANGE requires text or a parsed value")
         if intent.kind is GuiIntentKind.LOOP_LENGTH and not (

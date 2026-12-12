@@ -26,6 +26,7 @@ A session file contains:
 - MIDI device configuration (managed separately)
 - Per-channel MIDI program or bank settings
 - Articulator/voice state
+- An in-progress tempo transition (only its current stepped BPM is saved)
 
 ## Commands
 

@@ -50,6 +50,7 @@ from py_seq.four_channel_session import (
 )
 from py_seq.gui_runtime import GuiIntentKind, GuiNotification
 from py_seq.recording_commands import (
+    BpmTransitionCommand,
     MidiConfigCommand,
     MidiOutputCommand,
     RecordingSyncCommand,
@@ -558,9 +559,14 @@ def test_bpm_command_parser_accepts_aliases_and_rejects_invalid_values():
     assert parse_bpm_command(" BPM 120.5 ") == 120.5
     assert parse_bpm_command("te 1") == 1
     assert parse_bpm_command("b 300") == 300
+    transition = parse_bpm_command("tempo 140 2.5")
+    assert isinstance(transition, BpmTransitionCommand)
+    assert transition.target == 140
+    assert transition.seconds == 2.5
     for command in (
         "bpm", "bpm 0", "bpm -1", "bpm 300.001", "bpm 999.9",
-        "bpm nan", "bpm inf", "bpm 1e2", "bpm 120 60", "clock 120",
+        "bpm nan", "bpm inf", "bpm 1e2", "bpm 120 0", "bpm 120 -1",
+        "bpm 120 nan", "bpm 120 0.0000000001", "bpm 120 1 2", "clock 120",
     ):
         with pytest.raises(ValueError):
             parse_bpm_command(command)

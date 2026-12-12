@@ -1877,15 +1877,10 @@ def test_bpm_command_preserves_loops_and_changes_subsequent_playback_rate():
     )
     runtime.close()
 
-@pytest.mark.parametrize("state", ["running", "RECORDING", "WAITING_START", "WAITING_STOP"])
-def test_bpm_command_rejects_running_or_nonidle_recording(state):
+@pytest.mark.parametrize("state", ["RECORDING", "WAITING_STOP"])
+def test_bpm_command_rejects_active_recording(state):
     session, _ = make_session()
-    if state == "running":
-        session.toggle_transport()
-    elif state == "WAITING_START":
-        session.configure_recording_sync(start_mode=RecordingStartMode.NEXT_BEAT)
-        session.set_recording_armed(True)
-    elif state == "RECORDING":
+    if state == "RECORDING":
         session.set_recording_armed(True)
     else:
         session.configure_recording_sync(stop_mode=RecordingStopMode.NEXT_BEAT)
@@ -1894,9 +1889,8 @@ def test_bpm_command_rejects_running_or_nonidle_recording(state):
         session.advance(10)
         session.request_recording_stop()
         session.toggle_transport()
-    if state != "running":
-        assert session.recording_state.name == state
-        assert not session.transport_running
+    assert session.recording_state.name == state
+    assert not session.transport_running
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
     runtime._commands.put_nowait(
         GuiIntent(1, 0, GuiIntentKind.BPM_CHANGE, value="tempo 60")
@@ -1907,6 +1901,164 @@ def test_bpm_command_rejects_running_or_nonidle_recording(state):
     assert "Cannot change BPM" in notification.message
     assert runtime.get_snapshot().transport.tempo_bpm == 120
     assert session.bpm == 120
+    runtime.close()
+
+
+def test_bpm_change_while_running_preserves_notes_and_playhead():
+    now = [0]
+    session, sinks = make_session()
+    tape = session.tape(0)
+    tape.insert(IntervalInsert(0, 1440, 60, 90, 1))
+    before = tape.snapshot()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime._commands.put_nowait(GuiIntent(1, 0, GuiIntentKind.TRANSPORT, value=True))
+    runtime._commands.put_nowait(GuiIntent(2, 250_000_000, GuiIntentKind.BPM_CHANGE, value="bpm 60"))
+    now[0] = 750_000_000
+    runtime._process_pending()
+    assert session.current_tick == 960
+    assert session.bpm == 60
+    assert [(m.type, m.note) for m in sinks[0].messages if m.type in ("note_on", "note_off")] == [("note_on", 60)]
+    assert tape.snapshot() == before
+    now[0] = 1_250_000_000
+    runtime._process_pending()
+    assert [(m.type, m.note) for m in sinks[0].messages if m.type in ("note_on", "note_off")] == [("note_on", 60), ("note_off", 60)]
+    runtime.close()
+
+
+@pytest.mark.parametrize(("target", "midpoint"), [(180, 150), (60, 90)])
+@pytest.mark.parametrize("running", [False, True])
+def test_bpm_transition_steps_in_wall_time(target, midpoint, running):
+    now = [0]
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    if running:
+        runtime._commands.put_nowait(GuiIntent(1, 0, GuiIntentKind.TRANSPORT, value=True))
+    runtime._commands.put_nowait(GuiIntent(2, 0, GuiIntentKind.BPM_CHANGE, value=f"bpm {target} 2"))
+    runtime._process_pending()
+    assert session.bpm == 120
+    now[0] = 1_000_000_000
+    runtime._process_pending()
+    assert session.bpm == midpoint
+    now[0] = 2_000_000_000
+    runtime._process_pending()
+    assert session.bpm == target
+    assert runtime._tempo_transition is None
+    if not running:
+        assert session.current_tick == 0
+    runtime.close()
+
+
+def test_new_bpm_command_replaces_running_transition():
+    now = [0]
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime._commands.put_nowait(GuiIntent(1, 0, GuiIntentKind.BPM_CHANGE, value="bpm 180 2"))
+    runtime._commands.put_nowait(GuiIntent(2, 1_000_000_000, GuiIntentKind.BPM_CHANGE, value="bpm 90 2"))
+    now[0] = 1_000_000_000
+    runtime._process_pending()
+    assert session.bpm == 150
+    now[0] = 2_000_000_000
+    runtime._process_pending()
+    assert session.bpm == 120
+    runtime._commands.put_nowait(GuiIntent(3, 2_000_000_000, GuiIntentKind.BPM_CHANGE, value="bpm 80"))
+    runtime._process_pending()
+    now[0] = 4_000_000_000
+    runtime._process_pending()
+    assert session.bpm == 80
+    runtime.close()
+
+
+def test_transition_pauses_between_automatic_recording_boundaries():
+    now = [0]
+    session, _ = make_session()
+    session.configure_recording_sync(
+        start_mode=RecordingStartMode.NEXT_BEAT,
+        stop_mode=RecordingStopMode.AFTER_DURATION,
+        stop_after_ticks=960,
+    )
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime._commands.put_nowait(GuiIntent(1, 0, GuiIntentKind.TRANSPORT, value=True))
+    runtime._commands.put_nowait(GuiIntent(2, 0, GuiIntentKind.RECORDING_ARM, value=True))
+    runtime._commands.put_nowait(GuiIntent(3, 0, GuiIntentKind.BPM_CHANGE, value="bpm 180 4"))
+    runtime._process_pending()
+    assert session.recording_state.name == "WAITING_START"
+    now[0] = 2_000_000_000
+    runtime._process_pending()
+    assert session.recording_state.name == "IDLE"
+    assert session.bpm == pytest.approx(142.5)
+    now[0] = 4_500_000_000
+    runtime._process_pending()
+    assert session.bpm == 180
+    runtime.close()
+
+
+def test_transition_pauses_for_recording_and_rejects_new_tempo():
+    now = [0]
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime._commands.put_nowait(GuiIntent(1, 0, GuiIntentKind.TRANSPORT, value=True))
+    runtime._commands.put_nowait(GuiIntent(2, 0, GuiIntentKind.BPM_CHANGE, value="bpm 180 4"))
+    runtime._process_pending()
+    now[0] = 1_000_000_000
+    runtime._process_pending()
+    assert session.bpm == 135
+    runtime._commands.put_nowait(GuiIntent(3, now[0], GuiIntentKind.RECORDING_ARM, value=True))
+    runtime._process_pending()
+    now[0] = 2_000_000_000
+    runtime._commands.put_nowait(GuiIntent(4, now[0], GuiIntentKind.BPM_CHANGE, value="bpm 60"))
+    runtime._process_pending()
+    assert session.bpm == 135
+    assert any(n.request_id == 4 and n.kind == "command_rejected" for n in runtime.drain_notifications())
+    now[0] = 3_000_000_000
+    runtime._commands.put_nowait(GuiIntent(5, now[0], GuiIntentKind.RECORDING_ARM, value=False))
+    runtime._process_pending()
+    assert session.bpm == 135
+    now[0] = 4_000_000_000
+    runtime._process_pending()
+    assert session.bpm == 150
+    now[0] = 6_000_000_000
+    runtime._process_pending()
+    assert session.bpm == 180
+    runtime.close()
+
+
+def test_bpm_transition_preserves_continuous_midi_clock_while_stopped():
+    now = [0]
+    session, sinks = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    runtime._commands.put_nowait(GuiIntent(1, 0, GuiIntentKind.MIDI_OUTPUT, value="clock on"))
+    runtime._commands.put_nowait(GuiIntent(2, 0, GuiIntentKind.BPM_CHANGE, value="bpm 60 2"))
+    runtime._process_pending()
+    for step in range(1, 201):
+        now[0] = step * 10_000_000
+        runtime._process_pending()
+    assert session.bpm == 60
+    assert 71 <= len(sinks[0].messages) <= 73
+    assert all(message.type == "clock" for message in sinks[0].messages)
+    runtime.close()
+
+
+def test_gui_transition_keeps_playback_articulation_across_tempo_steps():
+    now = [0]
+    session, sinks = make_session()
+    session.tape(0).insert(IntervalInsert(0, 480, 60, 90, 1))
+    session.tape(0).insert(IntervalInsert(480, 480, 62, 90, 2))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: now[0])
+    parsed = parse_gui_command("bpm 180 1", selected_channel_id="channel-1")
+    assert parsed.kind is GuiIntentKind.BPM_CHANGE
+    runtime._commands.put_nowait(GuiIntent(1, 0, GuiIntentKind.TRANSPORT, value=True))
+    runtime._commands.put_nowait(GuiIntent(2, 0, parsed.kind, parsed.channel_id, parsed.value))
+    runtime._process_pending()
+    for step in range(1, 21):
+        now[0] = step * 10_000_000
+        runtime._process_pending()
+    assert [(m.type, m.note) for m in sinks[0].messages if m.type in ("note_on", "note_off")] == [("note_on", 60)]
+    for step in range(21, 41):
+        now[0] = step * 10_000_000
+        runtime._process_pending()
+    assert [(m.type, m.note) for m in sinks[0].messages if m.type in ("note_on", "note_off")] == [
+        ("note_on", 60), ("note_off", 60), ("note_on", 62),
+    ]
     runtime.close()
 
 def test_bpm_command_preserves_continuous_midi_clock_phase():

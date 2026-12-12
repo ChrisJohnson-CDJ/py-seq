@@ -228,10 +228,8 @@ class FourChannelSession:
 
     def set_bpm(self, bpm: float) -> None:
         bpm = _validate_bpm(bpm)
-        if self.transport_running:
-            raise RuntimeError("Cannot change BPM while transport is running")
-        if self.recording_state is not RecordingState.IDLE:
-            raise RuntimeError("Cannot change BPM while recording is active or pending")
+        if self.recording_state in (RecordingState.RECORDING, RecordingState.WAITING_STOP):
+            raise RuntimeError("Cannot change BPM while recording is active")
         self.bpm = bpm
 
     @property
@@ -376,6 +374,7 @@ class FourChannelSession:
         tick: int,
         *,
         on_reset: Callable[[int], None] | None = None,
+        on_recording_change: Callable[[int, RecordingState], None] | None = None,
     ) -> None:
         tick = _validate_tick(tick)
         if tick < self.current_tick:
@@ -386,20 +385,21 @@ class FourChannelSession:
             )
             if resume_tick > tick:
                 break
-            self._advance_playback_to(resume_tick, on_reset=on_reset)
+            self._advance_playback_to(resume_tick, on_reset=on_reset, on_recording_change=on_recording_change)
             if self._deferred_resumes.get(channel) == resume_tick:
                 del self._deferred_resumes[channel]
                 self.coordinator.resume_playback(channel, resume_tick)
-        self._advance_playback_to(tick, on_reset=on_reset)
+        self._advance_playback_to(tick, on_reset=on_reset, on_recording_change=on_recording_change)
 
     def _advance_playback_to(
         self,
         tick: int,
         *,
         on_reset: Callable[[int], None] | None,
+        on_recording_change: Callable[[int, RecordingState], None] | None,
     ) -> None:
         self._process_boundaries(
-            tick, inclusive=True, on_reset=on_reset
+            tick, inclusive=True, on_reset=on_reset, on_recording_change=on_recording_change
         )
         self._advance_transport_to(tick)
         if self.transport_running:
@@ -411,6 +411,7 @@ class FourChannelSession:
         *,
         hard: bool = False,
         on_reset: Callable[[int], None] | None = None,
+        on_recording_change: Callable[[int, RecordingState], None] | None = None,
     ) -> None:
         """Reset unlocked playheads to their stored origins, or to source zero."""
         tick = _validate_tick(tick)
@@ -419,7 +420,7 @@ class FourChannelSession:
         if tick < self.current_tick:
             raise ValueError("tick must be nondecreasing")
         self._process_boundaries(
-            tick, inclusive=False, on_reset=on_reset
+            tick, inclusive=False, on_reset=on_reset, on_recording_change=on_recording_change
         )
         if self._last_automatic_reset_tick == tick and not hard:
             return
@@ -468,6 +469,7 @@ class FourChannelSession:
         *,
         inclusive: bool,
         on_reset: Callable[[int], None] | None = None,
+        on_recording_change: Callable[[int, RecordingState], None] | None = None,
     ) -> None:
         limit = tick if inclusive else tick - 1
         while limit >= self.current_tick:
@@ -490,9 +492,12 @@ class FourChannelSession:
             if reset_tick is not None and (
                 recording_tick is None or reset_tick <= recording_tick
             ):
+                previous_state = self._recording_state
                 self._execute_reset(
                     reset_tick, automatic=True, on_reset=on_reset
                 )
+                if on_recording_change is not None and self._recording_state is not previous_state:
+                    on_recording_change(reset_tick, self._recording_state)
                 continue
 
             assert recording_tick is not None
@@ -500,6 +505,7 @@ class FourChannelSession:
             self._validate_pending_reference()
             if self._pending_boundary_tick != recording_tick:
                 continue
+            previous_state = self._recording_state
             if self._recording_state is RecordingState.WAITING_START:
                 self._begin_recording_window(recording_tick)
             elif self._recording_state is RecordingState.WAITING_STOP:
@@ -511,6 +517,8 @@ class FourChannelSession:
                 self._finish_recording_window(recording_tick)
             else:
                 raise RuntimeError("recording boundary has no pending transition")
+            if on_recording_change is not None and self._recording_state is not previous_state:
+                on_recording_change(recording_tick, self._recording_state)
 
     def _execute_reset(
         self,
@@ -1344,18 +1352,19 @@ class FourChannelSession:
         tick: int,
         *,
         on_reset: Callable[[int], None] | None = None,
+        on_recording_change: Callable[[int, RecordingState], None] | None = None,
     ) -> None:
         message_type = getattr(message, "type", None)
         if message_type == "start" and self._reset_mode is ResetMode.TRANSPORT:
             tick = _validate_tick(tick)
             if tick < self.current_tick:
                 raise ValueError("tick must be nondecreasing")
-            self._process_boundaries(tick, inclusive=False, on_reset=on_reset)
+            self._process_boundaries(tick, inclusive=False, on_reset=on_reset, on_recording_change=on_recording_change)
             self._execute_reset(
                 tick, preserve_transport_start=True, on_reset=on_reset
             )
         else:
-            self.advance(tick, on_reset=on_reset)
+            self.advance(tick, on_reset=on_reset, on_recording_change=on_recording_change)
         if (
             message_type == "start"
             and self._recording_state is RecordingState.WAITING_START

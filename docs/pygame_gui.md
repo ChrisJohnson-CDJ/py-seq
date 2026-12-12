@@ -115,7 +115,7 @@ numbers, or MIDI device names.
 | `forward duration\|Nn\|Ng\|Nr [immediate]` | Advance the selected channel's phase origin |
 | `rewind duration\|Nn\|Ng\|Nr [immediate]` | Move the selected channel's phase origin backward |
 | `position duration\|Nn\|Ng\|Nr [immediate]` | Set the selected channel's phase origin relative to the source origin |
-| `bpm {value}` or `tempo {value}` | Set playback tempo in beats per minute |
+| `bpm {value} [seconds]` or `tempo {value} [seconds]` | Set tempo immediately or transition over the given seconds |
 | `start immediate` | Begin recording as soon as armed |
 | `start beat` | Begin at the next eligible beat boundary from the current origin |
 | `start beat N` | Align to the next eligible beat, then wait `N` complete beats |
@@ -508,11 +508,20 @@ session save/load preserve the offset; `reset hard` clears unlocked offsets.
 
 `bpm` and `tempo` accept 1 to 300 BPM, including fractional values, for example
 `bpm 97.5`. The `--bpm` startup option accepts positive values up to 300 BPM.
-Changing tempo requires stopped transport and idle recording, with no active or
-waiting recording. Recorded loop lengths, note offsets, and phases are
-unchanged; playback speed changes. An outgoing `clock on` may stay active and
-changes rate without restarting its clock phase. Outgoing transport mode is not
-subject to this restriction.
+Tempo can change while playback runs or while waiting for a recording trigger,
+without restarting notes or moving the playhead. Tempo changes are rejected
+during active recording, including a pending stop.
+
+Add a positive duration in seconds to transition at a constant rate:
+`bpm 140 4` moves from the current tempo to 140 BPM over four seconds.
+Updates are stepped by the host, so timing is approximate. A new tempo command
+replaces any ongoing transition. Transitions continue while transport is stopped,
+pause during active recording, and resume when recording becomes idle; paused
+time does not count toward their duration.
+
+Recorded loop lengths, note offsets, and phases are unchanged. Outgoing MIDI
+clock changes rate without restarting its phase, including with `clock on`
+while stopped.
 
 ### Resets
 
