@@ -630,8 +630,11 @@ In fixed mode, pitches outside the scale are shown at its edges. This setting
 applies to the display only and is not saved between application sessions.
 
 Timeline beat grid lines follow the global beat origin used by `start beat` and
-`stop beat`. A reset places beat zero and unlocked channels' stored phase origins
-under the playhead without changing recorded note offsets or loop lengths.
+`stop beat`. Red lines mark each channel's source loop boundaries. When its
+stored phase offset is nonzero, gold lines mark the offset origin in each loop;
+these remain visible over the playhead. A reset places beat zero and unlocked
+channels' stored phase origins under the playhead without changing recorded
+note offsets or loop lengths.
 Phase-locked channels retain their loop-relative playhead. Subsequent loop
 boundaries diverge according to each loop's length. An immediate start can still
 create a fractional-length loop even when its stop is beat-synchronized.

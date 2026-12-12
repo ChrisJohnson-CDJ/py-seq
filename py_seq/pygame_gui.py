@@ -76,6 +76,7 @@ SECONDARY = (140, 161, 178)
 PLAY = (94, 201, 125)
 PLAYHEAD = (246, 248, 250)
 LOOP_BOUNDARY = (224, 108, 117)
+PHASE_ORIGIN = (255, 196, 86)
 CHANNEL_COLORS = (
     (109, 182, 230),
     (212, 161, 94),
@@ -902,6 +903,25 @@ def _draw_note_lane(
             (playhead_x, timeline.bottom),
             2,
         )
+        if loop_beats > 0 and channel.phase_offset_ticks:
+            offset_origin = phase_beats + channel.phase_offset_ticks / TICKS_PER_BEAT
+            if channel.loop_definition_active:
+                first_cycle = last_cycle = 0
+            else:
+                first_cycle = ceil((view_start - offset_origin) / loop_beats)
+                last_cycle = floor(
+                    (view_start + VISIBLE_BEATS - offset_origin) / loop_beats
+                )
+            for cycle in range(first_cycle, last_cycle + 1):
+                x = _beat_to_x(offset_origin + cycle * loop_beats, view_start, timeline)
+                if timeline.left <= x < timeline.right:
+                    pygame.draw.line(
+                        surface,
+                        PHASE_ORIGIN,
+                        (x, timeline.top),
+                        (x, timeline.bottom),
+                        1,
+                    )
     finally:
         surface.set_clip(previous_clip)
 

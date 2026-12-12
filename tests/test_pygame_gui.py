@@ -1344,6 +1344,86 @@ def test_uninitialized_pygame_lane_draws_grid_without_loop_arithmetic():
     assert sum(line[1] == LOOP_BOUNDARY for line in pygame.draw.lines) == 1
 
 
+@pytest.mark.parametrize("immediate", [False, True])
+@pytest.mark.parametrize("offset", [960, 2880])
+def test_phase_origin_markers_follow_stored_offset_and_resets(immediate, offset):
+    from py_seq.pygame_gui import PHASE_ORIGIN
+
+    class Draw:
+        def __init__(self):
+            self.lines = []
+
+        def line(self, *args):
+            self.lines.append(args)
+
+    class FakePygame:
+        def __init__(self):
+            self.draw = Draw()
+
+    class Surface:
+        def get_clip(self):
+            return None
+
+        def set_clip(self, clip):
+            pass
+
+    class Timeline:
+        x = left = y = top = 0
+        width = right = 15360
+        bottom = 20
+
+    routes = tuple(
+        MidiRoute(str(index), index, CollectingMidiSink()) for index in range(4)
+    )
+    session = FourChannelSession(
+        (3840, 0, 0, 0), 120, (routes[0], routes[1], routes[2], routes[3])
+    )
+    runtime = FourChannelGuiRuntime(session)
+    timeline = Timeline()
+
+    def draw():
+        channel = runtime._channel_snapshot(0)
+        pygame = FakePygame()
+        _draw_note_lane(
+            pygame, Surface(), channel, (100, 120, 140), timeline, 0, set(), None
+        )
+        return channel, pygame.draw.lines
+
+    try:
+        _, lines = draw()
+        assert not any(line[1] == PHASE_ORIGIN for line in lines)
+
+        session.set_phase_offset(0, offset, immediate=immediate)
+        channel, lines = draw()
+        assert channel.phase_origin_tick == (-offset if immediate else 0)
+        view_start = -16 * 0.35
+        source_x = _beat_to_x(channel.phase_origin_tick / 960, view_start, timeline)
+        offset_x = _beat_to_x(
+            (channel.phase_origin_tick + offset) / 960, view_start, timeline
+        )
+        assert any(line[1] == LOOP_BOUNDARY and line[2][0] == source_x for line in lines)
+        assert any(line[1] == PHASE_ORIGIN and line[2][0] == offset_x for line in lines)
+        assert any(
+            line[1] == PHASE_ORIGIN and line[2][0] == offset_x + 3840
+            for line in lines
+        )
+
+        session.reset(0)
+        channel, lines = draw()
+        assert channel.phase_origin_tick == -offset
+        playhead_index = next(i for i, line in enumerate(lines) if line[1] == PLAYHEAD)
+        assert any(
+            line[1] == PHASE_ORIGIN and line[2][0] == round(timeline.width * 0.35)
+            for line in lines[playhead_index + 1 :]
+        )
+
+        session.reset(0, hard=True)
+        _, lines = draw()
+        assert not any(line[1] == PHASE_ORIGIN for line in lines)
+    finally:
+        runtime.close()
+
+
 @pytest.mark.parametrize(
     "start_mode", [RecordingStartMode.IMMEDIATE, RecordingStartMode.NEXT_BEAT]
 )
