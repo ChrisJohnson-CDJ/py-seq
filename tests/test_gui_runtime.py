@@ -54,6 +54,24 @@ def make_session() -> tuple[
     )
     return FourChannelSession((3840, 4800, 5760, 6720), 120, routes), sinks
 
+
+@pytest.mark.parametrize(
+    "command,expected",
+    [("record erase note", "ERASE_NOTE"), ("record erase gesture", "ERASE_GESTURE"),
+     ("record punch", "PUNCH"), ("record overdub", "OVERDUB")],
+)
+def test_record_mode_commands_select_runtime_mode(command, expected):
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    parsed = parse_gui_command(command, selected_channel_id="channel-1")
+    assert isinstance(parsed.kind, GuiIntentKind)
+    intent = GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value)
+    runtime._apply_intent(intent, 0)
+    assert runtime._make_snapshot(0).record_mode == expected
+    assert session.record_armed is (expected != "OVERDUB")
+    runtime.close()
+
+
 def test_midi_backlog_is_processed_before_later_recording_stop():
     now = [0]
     session, _ = make_session()

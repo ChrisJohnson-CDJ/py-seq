@@ -12,13 +12,18 @@ from interval_resolver import IntervalResolver, RecordMode
 from midi_output import MidiMessageSink, MidiOutputAdapter
 from playback_coordinator import PlaybackChannel, PlaybackCoordinator
 from playback_scheduler import PlaybackScheduler
-from pre_processor import MidiVoicePreprocessor, VoiceEventType, adapt_mido_message
+from pre_processor import (
+    MidiInputEventType, MidiVoicePreprocessor, VoiceEventType, adapt_mido_message,
+)
 from recorder import Recorder
 from tape import IntervalInsert, Tape
 
 TICKS_PER_BEAT = 960
 CHANNEL_COUNT = 4
 MAX_BPM = 300
+_SUBTRACTIVE_MODES = frozenset(
+    (RecordMode.ERASE_NOTE, RecordMode.ERASE_GESTURE, RecordMode.PUNCH)
+)
 
 
 class RecordingStartMode(Enum):
@@ -135,11 +140,13 @@ class FourChannelSession:
         self.programs = [0] * CHANNEL_COUNT
         self.bank_msbs = [0] * CHANNEL_COUNT
         self.tapes = tuple(Tape(length) for length in lengths_ticks)
+        self.preprocessor = MidiVoicePreprocessor()
         self.recorders = tuple(
             Recorder(
                 tape,
                 IntervalResolver(),
                 fragment_threshold_ticks=0,
+                allocate_gesture=self._allocate_gesture_id,
             )
             for tape in self.tapes
         )
@@ -155,7 +162,8 @@ class FourChannelSession:
             for index, route in enumerate(routes)
         )
         self.coordinator = PlaybackCoordinator(channels)
-        self.preprocessor = MidiVoicePreprocessor()
+        self._punch_notes: dict[int, int] = {}
+        self._control_notes: dict[int, int] = {}
         self._record_armed = False
         self._mode = RecordMode.OVERDUB
         self._coalesce = False
@@ -617,6 +625,7 @@ class FourChannelSession:
     def toggle_transport(self) -> None:
         if self.transport_running:
             self.advance(self.current_tick)
+            self._punch_notes.clear()
             self._deferred_resumes.clear()
             try:
                 self.coordinator.stop(self.current_tick)
@@ -991,6 +1000,29 @@ class FourChannelSession:
         if not self._record_armed:
             self.set_recording_armed(True)
 
+    def set_subtractive_mode(self, mode: RecordMode) -> None:
+        if mode not in _SUBTRACTIVE_MODES:
+            raise ValueError("mode must be a subtractive recording mode")
+        if not self._record_armed:
+            self._validate_recording_reference(
+                self.active_channel, self._start_mode, self._stop_mode,
+                self._reference_channel,
+            )
+        self._set_mode(mode)
+        if not self._record_armed:
+            self.set_recording_armed(True)
+
+    def set_overdub_mode(self) -> None:
+        self._set_mode(RecordMode.OVERDUB)
+
+    def _allocate_gesture_id(self) -> int:
+        highest = max(
+            (item.gesture_id for tape in self.tapes for item in tape.intervals()),
+            default=0,
+        )
+        self.preprocessor.reserve_gesture_ids_through(highest)
+        return self.preprocessor.allocate_gesture_id()
+
     def set_coalesce(self, coalesce: bool) -> None:
         if not isinstance(coalesce, bool):
             raise TypeError("coalesce must be a bool")
@@ -1354,6 +1386,31 @@ class FourChannelSession:
         on_reset: Callable[[int], None] | None = None,
         on_recording_change: Callable[[int, RecordingState], None] | None = None,
     ) -> None:
+        midi_event = adapt_mido_message(message, timestamp_ns=0)
+        defer = (
+            self._mode in _SUBTRACTIVE_MODES
+            and midi_event.kind is MidiInputEventType.NOTE_ON
+        )
+        if defer:
+            self.coordinator.defer_input_onsets(self.active_channel, tick)
+        consumed = False
+        try:
+            consumed = self._process_midi_message(
+                message, tick, on_reset=on_reset,
+                on_recording_change=on_recording_change,
+            )
+        finally:
+            if defer:
+                self.coordinator.finish_input_onsets(consumed=consumed)
+
+    def _process_midi_message(
+        self,
+        message: mido.Message,
+        tick: int,
+        *,
+        on_reset: Callable[[int], None] | None = None,
+        on_recording_change: Callable[[int, RecordingState], None] | None = None,
+    ) -> bool:
         message_type = getattr(message, "type", None)
         if message_type == "start" and self._reset_mode is ResetMode.TRANSPORT:
             tick = _validate_tick(tick)
@@ -1382,8 +1439,26 @@ class FourChannelSession:
             if message_type in ("note_on", "note_off")
             else message
         )
-        voice_event = self.preprocessor.process(
-            adapt_mido_message(normalized_message, timestamp_ns=0)
+        midi_event = adapt_mido_message(normalized_message, timestamp_ns=0)
+        process_voice = True
+        consumed = False
+        if self._mode in _SUBTRACTIVE_MODES and message_type in ("note_on", "note_off"):
+            note = midi_event.pitch
+            if note is None:
+                raise RuntimeError("normalized note event has no pitch")
+            note_on = midi_event.kind is MidiInputEventType.NOTE_ON
+            held = self._control_notes.get(note, 0)
+            if note_on:
+                self._control_notes[note] = held + 1
+                process_voice = held == 0
+            elif held > 1:
+                self._control_notes[note] = held - 1
+                process_voice = False
+            elif held:
+                del self._control_notes[note]
+        voice_event = (
+            self.preprocessor.process(midi_event)
+            if process_voice else None
         )
         if voice_event is not None:
             if (
@@ -1398,9 +1473,43 @@ class FourChannelSession:
                 and self._start_mode is RecordingStartMode.NEXT_GESTURE
             ):
                 self._count_start_gesture(tick)
-            self.coordinator.handle_voice_event(voice_event, tick)
+            if self._mode not in _SUBTRACTIVE_MODES:
+                self.coordinator.handle_voice_event(voice_event, tick)
+
+        if self._mode in _SUBTRACTIVE_MODES and message_type in ("note_on", "note_off"):
+            note = midi_event.pitch
+            if note is None:
+                raise RuntimeError("normalized note event has no pitch")
+            note_on = midi_event.kind is MidiInputEventType.NOTE_ON
+            active = (
+                self.transport_running
+                and self._recording_state in (
+                    RecordingState.RECORDING, RecordingState.WAITING_STOP
+                )
+                and self.recorders[self.active_channel].record_armed
+            )
+            if active and self._mode in (RecordMode.ERASE_NOTE, RecordMode.ERASE_GESTURE):
+                if note_on:
+                    self.coordinator.erase_at(self.active_channel, tick)
+                    consumed = True
+            elif active and self._mode is RecordMode.PUNCH:
+                if note_on:
+                    self._punch_notes[note] = self._punch_notes.get(note, 0) + 1
+                    consumed = True
+                elif note in self._punch_notes:
+                    count = self._punch_notes[note] - 1
+                    if count:
+                        self._punch_notes[note] = count
+                    else:
+                        del self._punch_notes[note]
+                self.coordinator.set_punch_gate(
+                    self.active_channel, bool(self._punch_notes), tick
+                )
+
+        if voice_event is not None:
             if voice_event.kind is VoiceEventType.VOICE_END:
                 self._complete_gesture(tick)
+        return consumed
 
     def close(self) -> None:
         errors: list[Exception] = []
@@ -1420,6 +1529,14 @@ class FourChannelSession:
         if errors:
             raise ExceptionGroup("failed to close four-channel session", errors)
 
+    def replace_input(self) -> None:
+        try:
+            self.coordinator.replace_input(self.current_tick)
+        finally:
+            self.preprocessor.reset()
+            self._punch_notes.clear()
+            self._control_notes.clear()
+
     def panic(self) -> None:
         errors: list[Exception] = []
         for channel in self.coordinator.channels:
@@ -1432,13 +1549,23 @@ class FourChannelSession:
             raise ExceptionGroup("failed to panic all MIDI outputs", errors)
 
     def _set_mode(self, mode: RecordMode) -> None:
-        if mode is RecordMode.REPLACE_PITCH and self._definition_channel is not None:
-            self._finalize_loop_definition(resume_playback=True)
+        if mode is self._mode:
+            return
+        if (mode in _SUBTRACTIVE_MODES) != (self._mode in _SUBTRACTIVE_MODES):
+            self.coordinator.replace_input(self.current_tick)
+            self.preprocessor.reset()
+            self._punch_notes.clear()
+            self._control_notes.clear()
+        if mode in _SUBTRACTIVE_MODES:
+            self._punch_notes.clear()
+        if mode in _SUBTRACTIVE_MODES or mode is RecordMode.REPLACE_PITCH:
+            if self._definition_channel is not None:
+                self._finalize_loop_definition(resume_playback=True)
         for channel in range(CHANNEL_COUNT):
             self.coordinator.set_record_mode(channel, mode, self.current_tick)
         self._mode = mode
         if (
-            mode is not RecordMode.REPLACE_PITCH
+            mode is not RecordMode.REPLACE_PITCH and mode not in _SUBTRACTIVE_MODES
             and self.transport_running
             and self._recording_state in (RecordingState.RECORDING, RecordingState.WAITING_STOP)
         ):
@@ -1449,6 +1576,7 @@ class FourChannelSession:
             self._definition_channel is not None
             or self.tapes[channel].length_ticks != 0
             or self._mode is RecordMode.REPLACE_PITCH
+            or self._mode in _SUBTRACTIVE_MODES
         ):
             return
         if self.schedulers[channel].running:
@@ -1558,6 +1686,7 @@ class FourChannelSession:
         self._clear_recording_request()
 
     def _clear_recording_request(self) -> None:
+        self._punch_notes.clear()
         self._record_armed = False
         self._recording_state = RecordingState.IDLE
         self._recording_channel = None

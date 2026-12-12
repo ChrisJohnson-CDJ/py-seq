@@ -151,6 +151,7 @@ class GuiIntentKind(Enum):
     SKIP_CHANNEL = auto()
     OVERWRITE_TOGGLE = auto()
     PITCH_REPLACE_TOGGLE = auto()
+    RECORD_MODE = auto()
     MUTE_TOGGLE = auto()
     PHASE_LOCK_TOGGLE = auto()
     RECORDING_ARM = auto()
@@ -589,13 +590,12 @@ class FourChannelGuiRuntime:
             except Exception as error:
                 self._report_midi_problem(f"Could not close MIDI input: {error}")
             try:
-                self.session.coordinator.replace_input(self.session.current_tick)
+                self.session.replace_input()
             except Exception as error:
                 self._report_midi_problem(
                     f"Could not release MIDI input notes: {error}"
                 )
             finally:
-                self.session.preprocessor.reset()
                 self._sync_live_voices(self.session.current_tick)
         if setting.device is not None:
             try:
@@ -1301,12 +1301,30 @@ class FourChannelGuiRuntime:
             return
         if intent.kind is GuiIntentKind.OVERWRITE_TOGGLE:
             self._set_overwrite(not self._is_overwrite_armed())
+            self._sync_live_voices(tick)
             return
         if intent.kind is GuiIntentKind.PITCH_REPLACE_TOGGLE:
             if self.session.mode is RecordMode.REPLACE_PITCH and not self.session.record_armed:
                 self.session.set_recording_armed(True)
             else:
                 self.session.toggle_pitch_replace()
+            self._sync_live_voices(tick)
+            return
+        if intent.kind is GuiIntentKind.RECORD_MODE:
+            if self._channel_index(intent.channel_id) != self.session.active_channel:
+                raise ValueError("selected channel changed before command was applied")
+            modes = {
+                "erase note": RecordMode.ERASE_NOTE,
+                "erase gesture": RecordMode.ERASE_GESTURE,
+                "punch": RecordMode.PUNCH,
+            }
+            if intent.value == "overdub":
+                self.session.set_overdub_mode()
+            elif isinstance(intent.value, str) and intent.value in modes:
+                self.session.set_subtractive_mode(modes[intent.value])
+            else:
+                raise ValueError("invalid recording mode")
+            self._sync_live_voices(tick)
             return
         if intent.kind is GuiIntentKind.MUTE_TOGGLE:
             self._toggle_selected_mute()
@@ -1333,6 +1351,7 @@ class FourChannelGuiRuntime:
             raise ValueError("selected channel changed before command was applied")
         elif intent.kind is GuiIntentKind.OVERWRITE:
             self._set_overwrite(bool(intent.value))
+            self._sync_live_voices(tick)
         elif intent.kind is GuiIntentKind.CLEAR_TAPE:
             previous_reset_mode = self.session.reset_mode
             self.session.clear_tape(channel_index)
@@ -1734,6 +1753,8 @@ class FourChannelGuiRuntime:
                 if self.session.mode is RecordMode.REPLACE_PITCH
                 else "Pitch replace disabled"
             )
+        if intent.kind is GuiIntentKind.RECORD_MODE:
+            return f"Recording mode {self.session.mode.name.replace('_', ' ').lower()}"
         if intent.kind is GuiIntentKind.PHASE_LOCK_TOGGLE:
             selected = _CHANNEL_IDS[self.session.active_channel]
             state = "Locked" if self.session.phase_locked(self.session.active_channel) else "Unlocked"

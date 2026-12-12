@@ -116,6 +116,10 @@ numbers, or MIDI device names.
 | `rewind duration\|Nn\|Ng\|Nr [immediate]` | Move the selected channel's phase origin backward |
 | `position duration\|Nn\|Ng\|Nr [immediate]` | Set the selected channel's phase origin relative to the source origin |
 | `bpm {value} [seconds]` or `tempo {value} [seconds]` | Set tempo immediately or transition over the given seconds |
+| `record erase note` | Select note erasure and arm recording |
+| `record erase gesture` | Select contiguous-gesture erasure and arm recording |
+| `record punch` | Select time-relative erasure and arm recording |
+| `record overdub` | Select overdub without changing the armed state |
 | `start immediate` | Begin recording as soon as armed |
 | `start beat` | Begin at the next eligible beat boundary from the current origin |
 | `start beat N` | Align to the next eligible beat, then wait `N` complete beats |
@@ -278,6 +282,31 @@ Overdub:       Keep existing notes; add the live G4 note.
 Overwrite:     Replace tape material in the live window, including silence.
 Pitch replace: Keep note timing; change intersected notes to the live pitch.
 ```
+
+### Subtractive recording
+
+`record erase note`, `record erase gesture`, and `record punch` select mutually
+exclusive recording modes and arm recording. The usual start and stop settings
+apply; an armed session may contain any number of erasures. Use `record overdub`
+to return to overdubbing. The selected mode remains selected when disarmed.
+MIDI notes are silent control input while a subtractive mode is selected, even
+when recording is waiting or disarmed. An undefined loop is left unchanged.
+
+In note or gesture erase mode, each nonzero-velocity `note_on` deletes the note
+or contiguous same-gesture material under the playhead. Pitch and velocity do
+not select the target; a trigger in a rest does nothing. Repeated note-ons
+trigger independently, while note-offs and zero-velocity note-ons do not erase.
+
+In punch mode, the first held input note starts erasing at the playhead; the
+last corresponding note-off ends the punch. Repeated note-ons of the same
+pitch each require a corresponding note-off. The erased interval may cross the
+loop boundary or span multiple loops. Stopping recording closes an active punch
+at the stop position. The sounding note stops at punch-in; a surviving suffix
+sounds at punch-out. Erasures preserve loop length and all material outside the
+erased region. A split contiguous gesture keeps its original ID on the leading
+fragment and assigns new IDs to trailing fragments.
+For a gesture occupying the entire circular loop, a single hole leaves one
+connected fragment around the origin, which keeps its ID.
 
 Start and stop modes default to immediate. Configure a reference channel before
 using loop-synchronized recording or loop reset. A recording channel cannot

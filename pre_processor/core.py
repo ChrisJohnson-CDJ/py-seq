@@ -189,6 +189,11 @@ class MidiVoicePreprocessor:
             raise TypeError("gesture_id must be an integer")
         self._next_gesture_id = max(self._next_gesture_id, gesture_id + 1)
 
+    def allocate_gesture_id(self) -> int:
+        gesture_id = self._next_gesture_id
+        self._next_gesture_id += 1
+        return gesture_id
+
     def reset(self) -> None:
         """Clear local held-note state without emitting a voice event."""
         self._held_notes.clear()

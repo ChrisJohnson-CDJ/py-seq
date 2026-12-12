@@ -71,9 +71,10 @@ transport is running, and a voice is selected. Segment duration is capped to
 one tape loop; natural loop wrap is not a segment boundary. `seek()` handles
 transport discontinuities explicitly.
 
-`OVERDUB`, `OVERWRITE`, and `REPLACE_PITCH` are the implemented `RecordMode`
-values. In overwrite mode, elapsed silence is erased and a completed voice
-segment replaces its covered region. Pitch replace changes the pitch of
+`OVERDUB`, `OVERWRITE`, `REPLACE_PITCH`, `ERASE_NOTE`, `ERASE_GESTURE`, and
+`PUNCH` are the implemented `RecordMode` values. In overwrite mode, elapsed
+silence is erased and a completed voice segment replaces its covered region.
+Pitch replace changes the pitch of
 intersected intervals without creating new ones and is handled by the Recorder
 rather than the resolver. For overdub and overwrite, the Recorder sends edits through
 [`interval_resolver/core.py`](../interval_resolver/core.py); the resolver
@@ -81,6 +82,14 @@ returns a `TapeEdit` and never mutates Tape itself. It preserves surviving
 fragments of intersected intervals, omits old fragments at or below the
 configured threshold, and does not suppress incoming intervals. An
 `EraseRegion` represents overwrite silence.
+
+Subtractive modes consume raw note events as silent controls. Note and gesture
+erase remove the occupied note or contiguous gesture at each note-on; punch
+subtracts traversed tape time while the aggregate input gate is held. The
+recorder reuses `EraseRegion` with a zero fragment threshold and assigns fresh
+gesture IDs to trailing disconnected fragments. The session owns input gate
+and recording-window boundaries, while the coordinator silences and resumes
+the affected playback articulation.
 
 `IntervalResolver.resolve(..., coalesce=False)` optionally coalesces overdub
 insertions; overwrite never coalesces. It counts distinct overlapped intervals

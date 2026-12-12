@@ -97,6 +97,7 @@ _GUI_COMMAND_KEYWORDS = (
     "forward",
     "rewind",
     "position",
+    "record",
     "copy",
     "start",
     "stop",
@@ -290,6 +291,7 @@ class CommandCompletion:
                         "coalesce": COALESCE_TARGETS,
                         "skip": _SKIP_KEYWORDS,
                         "scale": ("vertical",),
+                        "record": ("erase", "punch", "overdub"),
                     }.get(command, ())
                 elif len(context) == 2 and command == "midi":
                     target = resolve_keyword(context[1].lower(), MIDI_CONFIG_TARGETS)
@@ -297,6 +299,9 @@ class CommandCompletion:
                 elif len(context) == 2 and command == "scale":
                     resolve_keyword(context[1].lower(), ("vertical",))
                     keywords = _VERTICAL_SCALE_MODES
+                elif len(context) == 2 and command == "record":
+                    target = resolve_keyword(context[1].lower(), ("erase", "punch", "overdub"))
+                    keywords = ("note", "gesture") if target == "erase" else ()
                 elif len(context) == 2 and command in ("forward", "rewind", "position"):
                     keywords = ("immediate",)
                 elif command == "stop" and len(context) in (2, 3):
@@ -400,6 +405,21 @@ def parse_gui_command(
             selected_channel_id,
             parse_copy_command(command),
         )
+    if command_word == "record":
+        parts = command_stripped.lower().split()
+        if len(parts) == 2:
+            target = resolve_keyword(parts[1], ("erase", "punch", "overdub"))
+            if target in ("punch", "overdub"):
+                return ParsedGuiCommand(
+                    GuiIntentKind.RECORD_MODE, selected_channel_id, target
+                )
+        elif len(parts) == 3:
+            resolve_keyword(parts[1], ("erase",))
+            unit = resolve_keyword(parts[2], ("note", "gesture"))
+            return ParsedGuiCommand(
+                GuiIntentKind.RECORD_MODE, selected_channel_id, f"erase {unit}"
+            )
+        raise GuiCommandError("use 'record erase note', 'record erase gesture', 'record punch', or 'record overdub'")
     if command_word == "reference":
         if len(command_parts) != 1:
             raise GuiCommandError("use 'reference' with no arguments")
@@ -972,6 +992,9 @@ def _draw_ui(
     mode_text = {
         "OVERWRITE": "OVERWRITE",
         "REPLACE_PITCH": "REPLACE",
+        "ERASE_NOTE": "ERASE NOTE",
+        "ERASE_GESTURE": "ERASE GESTURE",
+        "PUNCH": "PUNCH",
     }.get(snapshot.record_mode)
     if mode_text is not None:
         _draw_text(screen, mode_text, fonts["small_bold"], LOOP_BOUNDARY, (next_x, 21))
@@ -1063,7 +1086,11 @@ def _draw_ui(
         elif channel.channel_id == snapshot.pitch_replace_channel_id:
             state_label = "PITCH REPLACE"
         elif selected and snapshot.recording_state == "RECORDING":
-            state_label = "RECORDING"
+            state_label = {
+                "ERASE_NOTE": "ERASE NOTE",
+                "ERASE_GESTURE": "ERASE GESTURE",
+                "PUNCH": "PUNCH",
+            }.get(snapshot.record_mode, "RECORDING")
         if channel.phase_locked:
             state_label = "LOCKED / " + state_label if state_label else "LOCKED"
         if channel.channel_id in snapshot.muted_channel_ids:

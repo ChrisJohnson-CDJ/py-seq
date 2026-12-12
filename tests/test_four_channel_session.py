@@ -50,6 +50,310 @@ def make_session(
     return session, sinks
 
 
+@pytest.mark.parametrize("pitch,velocity", [(0, 1), (127, 127)])
+def test_erase_note_uses_each_raw_note_on_and_splits_gesture(pitch, velocity):
+    session, sinks = make_session((100, 100, 100, 100))
+    tape = session.tape(0)
+    for start in (10, 20, 30, 50):
+        tape.insert(IntervalInsert(start, 10, 60 + start // 10, 90, 7))
+    session.toggle_transport()
+    session.set_subtractive_mode(RecordMode.ERASE_NOTE)
+    session.process_midi_message(mido.Message("note_on", note=pitch, velocity=velocity), 25)
+    remaining = tape.intervals()
+    assert [(n.start, n.duration) for n in remaining] == [(10, 10), (30, 10), (50, 10)]
+    assert remaining[0].gesture_id == remaining[2].gesture_id == 7
+    assert remaining[1].gesture_id != 7
+    session.process_midi_message(mido.Message("note_on", note=pitch, velocity=velocity), 35)
+    assert [n.start for n in tape.intervals()] == [10, 50]
+    session.process_midi_message(mido.Message("note_off", note=pitch), 55)
+    session.process_midi_message(mido.Message("note_on", note=pitch, velocity=0), 56)
+    assert [n.start for n in tape.intervals()] == [10, 50]
+    assert not any(m.type == "note_on" and m.note == pitch for m in sinks[0].messages)
+    assert tape.length_ticks == 100
+    session.close()
+
+
+def test_erase_gesture_is_contiguous_and_rest_is_a_noop():
+    session, _ = make_session((100, 100, 100, 100))
+    tape = session.tape(0)
+    for start in (10, 20, 30, 60):
+        tape.insert(IntervalInsert(start, 10, 60, 90, 7))
+    session.toggle_transport()
+    session.set_subtractive_mode(RecordMode.ERASE_GESTURE)
+    session.process_midi_message(mido.Message("note_on", note=1, velocity=1), 5)
+    assert len(tape.intervals()) == 4
+    session.process_midi_message(mido.Message("note_on", note=2, velocity=2), 25)
+    assert [n.start for n in tape.intervals()] == [60]
+    assert tape.length_ticks == 100
+    session.close()
+
+
+def test_erase_gesture_across_tape_origin():
+    session, _ = make_session((100, 100, 100, 100))
+    tape = session.tape(0)
+    tape.insert(IntervalInsert(90, 20, 60, 90, 7))
+    tape.insert(IntervalInsert(10, 10, 62, 90, 7))
+    tape.insert(IntervalInsert(30, 10, 64, 90, 7))
+    session.toggle_transport()
+    session.set_subtractive_mode(RecordMode.ERASE_GESTURE)
+    session.process_midi_message(mido.Message("note_on", note=1, velocity=1), 5)
+    assert [(n.start, n.duration) for n in tape.intervals()] == [(30, 10)]
+    session.close()
+
+
+@pytest.mark.parametrize(
+    "mode", [RecordMode.ERASE_NOTE, RecordMode.ERASE_GESTURE, RecordMode.PUNCH]
+)
+def test_subtractive_note_on_at_playback_onset_does_not_retrigger(mode):
+    session, sinks = make_session((100, 100, 100, 100))
+    session.tape(0).insert(IntervalInsert(20, 20, 60, 90, 1))
+    session.toggle_transport()
+    session.set_subtractive_mode(mode)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 20)
+    assert sinks[0].messages == []
+    session.close()
+
+
+def test_control_note_while_waiting_does_not_suppress_playback_onset():
+    session, sinks = make_session((3840, 100, 100, 100))
+    session.tape(0).insert(IntervalInsert(20, 20, 60, 90, 1))
+    session.configure_recording_sync(start_mode=RecordingStartMode.NEXT_BEAT)
+    session.toggle_transport()
+    session.set_subtractive_mode(RecordMode.ERASE_NOTE)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 20)
+    assert session.recording_state is RecordingState.WAITING_START
+    assert [(m.type, m.note) for m in sinks[0].messages] == [("note_on", 60)]
+    session.close()
+
+
+def test_gesture_triggered_start_suppresses_erased_note_onset():
+    session, sinks = make_session((100, 100, 100, 100))
+    session.tape(0).insert(IntervalInsert(20, 20, 60, 90, 1))
+    session.configure_recording_sync(start_mode=RecordingStartMode.NEXT_GESTURE)
+    session.toggle_transport()
+    session.set_subtractive_mode(RecordMode.ERASE_NOTE)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 20)
+    assert session.recording_state is RecordingState.RECORDING
+    assert session.tape(0).intervals() == ()
+    assert sinks[0].messages == []
+    session.close()
+
+
+def test_scheduled_recording_stop_restores_simultaneous_playback_onset():
+    session, sinks = make_session((100, 100, 100, 100))
+    session.tape(0).insert(IntervalInsert(20, 20, 60, 90, 1))
+    session.configure_recording_sync(
+        stop_mode=RecordingStopMode.AFTER_DURATION, stop_after_ticks=20
+    )
+    session.toggle_transport()
+    session.set_subtractive_mode(RecordMode.ERASE_NOTE)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 20)
+    assert session.recording_state is RecordingState.IDLE
+    assert len(session.tape(0).intervals()) == 1
+    assert [(m.type, m.note) for m in sinks[0].messages] == [("note_on", 60)]
+    session.close()
+
+
+def test_erasure_does_not_suppress_other_channel_playback():
+    session, sinks = make_session((100, 100, 100, 100))
+    session.tape(0).insert(IntervalInsert(20, 20, 60, 90, 1))
+    session.tape(1).insert(IntervalInsert(20, 20, 62, 90, 2))
+    session.toggle_transport()
+    session.set_subtractive_mode(RecordMode.ERASE_NOTE)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 20)
+    assert sinks[0].messages == []
+    assert [(m.type, m.note) for m in sinks[1].messages] == [("note_on", 62)]
+    session.close()
+
+
+@pytest.mark.parametrize("stop", [False, True])
+def test_punch_silences_immediately_and_rearticulates_surviving_suffix(stop):
+    session, sinks = make_session((100, 100, 100, 100))
+    tape = session.tape(0)
+    tape.insert(IntervalInsert(10, 50, 60, 90, 1))
+    session.toggle_transport()
+    session.set_subtractive_mode(RecordMode.PUNCH)
+    session.process_midi_message(mido.Message("note_on", note=99, velocity=80), 20)
+    assert [(m.type, m.note) for m in sinks[0].messages] == [
+        ("note_on", 60), ("note_off", 60)
+    ]
+    session.advance(25)
+    session.advance(30)
+    if stop:
+        session.set_recording_armed(False)
+    else:
+        session.process_midi_message(mido.Message("note_off", note=99), 30)
+    notes = tape.intervals()
+    assert [(n.start, n.duration) for n in notes] == [(10, 10), (30, 30)]
+    assert notes[0].gesture_id == 1
+    assert notes[1].gesture_id != 1
+    assert [(m.type, m.note) for m in sinks[0].messages] == [
+        ("note_on", 60), ("note_off", 60), ("note_on", 60)
+    ]
+    session.advance(60)
+    assert [(m.type, m.note) for m in sinks[0].messages][-1] == ("note_off", 60)
+    assert tape.length_ticks == 100
+    session.close()
+
+
+def test_punch_aggregate_gate_across_origin_and_full_traversal():
+    session, _ = make_session((100, 100, 100, 100))
+    tape = session.tape(0)
+    tape.insert(IntervalInsert(90, 20, 60, 90, 4))
+    tape.insert(IntervalInsert(10, 10, 62, 90, 4))
+    tape.insert(IntervalInsert(40, 20, 64, 90, 5))
+    session.toggle_transport()
+    session.set_subtractive_mode(RecordMode.PUNCH)
+    session.process_midi_message(mido.Message("note_on", note=50, velocity=1), 95)
+    session.process_midi_message(mido.Message("note_on", note=51, velocity=1), 100)
+    session.process_midi_message(mido.Message("note_off", note=50), 105)
+    session.process_midi_message(mido.Message("note_off", note=51), 115)
+    remaining = tape.intervals()
+    assert [(n.start, n.duration) for n in remaining] == [
+        (15, 5), (40, 20), (90, 5)
+    ]
+    assert remaining[2].gesture_id == 4
+    assert remaining[0].gesture_id != 4
+    session.process_midi_message(mido.Message("note_on", note=52, velocity=1), 120)
+    session.process_midi_message(mido.Message("note_off", note=52), 330)
+    assert tape.intervals() == ()
+    assert tape.length_ticks == 100
+    session.close()
+
+
+@pytest.mark.parametrize(
+    "start,end,expected",
+    [(10, 20, [(20, 40)]), (20, 30, [(10, 10), (30, 30)]),
+     (50, 60, [(10, 40)]), (10, 60, [])],
+)
+def test_punch_note_edges_preserve_every_other_tick(start, end, expected):
+    session, _ = make_session((100, 100, 100, 100))
+    tape = session.tape(0)
+    tape.insert(IntervalInsert(10, 50, 60, 90, 1))
+    session.toggle_transport()
+    session.set_subtractive_mode(RecordMode.PUNCH)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), start)
+    session.process_midi_message(mido.Message("note_off", note=70), end)
+    assert [(n.start, n.duration) for n in tape.intervals()] == expected
+    session.close()
+
+
+def test_punch_duplicate_ons_and_multiple_intervals_use_aggregate_gate():
+    session, _ = make_session((100, 100, 100, 100))
+    tape = session.tape(0)
+    tape.insert(IntervalInsert(10, 60, 60, 90, 1))
+    session.toggle_transport()
+    session.set_subtractive_mode(RecordMode.PUNCH)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 20)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 25)
+    session.process_midi_message(mido.Message("note_off", note=70), 30)
+    session.process_midi_message(mido.Message("note_off", note=70), 40)
+    session.process_midi_message(mido.Message("note_on", note=71, velocity=1), 50)
+    session.process_midi_message(mido.Message("note_on", note=71, velocity=0), 55)
+    assert [(n.start, n.duration) for n in tape.intervals()] == [
+        (10, 10), (40, 10), (55, 15)
+    ]
+    session.close()
+
+
+def test_punch_across_notes_gestures_and_rests_keeps_unaffected_material():
+    session, _ = make_session((100, 100, 100, 100))
+    tape = session.tape(0)
+    for start, duration, gesture in [(10, 20, 1), (30, 10, 1), (50, 20, 2), (80, 10, 3)]:
+        tape.insert(IntervalInsert(start, duration, 60, 90, gesture))
+    session.toggle_transport()
+    session.set_subtractive_mode(RecordMode.PUNCH)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 20)
+    session.process_midi_message(mido.Message("note_off", note=70), 60)
+    assert [(n.start, n.duration, n.gesture_id) for n in tape.intervals()] == [
+        (10, 10, 1), (60, 10, 2), (80, 10, 3)
+    ]
+    session.close()
+
+
+def test_punch_input_replacement_clears_the_aggregate_gate():
+    session, _ = make_session((100, 100, 100, 100))
+    tape = session.tape(0)
+    tape.insert(IntervalInsert(0, 100, 60, 90, 1))
+    session.toggle_transport()
+    session.set_subtractive_mode(RecordMode.PUNCH)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 10)
+    session.advance(20)
+    session.replace_input()
+    session.process_midi_message(mido.Message("note_on", note=71, velocity=1), 30)
+    session.process_midi_message(mido.Message("note_off", note=71), 40)
+    session.advance(50)
+    assert [(n.start, n.duration) for n in tape.intervals()] == [
+        (0, 10), (20, 10), (40, 60)
+    ]
+    session.close()
+
+
+def test_reset_finishes_locked_channel_punch_and_resumes_survivor():
+    session, sinks = make_session((100, 100, 100, 100))
+    tape = session.tape(0)
+    tape.insert(IntervalInsert(0, 100, 60, 90, 1))
+    session.toggle_transport()
+    session.set_phase_locked(0, True)
+    session.set_subtractive_mode(RecordMode.PUNCH)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 10)
+    session.reset(20)
+    assert session.recording_state is RecordingState.IDLE
+    assert [(m.type, m.note) for m in sinks[0].messages] == [
+        ("note_on", 60), ("note_off", 60), ("note_on", 60)
+    ]
+    session.advance(30)
+    assert [(n.start, n.duration) for n in tape.intervals()] == [(0, 10), (20, 80)]
+    session.close()
+
+
+def test_subtractive_mode_waits_for_recording_start_and_stops_at_boundary():
+    session, sinks = make_session((3840, 100, 100, 100))
+    tape = session.tape(0)
+    tape.insert(IntervalInsert(0, 3000, 60, 90, 1))
+    session.configure_recording_sync(
+        start_mode=RecordingStartMode.NEXT_BEAT,
+        stop_mode=RecordingStopMode.AFTER_DURATION,
+        stop_after_ticks=480,
+    )
+    session.toggle_transport()
+    session.advance(100)
+    session.set_subtractive_mode(RecordMode.PUNCH)
+    session.process_midi_message(mido.Message("note_on", note=90, velocity=1), 200)
+    session.process_midi_message(mido.Message("note_off", note=90), 300)
+    assert [(n.start, n.duration) for n in tape.intervals()] == [(0, 3000)]
+    assert not any(m.type == "note_on" and m.note == 90 for m in sinks[0].messages)
+    session.process_midi_message(mido.Message("note_on", note=91, velocity=1), 1000)
+    session.advance(1500)
+    assert session.recording_state is RecordingState.IDLE
+    assert [(n.start, n.duration) for n in tape.intervals()] == [
+        (0, 1000), (1440, 1560)
+    ]
+    session.process_midi_message(mido.Message("note_off", note=91), 1600)
+    session.advance(2000)
+    assert [(n.start, n.duration) for n in tape.intervals()] == [
+        (0, 1000), (1440, 1560)
+    ]
+    session.close()
+
+
+def test_punch_gesture_stop_waits_for_all_repeated_note_offs():
+    session, _ = make_session((100, 100, 100, 100))
+    tape = session.tape(0)
+    tape.insert(IntervalInsert(0, 100, 60, 90, 1))
+    session.configure_recording_sync(stop_mode=RecordingStopMode.NEXT_GESTURE)
+    session.toggle_transport()
+    session.set_subtractive_mode(RecordMode.PUNCH)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 10)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 20)
+    session.process_midi_message(mido.Message("note_off", note=70), 30)
+    assert session.recording_state is RecordingState.RECORDING
+    session.process_midi_message(mido.Message("note_off", note=70), 40)
+    assert session.recording_state is RecordingState.IDLE
+    assert [(n.start, n.duration) for n in tape.intervals()] == [(0, 10), (40, 60)]
+    session.close()
+
+
 def test_session_limits_initial_and_updated_bpm_to_300():
     session, _ = make_session()
     session.set_bpm(300)

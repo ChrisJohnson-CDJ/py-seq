@@ -9,7 +9,7 @@ from articulator import Articulator, LiveVoice, NoteAction
 from interval_resolver import RecordMode
 from midi_output import MidiOutputAdapter, MidiOutputError
 from pre_processor import VoiceEvent, VoiceEventType
-from playback_scheduler import PlaybackEvent, PlaybackScheduler
+from playback_scheduler import PlaybackEvent, PlaybackEventKind, PlaybackScheduler
 from recorder import Recorder
 
 
@@ -78,6 +78,8 @@ class PlaybackCoordinator:
         self._suppressed_recording_gesture_id: int | None = None
         self._muted_channels: set[int] = set()
         self._output_suppressed_channels: set[int] = set()
+        self._deferred_onset: tuple[PlaybackChannel, int] | None = None
+        self._deferred_events: list[PlaybackEvent] = []
 
     @property
     def current_tick(self) -> int:
@@ -200,18 +202,18 @@ class PlaybackCoordinator:
             _tick(offset, "phase offset")
 
         errors: list[MidiOutputError] = []
+        punching = tuple(channel.recorder.punching for channel in self.channels)
         for channel in self.channels:
             channel.recorder.advance(tick)
         for index in disarm_channels:
             self.channels[index].recorder.set_record_armed(False, tick)
 
-        for channel in self.channels:
+        for index, channel in enumerate(self.channels):
             if channel.scheduler.running:
                 try:
-                    self._apply_events(
-                        channel,
-                        channel.scheduler.advance_before(tick),
-                    )
+                    events = channel.scheduler.advance_before(tick)
+                    if not punching[index]:
+                        self._apply_events(channel, events)
                 except MidiOutputError as error:
                     errors.append(error)
 
@@ -241,10 +243,12 @@ class PlaybackCoordinator:
                 channel.scheduler.reset_phase(tick)
                 channel.scheduler.set_phase_origin_tick(tick - phase_offsets[index])
 
-        for channel in self.channels:
+        for index, channel in enumerate(self.channels):
             if channel.scheduler.running:
                 try:
                     self._reconcile(channel, tick)
+                    if punching[index] and index in phase_locked_channels:
+                        self._resume_punched_note(channel, tick)
                 except MidiOutputError as error:
                     errors.append(error)
 
@@ -256,8 +260,59 @@ class PlaybackCoordinator:
         tick = _tick(tick)
         self._advance_to(tick)
         channel = self._channel(channel_index)
+        was_punching = channel.recorder.punching
         channel.recorder.set_record_armed(armed, tick)
         self._reconcile(channel, tick)
+        if was_punching and not channel.recorder.punching:
+            self._resume_punched_note(channel, tick)
+
+    def erase_at(self, channel_index: int, tick: int) -> None:
+        self._advance_to(_tick(tick))
+        channel = self._channel(channel_index)
+        channel.recorder.erase_at(tick)
+        self._reconcile(channel, tick)
+
+    def defer_input_onsets(self, channel_index: int, tick: int) -> None:
+        """Delay same-tick onsets until a subtractive control is resolved."""
+        if self._deferred_onset is not None:
+            raise RuntimeError("an input onset is already deferred")
+        self._deferred_onset = (self._channel(channel_index), _tick(tick))
+        self._deferred_events.clear()
+
+    def finish_input_onsets(self, *, consumed: bool) -> None:
+        """Restore an onset when the input did not trigger an active edit."""
+        deferred = self._deferred_onset
+        self._deferred_onset = None
+        events = self._deferred_events
+        self._deferred_events = []
+        if deferred is None:
+            raise RuntimeError("no input onset is deferred")
+        channel, _ = deferred
+        if not consumed and channel.scheduler.running:
+            for event in reversed(events):
+                if event.interval == channel.scheduler.active_interval:
+                    self._apply_events(channel, (event,))
+                    break
+
+    def set_punch_gate(self, channel_index: int, active: bool, tick: int) -> None:
+        self._advance_to(_tick(tick))
+        channel = self._channel(channel_index)
+        was_punching = channel.recorder.punching
+        channel.recorder.set_punch_gate(active, tick)
+        if not was_punching and channel.recorder.punching:
+            self._emit_for_channel(channel, channel.articulator.reset_playback())
+        elif was_punching and not channel.recorder.punching:
+            self._resume_punched_note(channel, tick)
+
+    def _resume_punched_note(self, channel: PlaybackChannel, tick: int) -> None:
+        interval = channel.scheduler.active_interval
+        if (
+            channel.scheduler.running and interval is not None
+            and channel.articulator.active_source != "playback"
+        ):
+            self._apply_events(
+                channel, (PlaybackEvent(PlaybackEventKind.ONSET, tick, interval),)
+            )
 
     def set_record_mode(
         self, channel_index: int, mode: RecordMode, tick: int
@@ -265,8 +320,11 @@ class PlaybackCoordinator:
         tick = _tick(tick)
         self._advance_to(tick)
         channel = self._channel(channel_index)
+        was_punching = channel.recorder.punching
         channel.recorder.set_mode(mode, tick)
         self._reconcile(channel, tick)
+        if was_punching and not channel.recorder.punching:
+            self._resume_punched_note(channel, tick)
 
     def set_record_coalesce(
         self, channel_index: int, coalesce: bool, tick: int
@@ -454,9 +512,12 @@ class PlaybackCoordinator:
         tick = _tick(tick)
         self._advance_to(tick)
         channel = self.channels[self._focused_channel]
+        was_punching = channel.recorder.punching
         channel.recorder.reset_input(tick)
         self._reconcile(channel, tick)
         self._emit_for_channel(channel, channel.articulator.set_live_voice(None))
+        if was_punching:
+            self._resume_punched_note(channel, tick)
         self._input_gesture_id = None
         self._suppressed_recording_gesture_id = None
 
@@ -471,16 +532,23 @@ class PlaybackCoordinator:
         overwriting_silence = tuple(
             channel.recorder.overwriting_silence for channel in self.channels
         )
-        for channel in self.channels:
+        punching = tuple(channel.recorder.punching for channel in self.channels)
+        for index, channel in enumerate(self.channels):
             if channel.scheduler.running:
-                self._reconcile(channel, self._current_tick)
+                if punching[index]:
+                    channel.scheduler.reconcile(self._current_tick)
+                else:
+                    self._reconcile(channel, self._current_tick)
         for index, channel in enumerate(self.channels):
             if channel.scheduler.running:
                 events = channel.scheduler.advance(tick)
-                if not overwriting_silence[index]:
+                if not overwriting_silence[index] and not punching[index]:
                     self._apply_events(channel, events)
-        for channel in self.channels:
-            self._reconcile(channel, tick)
+        for index, channel in enumerate(self.channels):
+            if punching[index]:
+                channel.scheduler.reconcile(tick)
+            else:
+                self._reconcile(channel, tick)
         self._current_tick = tick
 
     def _reconcile(self, channel: PlaybackChannel, tick: int) -> None:
@@ -489,6 +557,16 @@ class PlaybackCoordinator:
     def _apply_events(
         self, channel: PlaybackChannel, events: tuple[PlaybackEvent, ...]
     ) -> None:
+        if self._deferred_onset is not None:
+            target, tick = self._deferred_onset
+            if channel is target:
+                ready = []
+                for event in events:
+                    if event.tick == tick and event.kind is PlaybackEventKind.ONSET:
+                        self._deferred_events.append(event)
+                    else:
+                        ready.append(event)
+                events = tuple(ready)
         self._emit_for_channel(channel, self._actions_for_events(channel, events))
 
     @staticmethod

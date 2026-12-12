@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Callable
 
 from interval_resolver import (
     EraseRegion,
@@ -12,6 +13,7 @@ from interval_resolver import (
 )
 from pre_processor import VoiceEvent, VoiceEventType
 from tape import IntervalInsert, Tape, TapeEdit, VoiceInterval
+from .subtractive import erase_region, gesture_region
 
 
 def _integer(value: object, name: str, *, minimum: int | None = None) -> int:
@@ -69,6 +71,7 @@ class Recorder:
         fragment_threshold_ticks: int,
         mode: RecordMode = RecordMode.OVERDUB,
         coalesce: bool = False,
+        allocate_gesture: Callable[[], int] | None = None,
     ) -> None:
         if not isinstance(tape, Tape):
             raise TypeError("tape must be a Tape")
@@ -76,6 +79,8 @@ class Recorder:
             raise TypeError("mode must be a RecordMode")
         if not isinstance(coalesce, bool):
             raise TypeError("coalesce must be a bool")
+        if allocate_gesture is not None and not callable(allocate_gesture):
+            raise TypeError("allocate_gesture must be callable")
         self._fragment_threshold_ticks = _integer(
             fragment_threshold_ticks, "fragment_threshold_ticks", minimum=0
         )
@@ -90,6 +95,8 @@ class Recorder:
         self._current_tick = 0
         self._coverage_cursor: int | None = None
         self._phase_origin_tick = 0
+        self._punch_gate = False
+        self._allocate_gesture = allocate_gesture
 
     @property
     def mode(self) -> RecordMode:
@@ -131,6 +138,49 @@ class Recorder:
     @property
     def phase_origin_tick(self) -> int:
         return self._phase_origin_tick
+
+    @property
+    def punching(self) -> bool:
+        return (
+            self._punch_gate and self.record_armed and self.transport_running
+            and self.mode is RecordMode.PUNCH
+        )
+
+    def set_punch_gate(self, active: bool, tick: int) -> None:
+        if not isinstance(active, bool):
+            raise TypeError("active must be a bool")
+        self._advance_to(tick)
+        self._punch_gate = active and self.record_armed and self.transport_running
+
+    def erase_at(self, tick: int) -> None:
+        self._advance_to(tick)
+        if not self.record_armed or not self.transport_running:
+            return
+        if self.mode not in (RecordMode.ERASE_NOTE, RecordMode.ERASE_GESTURE):
+            return
+        target = self.tape.at(tick - self._phase_origin_tick)
+        if target is None:
+            return
+        start, duration = (
+            gesture_region(self.tape, target)
+            if self.mode is RecordMode.ERASE_GESTURE
+            else (target.start, target.duration)
+        )
+        self._erase(start, duration)
+
+    def _erase(self, start: int, duration: int) -> None:
+        next_gesture = max(
+            (item.gesture_id for item in self.tape.intervals()), default=0
+        )
+
+        def allocate() -> int:
+            nonlocal next_gesture
+            if self._allocate_gesture is not None:
+                return self._allocate_gesture()
+            next_gesture += 1
+            return next_gesture
+
+        erase_region(self.tape, self.resolver, start, duration, allocate)
 
     def set_phase_origin_tick(self, tick: int) -> None:
         tick = _integer(tick, "phase_origin_tick")
@@ -189,6 +239,7 @@ class Recorder:
             return
         if not armed:
             self._close_pending(tick)
+            self._punch_gate = False
         self._record_armed = armed
         self._open_pending(tick)
         self._refresh_coverage_cursor(tick)
@@ -201,6 +252,7 @@ class Recorder:
         if mode is self.mode:
             return
         self._close_pending(tick)
+        self._punch_gate = False
         self._mode = mode
         self._open_pending(tick)
         self._refresh_coverage_cursor(tick)
@@ -229,6 +281,7 @@ class Recorder:
             return
         if not running:
             self._close_pending(tick)
+            self._punch_gate = False
         self._transport_running = running
         self._open_pending(tick)
         self._refresh_coverage_cursor(tick)
@@ -249,6 +302,7 @@ class Recorder:
         self._advance_to(tick)
         self._close_pending(tick)
         self._selected_voice = None
+        self._punch_gate = False
         self._refresh_coverage_cursor(tick)
 
     def clear(self, tick: int) -> None:
@@ -276,6 +330,11 @@ class Recorder:
                         min(tick - self._current_tick, length),
                     )
                 )
+        if self.punching and tick > self._current_tick and self.tape.length_ticks:
+            self._erase(
+                self._tape_start(self._current_tick),
+                min(tick - self._current_tick, self.tape.length_ticks),
+            )
         if self.overwriting_silence:
             if self._coverage_cursor is None:
                 self._coverage_cursor = self._current_tick
@@ -300,7 +359,7 @@ class Recorder:
             and self.record_armed
             and self.transport_running
             and self.selected_voice is not None
-            and self.mode is not RecordMode.REPLACE_PITCH
+            and self.mode in (RecordMode.OVERDUB, RecordMode.OVERWRITE)
         ):
             self._pending_segment = PendingSegment(
                 tick, self.selected_voice, self.mode, self._coalesce

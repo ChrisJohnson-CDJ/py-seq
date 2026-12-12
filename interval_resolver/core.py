@@ -20,6 +20,9 @@ class RecordMode(Enum):
     OVERDUB = auto()
     OVERWRITE = auto()
     REPLACE_PITCH = auto()
+    ERASE_NOTE = auto()
+    ERASE_GESTURE = auto()
+    PUNCH = auto()
 
 
 @dataclass(frozen=True)
@@ -72,8 +75,8 @@ class IntervalResolver:
             raise TypeError("mode must be a RecordMode")
         if not isinstance(coalesce, bool):
             raise TypeError("coalesce must be a bool")
-        if mode is RecordMode.REPLACE_PITCH:
-            raise ValueError("pitch replacement is handled by the recorder")
+        if mode not in (RecordMode.OVERDUB, RecordMode.OVERWRITE):
+            raise ValueError("this recording mode is handled by the recorder")
         threshold = _integer(
             fragment_threshold_ticks, "fragment_threshold_ticks", minimum=0
         )
