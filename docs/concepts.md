@@ -34,6 +34,8 @@ flowchart LR
 The input voice uses the most recently pressed distinct held pitch. For the
 effect of recording modes on this material, see [Recording](recording.md).
 
+![Tape showing notes, gestures, rest, beat grid and distinct origin and playhead markers](assets/diagrams/tape_anatomy.png)
+
 ## Playheads and origins
 
 - The **playhead** is the current position in a channel's loop. It moves as

@@ -69,6 +69,8 @@ active or pending recording involving the channel. Normal resets and copying
 preserve the offset; `reset hard` clears unlocked offsets. The
 [persistence API](session_persistence.md) also saves and restores offsets.
 
+![Unchanged source notes with initial, deferred and reset playhead and phase positions](assets/diagrams/phase_navigation.png)
+
 These actual interface captures show the same populated session before a phase
 change, after setting channel A's phase to one beat without moving playback,
 and immediately after a reset. The gold lines mark the stored phase origin;

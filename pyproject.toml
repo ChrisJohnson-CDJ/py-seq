@@ -31,6 +31,9 @@ docs = [
   "matplotlib==3.10.8",
   "pygame==2.6.1",
 ]
+diagrams = [
+  "CairoSVG==2.8.2",
+]
 
 [project.scripts]
 py-seq-gui = "py_seq.pygame_gui:main"

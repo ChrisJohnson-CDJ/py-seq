@@ -52,6 +52,8 @@ choose `immediate` when the playhead should move now. See
 
 ## Polymeter and coordinated change
 
+![Three-beat and four-beat loops aligned on a common twelve-beat timeline](assets/diagrams/parallel_loops.png)
+
 Give two channels different loop lengths and let them repeat against the shared
 transport. Their boundaries diverge and later meet according to those lengths.
 Set phase offsets, lock a channel to keep its playhead through a reset, and reset

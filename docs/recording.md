@@ -197,10 +197,11 @@ fragment and assigns new IDs to trailing fragments.
 For a gesture occupying the entire circular loop, a single hole leaves one
 connected fragment around the origin, which keeps its ID.
 
-![A punch removes part of a gesture, leaving two independently identified fragments](assets/punch-before-after.svg)
+![Before and after gesture erasure and punching, with the original tape length preserved](assets/diagrams/subtractive.png)
 
-The illustration is generated from tape snapshots before and after a punch.
-Dashed lines mark the input gate; colors and `G` labels distinguish gesture IDs.
+The illustrated events are checked against session operations in the diagram
+tests. Dashed gate boundaries mark the punched interval; `G` labels distinguish
+gesture identities.
 
 ## Gesture coalescing
 

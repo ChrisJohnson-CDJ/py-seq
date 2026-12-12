@@ -68,6 +68,37 @@ generator uses the current private GUI draw and snapshot helpers, so changes
 to those helpers may require updating it. The proof-of-concept tape plot does
 not yet render notes crossing the circular seam.
 
+For the separate, application-independent SVG diagram proof of concept:
+
+```bash
+python -m pip install -e ".[diagrams]"
+python -m tools.doc_diagrams.generate                    # all
+python -m tools.doc_diagrams.generate tape_anatomy       # one diagram
+python -m tools.doc_diagrams.generate style_reference
+python -m tools.doc_diagrams.generate --png-from docs/assets/diagrams/tape_anatomy.svg
+```
+
+SVGs are canonical; PNGs are rasterized from them at twice the SVG dimensions.
+Use `--output-dir PATH` to write elsewhere. The
+[style reference](docs/assets/diagrams/style_reference.png) ([SVG](docs/assets/diagrams/style_reference.svg))
+is generated from the same semantic styles and primitives as the diagrams.
+The examples use explicit beat coordinates and are checked against session
+behavior; the renderer itself does not import the application. New examples can
+compose `Diagram` and `Lane` from `tools/doc_diagrams/drawing.py`, while
+`tools/doc_diagrams/style.py` owns the appearance.
+
+Concept diagrams use compact, stylized tape lanes on black backgrounds and a
+shared palette rather than imitating the interface. Use clips from the Pygame
+UI for illustrations of the actual interface.
+
+CairoSVG needs the native Cairo library. Depending on the platform and
+available wheels, installation may also need a compiler, Python and libffi
+headers: see the [CairoSVG installation instructions](https://cairosvg.org/documentation/#installation).
+Fonts and native libraries can affect PNG output across machines. The POC
+currently uses MIDI pitches 60–72, fixed panel placements, and explicit source,
+phase and playback coordinates; authors must place labels and gesture spans
+and construct repeated loops themselves.
+
 ## License
 
 Copyright (C) 2026 Christopher Johnson
