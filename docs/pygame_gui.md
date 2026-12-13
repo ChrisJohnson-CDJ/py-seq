@@ -15,7 +15,8 @@ GUI redraws do not control transport or recording.
 | Page Up | Select the previous channel not excluded by `skip` |
 | Enter | Arm recording, cancel a waiting start, stop recording, or cancel a pending stop |
 | Backspace | Toggle overwrite for the selected channel; enabling overwrite also arms recording |
-| `\` | Toggle pitch replace mode; enabling it also arms recording |
+| `\` | Cycle pitch replace, punch (free-form erase), erase note, erase gesture, then overdub |
+| `|` (Shift-`\`) | Switch directly to overdub |
 | Delete | Clear the selected channel's tape and immediately stop any sounding playback note |
 | D | Toggle loop-length display between beats and seconds |
 | M | Toggle mute for the selected channel; any sounding note is stopped immediately, while recording and playback continue silently |

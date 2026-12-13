@@ -164,6 +164,8 @@ class FourChannelSession:
         self.coordinator = PlaybackCoordinator(channels)
         self._punch_notes: dict[int, int] = {}
         self._control_notes: dict[int, int] = {}
+        self._passthrough_subtractive_gesture = False
+        self._subtractive_control_gesture = False
         self._record_armed = False
         self._mode = RecordMode.OVERDUB
         self._coalesce = False
@@ -1449,6 +1451,23 @@ class FourChannelSession:
             and self._stop_mode is RecordingStopMode.MIDI_TRANSPORT
         ):
             self._finish_recording_window(tick)
+        active = (
+            self.transport_running
+            and self._recording_state in (
+                RecordingState.RECORDING, RecordingState.WAITING_STOP
+            )
+            and self.recorders[self.active_channel].record_armed
+        )
+        intercept_subtractive_input = (
+            active
+            and self._mode in _SUBTRACTIVE_MODES
+            and not self._passthrough_subtractive_gesture
+        )
+        control_input = (
+            self._mode in _SUBTRACTIVE_MODES
+            and not self._passthrough_subtractive_gesture
+            and (active or self._subtractive_control_gesture)
+        )
         normalized_message = (
             message.copy(channel=0)
             if message_type in ("note_on", "note_off")
@@ -1457,7 +1476,7 @@ class FourChannelSession:
         midi_event = adapt_mido_message(normalized_message, timestamp_ns=0)
         process_voice = True
         consumed = False
-        if self._mode in _SUBTRACTIVE_MODES and message_type in ("note_on", "note_off"):
+        if control_input and message_type in ("note_on", "note_off"):
             note = midi_event.pitch
             if note is None:
                 raise RuntimeError("normalized note event has no pitch")
@@ -1488,26 +1507,33 @@ class FourChannelSession:
                 and self._start_mode is RecordingStartMode.NEXT_GESTURE
             ):
                 self._count_start_gesture(tick)
-            if self._mode not in _SUBTRACTIVE_MODES:
+            if (
+                voice_event.kind is VoiceEventType.VOICE_START
+                and self._mode in _SUBTRACTIVE_MODES
+                and not intercept_subtractive_input
+            ):
+                self._passthrough_subtractive_gesture = True
+            elif (
+                voice_event.kind is VoiceEventType.VOICE_START
+                and intercept_subtractive_input
+            ):
+                self._subtractive_control_gesture = True
+            if (
+                self._mode not in _SUBTRACTIVE_MODES
+                or self._passthrough_subtractive_gesture
+            ):
                 self.coordinator.handle_voice_event(voice_event, tick)
 
-        if self._mode in _SUBTRACTIVE_MODES and message_type in ("note_on", "note_off"):
+        if intercept_subtractive_input and message_type in ("note_on", "note_off"):
             note = midi_event.pitch
             if note is None:
                 raise RuntimeError("normalized note event has no pitch")
             note_on = midi_event.kind is MidiInputEventType.NOTE_ON
-            active = (
-                self.transport_running
-                and self._recording_state in (
-                    RecordingState.RECORDING, RecordingState.WAITING_STOP
-                )
-                and self.recorders[self.active_channel].record_armed
-            )
-            if active and self._mode in (RecordMode.ERASE_NOTE, RecordMode.ERASE_GESTURE):
+            if self._mode in (RecordMode.ERASE_NOTE, RecordMode.ERASE_GESTURE):
                 if note_on:
                     self.coordinator.erase_at(self.active_channel, tick)
                     consumed = True
-            elif active and self._mode is RecordMode.PUNCH:
+            elif self._mode is RecordMode.PUNCH:
                 if note_on:
                     self._punch_notes[note] = self._punch_notes.get(note, 0) + 1
                     consumed = True
@@ -1523,6 +1549,8 @@ class FourChannelSession:
 
         if voice_event is not None:
             if voice_event.kind is VoiceEventType.VOICE_END:
+                self._passthrough_subtractive_gesture = False
+                self._subtractive_control_gesture = False
                 self._complete_gesture(tick)
         return consumed
 
@@ -1541,6 +1569,8 @@ class FourChannelSession:
         except Exception as error:
             errors.append(error)
         self.preprocessor.reset()
+        self._passthrough_subtractive_gesture = False
+        self._subtractive_control_gesture = False
         if errors:
             raise ExceptionGroup("failed to close four-channel session", errors)
 
@@ -1551,6 +1581,8 @@ class FourChannelSession:
             self.preprocessor.reset()
             self._punch_notes.clear()
             self._control_notes.clear()
+            self._passthrough_subtractive_gesture = False
+            self._subtractive_control_gesture = False
 
     def panic(self) -> None:
         errors: list[Exception] = []
@@ -1571,6 +1603,8 @@ class FourChannelSession:
             self.preprocessor.reset()
             self._punch_notes.clear()
             self._control_notes.clear()
+            self._passthrough_subtractive_gesture = False
+            self._subtractive_control_gesture = False
         if mode in _SUBTRACTIVE_MODES:
             self._punch_notes.clear()
         if mode in _SUBTRACTIVE_MODES or mode is RecordMode.REPLACE_PITCH:

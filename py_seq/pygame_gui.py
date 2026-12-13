@@ -1495,7 +1495,14 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                         elif event.key == pygame.K_BACKSPACE:
                             runtime.submit(GuiIntentKind.OVERWRITE_TOGGLE)
                         elif event.key == pygame.K_BACKSLASH:
-                            runtime.submit(GuiIntentKind.PITCH_REPLACE_TOGGLE)
+                            if getattr(event, "mod", 0) & pygame.KMOD_SHIFT:
+                                runtime.submit(
+                                    GuiIntentKind.RECORD_MODE,
+                                    channel_id=snapshot.selected_channel_id,
+                                    value="overdub",
+                                )
+                            else:
+                                runtime.submit(GuiIntentKind.RECORD_MODE_CYCLE)
                         elif event.key == pygame.K_DELETE:
                             runtime.submit(
                                 GuiIntentKind.CLEAR_TAPE,

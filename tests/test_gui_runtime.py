@@ -1493,6 +1493,25 @@ def test_record_mode_hotkeys_are_exclusive_and_rearm_when_disarmed():
     runtime.close()
 
 
+def test_record_mode_cycle_advances_through_requested_modes():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    cycle = GuiIntent(1, 0, GuiIntentKind.RECORD_MODE_CYCLE)
+
+    for expected in (
+        "REPLACE_PITCH",
+        "PUNCH",
+        "ERASE_NOTE",
+        "ERASE_GESTURE",
+        "OVERDUB",
+    ):
+        runtime._apply_intent(cycle, 0)
+        assert session.mode.name == expected
+
+    assert session.record_armed
+    runtime.close()
+
+
 def test_pitch_replace_recording_toggle_sequence_updates_channel_status():
     session, _ = make_session()
     session.toggle_transport()
@@ -2261,14 +2280,21 @@ def test_gui_backspace_deletes_command_tokens_and_preserves_recording_hotkeys(mo
         def close(self, timeout=None):
             pass
 
-    def key(code, text=""):
-        return SimpleNamespace(type=1, key=code, unicode=text)
+    def key(code, text="", mod=0):
+        return SimpleNamespace(type=1, key=code, unicode=text, mod=mod)
 
     def text_events(text):
         return tuple(key(0, char) for char in text)
 
     events = iter((
-        (key(8), key(92), key(27), *text_events("bpm 120"), key(13)),
+        (
+            key(8),
+            key(92),
+            key(92, "|", mod=1),
+            key(27),
+            *text_events("bpm 120"),
+            key(13),
+        ),
         (key(273), key(8)),
         (*text_events("60"), key(13)),
         (*text_events("midi label Soft Pad  "), key(8)),
@@ -2281,7 +2307,7 @@ def test_gui_backspace_deletes_command_tokens_and_preserves_recording_hotkeys(mo
     fake_pygame = SimpleNamespace(
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
-        K_BACKSPACE=8, K_BACKSLASH=92, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
+        K_BACKSPACE=8, K_BACKSLASH=92, KMOD_SHIFT=1, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
         K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(
@@ -2298,7 +2324,11 @@ def test_gui_backspace_deletes_command_tokens_and_preserves_recording_hotkeys(mo
 
     assert displayed[1:7] == ["bpm ", "", "midi label Soft ", "midi label ", "", ""]
     assert [kind for kind, _ in submitted].count(GuiIntentKind.OVERWRITE_TOGGLE) == 1
-    assert [kind for kind, _ in submitted].count(GuiIntentKind.PITCH_REPLACE_TOGGLE) == 1
+    assert [kind for kind, _ in submitted].count(GuiIntentKind.RECORD_MODE_CYCLE) == 1
+    assert (
+        GuiIntentKind.RECORD_MODE,
+        {"channel_id": "channel-1", "value": "overdub"},
+    ) in submitted
     assert [
         kwargs["value"] for kind, kwargs in submitted if kind is GuiIntentKind.BPM_CHANGE
     ] == [120.0, 60.0]

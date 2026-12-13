@@ -153,6 +153,7 @@ class GuiIntentKind(Enum):
     SKIP_CHANNEL = auto()
     OVERWRITE_TOGGLE = auto()
     PITCH_REPLACE_TOGGLE = auto()
+    RECORD_MODE_CYCLE = auto()
     RECORD_MODE = auto()
     MUTE_TOGGLE = auto()
     PHASE_LOCK_TOGGLE = auto()
@@ -1319,6 +1320,27 @@ class FourChannelGuiRuntime:
                 self.session.set_recording_armed(True)
             else:
                 self.session.toggle_pitch_replace()
+            self._sync_live_voices(tick)
+            return
+        if intent.kind is GuiIntentKind.RECORD_MODE_CYCLE:
+            next_mode = {
+                RecordMode.OVERDUB: RecordMode.REPLACE_PITCH,
+                RecordMode.REPLACE_PITCH: RecordMode.PUNCH,
+                RecordMode.PUNCH: RecordMode.ERASE_NOTE,
+                RecordMode.ERASE_NOTE: RecordMode.ERASE_GESTURE,
+                RecordMode.ERASE_GESTURE: RecordMode.OVERDUB,
+                RecordMode.OVERWRITE: RecordMode.REPLACE_PITCH,
+            }[self.session.mode]
+            if next_mode is RecordMode.REPLACE_PITCH:
+                self.session.toggle_pitch_replace()
+            elif next_mode in (
+                RecordMode.PUNCH,
+                RecordMode.ERASE_NOTE,
+                RecordMode.ERASE_GESTURE,
+            ):
+                self.session.set_subtractive_mode(next_mode)
+            else:
+                self.session.set_overdub_mode()
             self._sync_live_voices(tick)
             return
         if intent.kind is GuiIntentKind.RECORD_MODE:

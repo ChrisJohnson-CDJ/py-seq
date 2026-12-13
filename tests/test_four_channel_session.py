@@ -114,32 +114,44 @@ def test_subtractive_note_on_at_playback_onset_does_not_retrigger(mode):
     session.close()
 
 
-def test_control_note_while_waiting_does_not_suppress_playback_onset():
+@pytest.mark.parametrize(
+    "mode", [RecordMode.ERASE_NOTE, RecordMode.ERASE_GESTURE, RecordMode.PUNCH]
+)
+def test_control_note_while_waiting_passes_through_and_does_not_suppress_playback_onset(mode):
     session, sinks = make_session((3840, 100, 100, 100))
     session.tape(0).insert(IntervalInsert(20, 20, 60, 90, 1))
     session.configure_recording_sync(start_mode=RecordingStartMode.NEXT_BEAT)
     session.toggle_transport()
-    session.set_subtractive_mode(RecordMode.ERASE_NOTE)
-    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 20)
+    session.set_subtractive_mode(mode)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 10)
+    session.process_midi_message(mido.Message("note_off", note=70), 15)
+    session.advance(20)
     assert session.recording_state is RecordingState.WAITING_START
-    assert [(m.type, m.note) for m in sinks[0].messages] == [("note_on", 60)]
+    assert [(m.type, m.note) for m in sinks[0].messages] == [
+        ("note_on", 70), ("note_off", 70), ("note_on", 60)
+    ]
     session.close()
 
 
-def test_gesture_triggered_start_suppresses_erased_note_onset():
+@pytest.mark.parametrize(
+    "mode", [RecordMode.ERASE_NOTE, RecordMode.ERASE_GESTURE, RecordMode.PUNCH]
+)
+def test_gesture_triggered_start_passes_through_the_triggering_gesture(mode):
     session, sinks = make_session((100, 100, 100, 100))
-    session.tape(0).insert(IntervalInsert(20, 20, 60, 90, 1))
     session.configure_recording_sync(start_mode=RecordingStartMode.NEXT_GESTURE)
     session.toggle_transport()
-    session.set_subtractive_mode(RecordMode.ERASE_NOTE)
+    session.set_subtractive_mode(mode)
     session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 20)
+    session.process_midi_message(mido.Message("note_off", note=70), 30)
     assert session.recording_state is RecordingState.RECORDING
     assert session.tape(0).intervals() == ()
-    assert sinks[0].messages == []
+    assert [(m.type, m.note) for m in sinks[0].messages] == [
+        ("note_on", 70), ("note_off", 70)
+    ]
     session.close()
 
 
-def test_scheduled_recording_stop_restores_simultaneous_playback_onset():
+def test_scheduled_recording_stop_passes_through_input_after_boundary():
     session, sinks = make_session((100, 100, 100, 100))
     session.tape(0).insert(IntervalInsert(20, 20, 60, 90, 1))
     session.configure_recording_sync(
@@ -150,7 +162,7 @@ def test_scheduled_recording_stop_restores_simultaneous_playback_onset():
     session.process_midi_message(mido.Message("note_on", note=70, velocity=1), 20)
     assert session.recording_state is RecordingState.IDLE
     assert len(session.tape(0).intervals()) == 1
-    assert [(m.type, m.note) for m in sinks[0].messages] == [("note_on", 60)]
+    assert ("note_on", 70) in [(m.type, m.note) for m in sinks[0].messages]
     session.close()
 
 
@@ -322,7 +334,8 @@ def test_subtractive_mode_waits_for_recording_start_and_stops_at_boundary():
     session.process_midi_message(mido.Message("note_on", note=90, velocity=1), 200)
     session.process_midi_message(mido.Message("note_off", note=90), 300)
     assert [(n.start, n.duration) for n in tape.intervals()] == [(0, 3000)]
-    assert not any(m.type == "note_on" and m.note == 90 for m in sinks[0].messages)
+    assert any(m.type == "note_on" and m.note == 90 for m in sinks[0].messages)
+    assert any(m.type == "note_off" and m.note == 90 for m in sinks[0].messages)
     session.process_midi_message(mido.Message("note_on", note=91, velocity=1), 1000)
     session.advance(1500)
     assert session.recording_state is RecordingState.IDLE

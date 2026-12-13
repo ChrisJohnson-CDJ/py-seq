@@ -149,8 +149,9 @@ notes or define an empty loop. Live input still sounds over silence. A held live
 note replaces every note it intersects, and the last live pitch within each
 recorded note's half-open boundaries wins. If live input ends inside a replaced
 note, its sound continues until the recorded note ends. A voice change at or
-after the recorded end does not alter that note. Press backslash again to return
-to overdub; Backspace switches to overwrite. Recording start and stop settings
+after the recorded end does not alter that note. Backslash cycles through pitch
+replace, punch (free-form erase), erase note, erase gesture, and overdub.
+Shift-backslash switches directly to overdub. Recording start and stop settings
 also apply to pitch replace.
 
 Overwrite and pitch replace are mutually exclusive: enabling either switches
@@ -178,8 +179,9 @@ Pitch replace: Keep note timing; change intersected notes to the live pitch.
 exclusive recording modes and arm recording. The usual start and stop settings
 apply; an armed session may contain any number of erasures. Use `record overdub`
 to return to overdubbing. The selected mode remains selected when disarmed.
-MIDI notes are silent control input while a subtractive mode is selected, even
-when recording is waiting or disarmed. An undefined loop is left unchanged.
+MIDI notes are intercepted as silent control input only while subtractive
+recording is active. While recording is waiting to start or is disarmed, input
+notes pass through to the output normally. An undefined loop is left unchanged.
 
 In note or gesture erase mode, each nonzero-velocity `note_on` deletes the note
 or contiguous same-gesture material under the playhead. Pitch and velocity do
