@@ -74,9 +74,10 @@ when you move past the newest entry. Recalled commands can be edited without
 changing saved entries. Rejected commands are not added, and history is cleared
 when the application restarts.
 
-In command entry, **Backspace** removes the last whitespace-delimited token and
-any trailing spaces, leaving the preceding separator in place for replacement.
-This also applies to recalled commands and words in MIDI device names or labels.
+In command entry, **Backspace** removes the previous character. **Shift-Backspace**
+removes the last whitespace-delimited token and any trailing spaces, leaving the
+preceding separator in place. This also applies to recalled commands and words
+in MIDI device names or labels.
 
 ### Completion
 

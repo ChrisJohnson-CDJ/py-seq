@@ -1384,7 +1384,10 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                             command_text = command_history.next(command_text)
                         elif event.key == pygame.K_BACKSPACE:
                             completion.cancel()
-                            command_text = re.sub(r"\S+\s*$|\s+$", "", command_text)
+                            if getattr(event, "mod", 0) & pygame.KMOD_SHIFT:
+                                command_text = re.sub(r"\S+\s*$|\s+$", "", command_text)
+                            else:
+                                command_text = command_text[:-1]
                         elif event.key == pygame.K_TAB:
                             _, completion_error = completion.complete(command_text)
                             if completion_error:

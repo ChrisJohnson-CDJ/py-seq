@@ -515,7 +515,7 @@ def test_tuning_suppresses_other_loops_sharing_the_same_midi_route():
           ("note_on", 48), ("note_off", 48), ("note_on", 60),
           ("note_off", 60), ("note_on", 12), ("note_off", 12)]),
         ([*"tune C3", 27], [("note_on", 48), ("note_off", 48)]),
-        ([*"tu c2", 8, *"C4", 13],
+        ([*"tu c2", 8, *"4", 13],
          [("note_on", 36), ("note_off", 36), ("note_on", 60), ("note_off", 60)]),
     ],
 )
@@ -558,7 +558,7 @@ def test_gui_tuning_sounds_immediately_and_stops_on_exit(monkeypatch, keys, expe
     fake_pygame = SimpleNamespace(
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_r=114,
         K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
-        K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
+        K_BACKSPACE=8, KMOD_SHIFT=1, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
         K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(set_mode=lambda *args: object(),
@@ -2276,7 +2276,7 @@ def test_gui_routes_bpm_and_tempo_commands(monkeypatch):
     assert displayed[:5] == [(True, "")] * 4 + [(False, "")]
     real_runtime.close()
 
-def test_gui_backspace_deletes_command_tokens_and_preserves_recording_hotkeys(monkeypatch):
+def test_gui_backspace_deletes_characters_or_shift_deletes_tokens(monkeypatch):
     session, _ = make_session()
     real_runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
     snapshot = real_runtime.get_snapshot()
@@ -2326,11 +2326,14 @@ def test_gui_backspace_deletes_command_tokens_and_preserves_recording_hotkeys(mo
             key(13),
         ),
         (key(273), key(8)),
+        (key(8, mod=1),),
         (*text_events("60"), key(13)),
         (*text_events("midi label Soft Pad  "), key(8)),
-        (key(8),),
-        (key(8), key(8), key(8), key(8)),
+        (key(8, mod=1),),
+        (key(8, mod=1),),
+        (key(8, mod=1), key(8, mod=1), key(8, mod=1), key(8)),
         (*text_events("p007:042"), key(8)),
+        (key(8, mod=1),),
         (SimpleNamespace(type=2),),
     ))
     displayed = []
@@ -2352,7 +2355,10 @@ def test_gui_backspace_deletes_command_tokens_and_preserves_recording_hotkeys(mo
     monkeypatch.setattr(pygame_gui, "_draw_ui", lambda *args: displayed.append(args[7]))
     pygame_gui.run_gui(FakeRuntime())  # pyright: ignore[reportArgumentType]
 
-    assert displayed[1:7] == ["bpm ", "", "midi label Soft ", "midi label ", "", ""]
+    assert displayed[1:10] == [
+        "bpm 12", "bpm ", "", "midi label Soft Pad ", "midi label Soft ",
+        "midi label ", "", "p007:04", "",
+    ]
     assert [kind for kind, _ in submitted].count(GuiIntentKind.OVERWRITE_TOGGLE) == 1
     assert [kind for kind, _ in submitted].count(GuiIntentKind.RECORD_MODE_CYCLE) == 1
     assert (
@@ -2619,8 +2625,8 @@ def test_gui_completion_preview_commit_cancel_and_submit(monkeypatch):
         def close(self, timeout=None):
             pass
 
-    def key(code, text=""):
-        return SimpleNamespace(type=1, key=code, unicode=text)
+    def key(code, text="", mod=0):
+        return SimpleNamespace(type=1, key=code, unicode=text, mod=mod)
 
     def text_events(text):
         return tuple(key(0, char) for char in text)
@@ -2639,7 +2645,7 @@ def test_gui_completion_preview_commit_cancel_and_submit(monkeypatch):
         (key(276),),
         (key(9), key(13)),
         (key(273), key(9)),
-        (key(8),),
+        (key(8, mod=1),),
         (*text_events("mi"), key(9)),
         (*text_events("x"),),
         (SimpleNamespace(type=2),),
@@ -2648,7 +2654,7 @@ def test_gui_completion_preview_commit_cancel_and_submit(monkeypatch):
     fake_pygame = SimpleNamespace(
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
-        K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
+        K_BACKSPACE=8, KMOD_SHIFT=1, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
         K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,
         display=SimpleNamespace(
