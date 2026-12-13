@@ -53,6 +53,21 @@ def make_session(
     return session, sinks
 
 
+def test_undo_checkpoints_survive_save_and_are_invalidated_only_by_successful_load(tmp_path):
+    session, _ = make_session()
+    session.extend_loop(0, 100)
+    session.extend_loop(1, 100)
+    path = tmp_path / "session.json"
+    save_session(session, path)
+    assert session.can_undo(0) and session.can_undo(1)
+    assert "undo" not in path.read_text().lower()
+    with pytest.raises(FileNotFoundError):
+        load_session(session, tmp_path / "missing.json")
+    assert session.can_undo(0) and session.can_undo(1)
+    load_session(session, path)
+    assert not session.can_undo(0) and not session.can_undo(1)
+
+
 class TestSessionFilePathAndDirectory:
     def test_session_file_path_validation(self) -> None:
         with pytest.raises(TypeError):

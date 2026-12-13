@@ -171,6 +171,7 @@ class GuiIntentKind(Enum):
     BPM_CHANGE = auto()
     OVERWRITE = auto()
     CLEAR_TAPE = auto()
+    UNDO = auto()
     PROGRAM = auto()
     BANK_PROGRAM = auto()
     MIDI_OUTPUT = auto()
@@ -252,6 +253,7 @@ class GuiChannelSnapshot:
     pending_transpose_direction: str | None = None
     phase_locked: bool = False
     phase_offset_ticks: int = 0
+    can_undo: bool = False
 
 
 def _resolve_phase_navigation(
@@ -1389,6 +1391,8 @@ class FourChannelGuiRuntime:
             previous_reset_mode = self.session.reset_mode
             self.session.clear_tape(channel_index)
             self._report_invalidated_loop_reset(previous_reset_mode)
+        elif intent.kind is GuiIntentKind.UNDO:
+            self.session.undo(channel_index)
         elif intent.kind is GuiIntentKind.TRANSPOSE:
             if isinstance(intent.value, str):
                 command = parse_transpose_command(intent.value)
@@ -1703,6 +1707,7 @@ class FourChannelGuiRuntime:
             pending_transpose_direction=pending_direction,
             phase_locked=self.session.phase_locked(index),
             phase_offset_ticks=self.session.phase_offset_tick(index),
+            can_undo=self.session.can_undo(index),
         )
 
     def _publish_snapshot(self, now_ns: int) -> None:
@@ -1893,6 +1898,8 @@ class FourChannelGuiRuntime:
             return "Overwrite enabled" if intent.value else "Overwrite disabled"
         if intent.kind is GuiIntentKind.CLEAR_TAPE:
             return f"Cleared {intent.channel_id}"
+        if intent.kind is GuiIntentKind.UNDO:
+            return f"Undo requested for {intent.channel_id}"
         if intent.kind is GuiIntentKind.PROGRAM:
             value = intent.value
             if not isinstance(value, int) or isinstance(value, bool):
@@ -1952,6 +1959,7 @@ class FourChannelGuiRuntime:
             GuiIntentKind.SELECT_CHANNEL,
             GuiIntentKind.OVERWRITE,
             GuiIntentKind.CLEAR_TAPE,
+            GuiIntentKind.UNDO,
             GuiIntentKind.PROGRAM,
             GuiIntentKind.BANK_PROGRAM,
             GuiIntentKind.LOOP_LENGTH,

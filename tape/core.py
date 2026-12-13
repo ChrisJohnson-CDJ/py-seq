@@ -162,6 +162,24 @@ class Tape:
         """Return an immutable point-in-time view for edit planning."""
         return TapeSnapshot(self._length_ticks, self.intervals())
 
+    def restore(self, snapshot: TapeSnapshot) -> None:
+        """Restore a validated snapshot without reusing future interval IDs."""
+        if not isinstance(snapshot, TapeSnapshot):
+            raise TypeError("snapshot must be a TapeSnapshot")
+        candidate = Tape(snapshot.length_ticks)
+        intervals = {interval.id: interval for interval in snapshot.intervals}
+        if len(intervals) != len(snapshot.intervals):
+            raise DuplicateIntervalError("snapshot contains duplicate interval IDs")
+        for interval in intervals.values():
+            candidate._validate_interval(interval)
+        candidate._validate_non_overlapping(intervals.values())
+        if self.snapshot() != snapshot:
+            self._length_ticks = snapshot.length_ticks
+            self._length_provisional = snapshot.length_ticks == 0
+            self._intervals = intervals
+            self._next_id = max(self._next_id, max(intervals, default=0) + 1)
+            self._revision += 1
+
     def at(self, tick: int) -> VoiceInterval | None:
         """Return the interval occupying a circular tick, or ``None`` for silence."""
         tick = _require_integer(tick, "tick")

@@ -50,6 +50,201 @@ def make_session(
     return session, sinks
 
 
+def test_undo_is_independent_single_level_and_preserves_noops():
+    session, _ = make_session((100, 100, 100, 100))
+    for channel in (0, 1):
+        session.tape(channel).insert(IntervalInsert(10, 10, 60 + channel, 90, 7))
+        session.clear_tape(channel)
+    assert session.can_undo(0) and session.can_undo(1)
+    session.extend_loop(0, 20)
+    session.extend_loop(0, 0)
+    with pytest.raises(ValueError):
+        session.trim_loop(0, 0)
+    session.undo(0)
+    assert session.tape(0).length_ticks == 100
+    assert not session.tape(0).intervals()
+    session.undo(0)
+    assert not session.tape(0).intervals()
+    session.undo(1)
+    assert session.tape(1).intervals()[0].gesture_id == 7
+    assert not session.can_undo(0) and not session.can_undo(1)
+
+
+@pytest.mark.parametrize("operation", ["trim", "extend", "copy", "clear"])
+def test_undo_restores_exact_tape_snapshot(operation):
+    session, _ = make_session((100, 100, 100, 100))
+    tape = session.tape(0)
+    tape.insert(IntervalInsert(20, 10, 60, 90, 12))
+    tape.insert(IntervalInsert(30, 10, 62, 80, 12))
+    original = tape.snapshot()
+    session.tape(1).insert(IntervalInsert(50, 10, 65, 80, 23))
+    if operation == "trim":
+        session.trim_loop(0, 10, "start")
+    elif operation == "extend":
+        session.extend_loop(0, 20, "start")
+    elif operation == "copy":
+        session.copy_loop(1, 0)
+    else:
+        session.clear_tape(0)
+    assert session.can_undo(0)
+    session.undo(0)
+    assert tape.snapshot() == original
+
+
+@pytest.mark.parametrize("mode", ["overdub", "overwrite", "erase", "pitch"])
+def test_recording_pass_is_one_undo_transaction(mode):
+    session, _ = make_session((100, 100, 100, 100))
+    tape = session.tape(0)
+    tape.insert(IntervalInsert(10, 15, 60, 90, 11))
+    tape.insert(IntervalInsert(30, 15, 62, 80, 11))
+    original = tape.snapshot()
+    session.toggle_transport()
+    if mode == "overwrite":
+        session.toggle_mode()
+    elif mode == "erase":
+        session.set_subtractive_mode(RecordMode.ERASE_NOTE)
+    elif mode == "pitch":
+        session.toggle_pitch_replace()
+    else:
+        session.set_recording_armed(True)
+    session.process_midi_message(mido.Message("note_on", note=70, velocity=100), 12)
+    session.process_midi_message(mido.Message("note_off", note=70), 18)
+    session.process_midi_message(mido.Message("note_on", note=72, velocity=100), 32)
+    session.process_midi_message(mido.Message("note_off", note=72), 38)
+    with pytest.raises(RuntimeError):
+        session.undo(0)
+    session.set_recording_armed(False)
+    assert tape.snapshot() != original
+    session.undo(0)
+    assert tape.snapshot() == original
+    session.close()
+
+
+def test_initial_recording_and_noop_pass_keep_expected_checkpoint():
+    session, _ = make_session((0, 100, 100, 100))
+    session.toggle_transport()
+    session.set_recording_armed(True)
+    session.process_midi_message(mido.Message("note_on", note=60, velocity=90), 10)
+    session.process_midi_message(mido.Message("note_off", note=60), 20)
+    session.advance(30)
+    session.set_recording_armed(False)
+    assert session.can_undo(0)
+    session.set_subtractive_mode(RecordMode.ERASE_NOTE)
+    session.set_recording_armed(False)
+    session.undo(0)
+    assert session.tape(0).length_ticks == 0
+    assert session.tape(0).intervals() == ()
+    session.close()
+
+
+def test_undo_during_playback_reconciles_notes_and_preserves_performance_state():
+    session, sinks = make_session((100, 100, 100, 100))
+    session.tape(0).insert(IntervalInsert(0, 50, 60, 90, 1))
+    session.tape(1).insert(IntervalInsert(0, 50, 65, 90, 2))
+    session.toggle_transport()
+    session.advance(10)
+    session.clear_tape(0)
+    session.shift_phase(0, 5)
+    session.set_mute(0, True)
+    before_other = list(sinks[1].messages)
+    session.undo(0)
+    assert session.transport_running and session.current_tick == 10
+    assert session.phase_offset_tick(0) == 5 and session.is_muted(0)
+    assert sinks[1].messages == before_other
+    assert [(m.type, m.note) for m in sinks[0].messages] == [
+        ("note_on", 60), ("note_off", 60)
+    ]
+    session.set_mute(0, False)
+    session.advance(60)
+    assert [(m.type, m.note) for m in sinks[0].messages][-2:] == [
+        ("note_on", 60), ("note_off", 60)
+    ]
+    session.close()
+
+
+def test_undo_reset_commits_pending_recorded_note():
+    session, _ = make_session((100, 100, 100, 100))
+    session.toggle_transport()
+    session.set_recording_armed(True)
+    session.process_midi_message(mido.Message("note_on", note=60, velocity=90), 10)
+    session.advance(20)
+    session.reset(session.current_tick)
+    assert session.can_undo(0)
+    session.undo(0)
+    assert session.tape(0).intervals() == ()
+    session.close()
+
+
+def test_undo_failed_restore_keeps_checkpoint(monkeypatch):
+    session, _ = make_session((100, 100, 100, 100))
+    session.extend_loop(0, 10)
+    def fail(*args):
+        raise RuntimeError("restore failed")
+    monkeypatch.setattr(session.coordinator, "restore_tape", fail)
+    with pytest.raises(RuntimeError, match="restore failed"):
+        session.undo(0)
+    assert session.can_undo(0)
+
+
+def test_undo_retargets_equal_sounding_interval_identity():
+    session, sinks = make_session((100, 100, 100, 100))
+    session.tape(0).insert(IntervalInsert(0, 40, 60, 90, 1))
+    session.tape(1).insert(IntervalInsert(0, 40, 60, 90, 2))
+    original = session.tape(0).intervals()[0]
+    session.copy_loop(1, 0)
+    session.toggle_transport()
+    session.undo(0)
+    assert session.articulators[0].playback_interval == original
+    session.advance(40)
+    assert [(m.type, m.note) for m in sinks[0].messages] == [
+        ("note_on", 60), ("note_off", 60)
+    ]
+    session.close()
+
+
+def test_undo_other_channel_during_recording():
+    session, _ = make_session((100, 100, 100, 100))
+    session.extend_loop(1, 20)
+    session.toggle_transport()
+    session.set_recording_armed(True)
+    session.undo(1)
+    assert session.tape(1).length_ticks == 100
+    assert session.record_armed
+    session.set_recording_armed(False)
+    session.close()
+
+
+def test_undo_loop_length_normalizes_later_phase_without_resetting_transport():
+    session, _ = make_session((100, 100, 100, 100))
+    session.toggle_transport()
+    session.advance(35)
+    session.extend_loop(0, 100)
+    session.shift_phase(0, 130)
+    phase_before = (
+        session.current_tick - session.phase_origin_tick(0)
+    ) % session.tape(0).length_ticks
+    session.undo(0)
+    assert session.tape(0).length_ticks == 100
+    assert session.phase_offset_tick(0) == 30
+    assert (session.current_tick - session.phase_origin_tick(0)) % 100 == phase_before % 100
+    assert session.transport_running and session.current_tick == 35
+    session.close()
+
+
+def test_noop_pitch_replacement_keeps_prior_checkpoint():
+    session, _ = make_session((100, 100, 100, 100))
+    session.tape(0).insert(IntervalInsert(10, 20, 60, 90, 1))
+    session.extend_loop(0, 20)
+    session.toggle_transport()
+    session.toggle_pitch_replace()
+    session.process_midi_message(mido.Message("note_on", note=60, velocity=90), 15)
+    session.process_midi_message(mido.Message("note_off", note=60), 20)
+    session.set_recording_armed(False)
+    session.undo(0)
+    assert session.tape(0).length_ticks == 100
+    session.close()
+
+
 @pytest.mark.parametrize("pitch,velocity", [(0, 1), (127, 127)])
 def test_erase_note_uses_each_raw_note_on_and_splits_gesture(pitch, velocity):
     session, sinks = make_session((100, 100, 100, 100))

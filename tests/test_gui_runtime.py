@@ -55,6 +55,36 @@ def make_session() -> tuple[
     return FourChannelSession((3840, 4800, 5760, 6720), 120, routes), sinks
 
 
+def test_undo_command_and_independent_channel_indicators():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    session.tape(0).insert(IntervalInsert(10, 10, 60, 90, 8))
+    session.clear_tape(0)
+    session.extend_loop(1, 10)
+    snapshot = runtime._make_snapshot(0)
+    assert [channel.can_undo for channel in snapshot.channels] == [True, True, False, False]
+    assert session.tape(0).intervals() == ()
+    session.set_mute(0, True)
+    session.extend_loop(1, 10)
+    assert [channel.can_undo for channel in runtime._make_snapshot(0).channels] == [
+        True, True, False, False
+    ]
+    parsed = parse_gui_command("undo", selected_channel_id="channel-1")
+    assert parsed.kind is GuiIntentKind.UNDO
+    intent = GuiIntent(1, 0, GuiIntentKind.UNDO, parsed.channel_id)
+    runtime._validate_intent(intent)
+    runtime._commands.put_nowait(intent)
+    runtime._process_pending()
+    assert runtime._success_message(intent) == "Undo requested for channel-1"
+    assert [channel.can_undo for channel in runtime._make_snapshot(0).channels] == [
+        False, True, False, False
+    ]
+    assert session.tape(0).intervals()[0].gesture_id == 8
+    session.invalidate_undo()
+    assert not any(channel.can_undo for channel in runtime._make_snapshot(0).channels)
+    runtime.close()
+
+
 @pytest.mark.parametrize(
     "command,expected",
     [("record erase note", "ERASE_NOTE"), ("record erase gesture", "ERASE_GESTURE"),
@@ -2536,7 +2566,7 @@ def test_gui_quit_completion_only_submits_in_command_mode(monkeypatch):
     fake_pygame = SimpleNamespace(
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
-        K_BACKSPACE=8, K_BACKSLASH=92, K_DELETE=127, K_d=100, K_m=109, K_p=112, K_UP=273, K_DOWN=274,
+        K_BACKSPACE=8, K_BACKSLASH=92, K_DELETE=127, K_u=117, K_d=100, K_m=109, K_p=112, K_UP=273, K_DOWN=274,
         K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
         K_PLUS=43, K_KP_PLUS=270, K_EQUALS=61, K_MINUS=45, K_KP_MINUS=269,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,

@@ -18,6 +18,7 @@ GUI redraws do not control transport or recording.
 | `\` | Cycle pitch replace, punch (free-form erase), erase note, erase gesture, then overdub |
 | `|` (Shift-`\`) | Switch directly to overdub |
 | Delete | Clear the selected channel's tape and immediately stop any sounding playback note |
+| U | Undo the selected channel's most recent musical edit |
 | D | Toggle loop-length display between beats and seconds |
 | M | Toggle mute for the selected channel; any sounding note is stopped immediately, while recording and playback continue silently |
 | R | Reset the global beat origin and unlocked playheads to their stored phase origins |
@@ -33,7 +34,7 @@ for mode and synchronization behavior.
 The GUI does not predict host state. Toggle keys (Space, Tab, Enter, Backspace,
 backslash, and M) are resolved by the host when the request is applied, so repeated presses
 within one frame take effect in order. Keys that target the displayed channel
-(Delete, and channel-targeted command-entry commands) carry that channel's id. If
+(Delete, U, and channel-targeted command-entry commands) carry that channel's id. If
 Tab changes the channel before such a request is applied, the host rejects it
 with "selected channel changed before command was applied" rather than
 retargeting it. Mute is tracked per channel. Muting immediately sends a note-off
@@ -140,6 +141,11 @@ bank and program numbers, loop length, and playback position. While a
 transposition selection is pending, the channel shows `TRANSPOSE +?` or
 `TRANSPOSE -?` instead of its current offset. Recorded notes keep their
 original pitches.
+
+An informational `UNDO` indicator occupies a fixed position in each channel
+label when that channel has a checkpoint, including when its loop is empty.
+It is not clickable. The `undo` command consumes the selected channel's
+checkpoint; loading a session clears all indicators.
 
 Vertical note scaling defaults to `auto` for each application session. An empty
 loop starts with a 60-semitone scale centered on C2 (MIDI note 36). In auto

@@ -5,6 +5,11 @@ material layers into the loop, replaces material, changes pitch, or removes
 material. The selected mode and the recording window are separate: being armed
 does not necessarily mean that capture has started.
 
+Each completed recording window is one per-channel undoable edit, including
+overdub, overwrite, pitch replacement, and erasure. `undo` restores the material
+from before the entire window; a window with no net musical change preserves
+the previous checkpoint. Undo is rejected while that channel is recording.
+
 ## Recording lifecycle and synchronization
 
 An armed session may be waiting to start, actively recording, or waiting to

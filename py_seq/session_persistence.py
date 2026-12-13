@@ -247,6 +247,7 @@ def load_session(session: FourChannelSession, file_path: Path) -> None:
     _validate_snapshot_compatibility(snapshot)
 
     _apply_snapshot_to_session(session, snapshot)
+    session.invalidate_undo()
 
 
 def _serialize_snapshot(snapshot: SessionSnapshot) -> dict[str, Any]:

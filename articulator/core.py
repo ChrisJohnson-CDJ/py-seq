@@ -117,6 +117,13 @@ class Articulator:
         if current is not None and not isinstance(current, VoiceInterval):
             raise TypeError("current must be a VoiceInterval or None")
         if (
+            current is not None
+            and self._playback_interval == previous
+            and _same_interval(previous, current)
+        ):
+            self._playback_interval = current
+            return
+        if (
             current is None
             or self._playback_interval != previous
             or self._sounding is None

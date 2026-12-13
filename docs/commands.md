@@ -42,10 +42,15 @@ See [recording](recording.md) for mode, start, stop, and coalescing behavior.
 | `trim [=](duration\|Nn\|Ng) [start\|end] [retain\|discard]` | Shorten the loop or retain a material count |
 | `trim start\|end\|both` | Remove unoccupied space at the sequence boundaries |
 | `copy {1-4}` | Copy the specified source into the selected destination |
+| `undo` | Restore and consume the selected channel's most recent musical checkpoint |
 | `+N` / `-N` | Change the selected channel's transposition relatively |
 | `+0` / `-0` | Reset transposition to zero |
 
 See [loop operations](loop_operations.md) for restrictions and examples.
+Undo is available during playback, but not during an active recording on the
+target channel. It has one level per channel and no redo. No-op or failed edits
+leave the checkpoint intact; saving preserves it and loading a session clears it.
+Phase, mute, transport, and other performance settings are not undone.
 
 ## Phase, tempo, and reset
 

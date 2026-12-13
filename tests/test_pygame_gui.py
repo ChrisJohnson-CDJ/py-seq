@@ -422,6 +422,64 @@ def test_vertical_scale_commands_apply_in_gui_and_enter_history(monkeypatch):
     assert "Unknown keyword 'bad'" in frames[4][8]
 
 
+def test_undo_hotkey_targets_selected_channel_only_outside_command_entry(monkeypatch):
+    pygame = pytest.importorskip("pygame")
+    import py_seq.pygame_gui as gui
+
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    routes = tuple(MidiRoute(str(i), i, CollectingMidiSink()) for i in range(4))
+    session = FourChannelSession(
+        (0, 0, 0, 0), 120, (routes[0], routes[1], routes[2], routes[3])
+    )
+    session.select_channel(2)
+    snapshot = FourChannelGuiRuntime(session).get_snapshot()
+    submitted = []
+    frames = []
+
+    class Runtime:
+        lifecycle = "running"
+        shutdown_timeout = 1
+
+        def start(self):
+            pass
+
+        def close(self, **kwargs):
+            session.close()
+
+        def get_snapshot(self):
+            return snapshot
+
+        def drain_notifications(self):
+            return ()
+
+        def submit(self, kind, **kwargs):
+            submitted.append((kind, kwargs))
+            if kind is GuiIntentKind.SHUTDOWN:
+                self.lifecycle = "stopped"
+
+    def key(keycode, text=""):
+        return pygame.event.Event(pygame.KEYDOWN, key=keycode, unicode=text)
+
+    events = iter([
+        [key(pygame.K_u, "u")],
+        [key(pygame.K_ESCAPE), key(pygame.K_u, "u")],
+        [key(pygame.K_ESCAPE), key(pygame.K_ESCAPE)],
+        [key(pygame.K_u, "U")],
+        [pygame.event.Event(pygame.QUIT)],
+    ])
+    monkeypatch.setattr(pygame.event, "get", lambda: next(events))
+    monkeypatch.setattr(gui, "_draw_ui", lambda *args: frames.append(args))
+    gui.run_gui(cast(FourChannelGuiRuntime, Runtime()), fps=1000)
+
+    assert frames[1][7] == "u"
+    assert submitted == [
+        (GuiIntentKind.UNDO, {"channel_id": "channel-3"}),
+        (GuiIntentKind.UNDO, {"channel_id": "channel-3"}),
+        (GuiIntentKind.SHUTDOWN, {}),
+    ]
+
+
 def test_command_completion_cycles_and_resets():
     completion = CommandCompletion()
     assert completion.complete("midi ") == ("midi in", None)
@@ -1906,6 +1964,24 @@ def test_zero_tempo_uses_beats_and_title_bar_displays_input_bpm(
     assert screen.placements[metadata][0] + font.size(metadata)[0] < (
         screen.placements["SKIPPED / MUTED / RECORDING"][0]
     )
+
+    screen.blits.clear()
+    _draw_ui(
+        pygame, screen,
+        {"title": font, "small": font, "small_bold": font, "note": font},
+        replace(
+            snapshot,
+            channels=tuple(
+                replace(item, can_undo=index in (0, 2))
+                for index, item in enumerate(snapshot.channels)
+            ),
+        ),
+        0, False, False, "", "", set(),
+    )
+    indicators = [position for text, position in screen.blits if text == "UNDO"]
+    assert len(indicators) == 2
+    assert indicators[0][0] == indicators[1][0]
+    assert indicators[0][1] != indicators[1][1]
 
     for mode, label, lane_label in (
         ("OVERWRITE", "OVERWRITE", "OVERWRITE"),

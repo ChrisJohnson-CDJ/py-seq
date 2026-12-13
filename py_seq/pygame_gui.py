@@ -112,6 +112,7 @@ _GUI_COMMAND_KEYWORDS = (
     "skip",
     "scale",
     "tune",
+    "undo",
 )
 _RECORDING_MODE_LABELS = {
     "IMMEDIATE": "NOW",
@@ -381,6 +382,10 @@ def parse_gui_command(
             selected_channel_id,
             parse_length_command(command),
         )
+    if command_word == "undo":
+        if len(command_parts) != 1:
+            raise GuiCommandError("use 'undo' with no arguments")
+        return ParsedGuiCommand(GuiIntentKind.UNDO, selected_channel_id)
     if command_word == "trim":
         return ParsedGuiCommand(
             GuiIntentKind.TRIM_TAPE,
@@ -1101,21 +1106,22 @@ def _draw_ui(
             state_label = (
                 "SKIPPED / " + state_label if state_label else "SKIPPED"
             )
+        indicator_x = rect.x + 12
+        metadata_x = indicator_x + fonts["small_bold"].size("UNDO")[0] + 8
         label_x = rect.right - 12
         if state_label:
             state_label = _truncate_text(state_label, fonts["small_bold"], rect.width - 24)
             label_x -= fonts["small_bold"].size(state_label)[0]
         metadata_font = fonts["small_bold"] if selected else fonts["small"]
-        if state_label:
-            metadata = _truncate_text(
-                metadata, metadata_font, max(0, label_x - (rect.x + 12) - 8)
-            )
+        metadata = _truncate_text(
+            metadata, metadata_font, max(0, label_x - metadata_x - 8)
+        )
         _draw_text(
             screen,
             metadata,
             metadata_font,
             color if selected else SECONDARY,
-            (rect.x + 12, rect.y + 7),
+            (metadata_x, rect.y + 7),
         )
         if state_label:
             _draw_text(
@@ -1124,6 +1130,11 @@ def _draw_ui(
                 fonts["small_bold"],
                 LOOP_BOUNDARY,
                 (label_x, rect.y + 7),
+            )
+        if channel.can_undo:
+            _draw_text(
+                screen, "UNDO", fonts["small_bold"], LOOP_BOUNDARY,
+                (indicator_x, rect.y + 7),
             )
 
         gauge = pygame.Rect(rect.x + 12, rect.y + 28, rect.width - 24, 3)
@@ -1506,6 +1517,11 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                         elif event.key == pygame.K_DELETE:
                             runtime.submit(
                                 GuiIntentKind.CLEAR_TAPE,
+                                channel_id=snapshot.selected_channel_id,
+                            )
+                        elif event.key == pygame.K_u:
+                            runtime.submit(
+                                GuiIntentKind.UNDO,
                                 channel_id=snapshot.selected_channel_id,
                             )
                         elif event.key == pygame.K_d:

@@ -16,7 +16,7 @@ from pre_processor import (
     MidiInputEventType, MidiVoicePreprocessor, VoiceEventType, adapt_mido_message,
 )
 from recorder import Recorder
-from tape import IntervalInsert, Tape
+from tape import IntervalInsert, Tape, TapeSnapshot
 
 TICKS_PER_BEAT = 960
 CHANNEL_COUNT = 4
@@ -199,6 +199,8 @@ class FourChannelSession:
         self._phase_locked = [False] * CHANNEL_COUNT
         self._phase_offsets = [0] * CHANNEL_COUNT
         self._transpose_offsets = [0] * CHANNEL_COUNT
+        self._undo_checkpoints: list[TapeSnapshot | None] = [None] * CHANNEL_COUNT
+        self._recording_checkpoint: TapeSnapshot | None = None
 
     @property
     def current_tick(self) -> int:
@@ -340,6 +342,47 @@ class FourChannelSession:
 
     def recorder(self, channel: int) -> Recorder:
         return self.recorders[self._channel_index(channel)]
+
+    def can_undo(self, channel: int) -> bool:
+        return self._undo_checkpoints[self._channel_index(channel)] is not None
+
+    def invalidate_undo(self) -> None:
+        self._undo_checkpoints = [None] * CHANNEL_COUNT
+
+    def _commit_undo(self, channel: int, before: TapeSnapshot) -> None:
+        if self._recording_checkpoint is not None and channel == self._recording_channel:
+            return
+        after = self.tapes[channel].snapshot()
+
+        def musical_content(
+            snapshot: TapeSnapshot,
+        ) -> tuple[int, tuple[tuple[int, int, int, int, int], ...]]:
+            return (
+                snapshot.length_ticks,
+                tuple(
+                    (n.start, n.duration, n.pitch, n.velocity, n.gesture_id)
+                    for n in snapshot.intervals
+                ),
+            )
+        if musical_content(before) != musical_content(after):
+            self._undo_checkpoints[channel] = before
+
+    def undo(self, channel: int) -> None:
+        channel = self._channel_index(channel)
+        if self._recording_checkpoint is not None and self._recording_channel == channel:
+            raise RuntimeError("cannot undo during an active recording")
+        checkpoint = self._undo_checkpoints[channel]
+        if checkpoint is None:
+            return
+        self.coordinator.restore_tape(channel, self.current_tick, checkpoint)
+        length = self.tapes[channel].length_ticks
+        self._phase_offsets[channel] = self._phase_offsets[channel] % length if length else 0
+        self._deferred_resumes.pop(channel, None)
+        if self.transport_running and not self.schedulers[channel].running:
+            self.coordinator.resume_playback(channel, self.current_tick)
+        if self._reset_mode is ResetMode.LOOP:
+            self._validate_reset_reference()
+        self._undo_checkpoints[channel] = None
 
     def phase_origin_tick(self, channel: int) -> int:
         return self.schedulers[self._channel_index(channel)].phase_origin_tick
@@ -552,6 +595,9 @@ class FourChannelSession:
                 self.tapes[channel].extend_length_ticks(tick - start_tick)
                 self._finalize_loop_definition(resume_playback=False)
 
+        recording_checkpoint = self._recording_checkpoint
+        recording_channel = self._recording_channel
+        self._recording_checkpoint = None
         self._position_origin_tick = tick
         if not (
             preserve_transport_start
@@ -581,6 +627,8 @@ class FourChannelSession:
                 before_reset=before_reset,
             )
         finally:
+            if recording_checkpoint is not None and recording_channel is not None:
+                self._commit_undo(recording_channel, recording_checkpoint)
             self._schedule_next_reset(tick)
         for channel in tuple(self._deferred_resumes):
             if not self._phase_locked[channel]:
@@ -1039,6 +1087,7 @@ class FourChannelSession:
 
     def clear_tape(self, channel: int) -> None:
         channel = self._channel_index(channel)
+        before = self.tapes[channel].snapshot()
         self._cancel_pending_recording_for_cleared_reference(channel)
         tape = self.tapes[channel]
         had_intervals = bool(tape.intervals())
@@ -1066,6 +1115,7 @@ class FourChannelSession:
             and tape.length_ticks <= 0
         ):
             self._disable_loop_reset()
+        self._commit_undo(channel, before)
 
     def _validate_loop_extent_change(self, channel: int, operation: str) -> None:
         recorder = self.recorders[channel]
@@ -1093,6 +1143,7 @@ class FourChannelSession:
 
         self._validate_loop_extent_change(channel, "trim")
 
+        before = self.tapes[channel].snapshot()
         length = self.coordinator.trim_tape(
             channel, self.current_tick, trim_ticks, edge
         )
@@ -1103,11 +1154,13 @@ class FourChannelSession:
             and length == 0
         ):
             self._disable_loop_reset()
+        self._commit_undo(channel, before)
         return length
 
     def trim_loop_content(self, channel: int, edge: str) -> int:
         channel = self._channel_index(channel)
         self._validate_loop_extent_change(channel, "trim")
+        before = self.tapes[channel].snapshot()
         length = self.coordinator.trim_tape_content(
             channel, self.current_tick, edge
         )
@@ -1118,16 +1171,19 @@ class FourChannelSession:
             and length == 0
         ):
             self._disable_loop_reset()
+        self._commit_undo(channel, before)
         return length
 
     def extend_loop(self, channel: int, extend_ticks: int, edge: str = "end") -> int:
         channel = self._channel_index(channel)
         extend_ticks = _validate_tick(extend_ticks)
         self._validate_loop_extent_change(channel, "extend")
+        before = self.tapes[channel].snapshot()
         length = self.coordinator.extend_tape(
             channel, self.current_tick, extend_ticks, edge
         )
         self._phase_offsets[channel] = self._phase_offsets[channel] % length if length else 0
+        self._commit_undo(channel, before)
         return length
 
     def _cancel_pending_recording_for_cleared_reference(
@@ -1250,6 +1306,7 @@ class FourChannelSession:
             raise ValueError("source and destination channels must differ")
         self._require_copy_idle(source, destination)
 
+        before = self.tapes[destination].snapshot()
         tick = self.current_tick
         origin = self.phase_origin_tick(source)
         snapshot = self.tapes[source].snapshot()
@@ -1289,6 +1346,7 @@ class FourChannelSession:
                 self.coordinator.resume_playback(destination, tick)
             else:
                 self._deferred_resumes[destination] = tick + delay
+        self._commit_undo(destination, before)
 
     def _require_copy_idle(self, source: int, destination: int) -> None:
         pair = (source, destination)
@@ -1351,9 +1409,11 @@ class FourChannelSession:
 
         phase_origin = self.phase_origin_tick(channel)
         phase_offset = self.phase_offset_tick(channel)
+        before = tape.snapshot()
         tape.set_empty_length_ticks(length_ticks)
         self._phase_offsets[channel] = phase_offset % length_ticks
         self.coordinator.set_phase_origin(channel, self.current_tick, phase_origin)
+        self._commit_undo(channel, before)
 
     def change_program(self, program: int) -> None:
         if isinstance(program, bool) or not isinstance(program, int):
@@ -1703,6 +1763,7 @@ class FourChannelSession:
 
     def _begin_recording_window(self, tick: int) -> None:
         channel = self._require_recording_channel()
+        self._recording_checkpoint = self.tapes[channel].snapshot()
         self._recording_start_tick = tick
         self._clear_pending_recording_boundary()
         self._start_gestures_remaining = None
@@ -1735,6 +1796,11 @@ class FourChannelSession:
         self._clear_recording_request()
 
     def _clear_recording_request(self) -> None:
+        if self._recording_checkpoint is not None and self._recording_channel is not None:
+            channel = self._recording_channel
+            before = self._recording_checkpoint
+            self._recording_checkpoint = None
+            self._commit_undo(channel, before)
         self._punch_notes.clear()
         self._record_armed = False
         self._recording_state = RecordingState.IDLE

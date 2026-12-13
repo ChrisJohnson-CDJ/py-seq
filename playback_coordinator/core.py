@@ -11,7 +11,7 @@ from midi_output import MidiOutputAdapter, MidiOutputError
 from pre_processor import VoiceEvent, VoiceEventType
 from playback_scheduler import PlaybackEvent, PlaybackEventKind, PlaybackScheduler
 from recorder import Recorder
-from tape import VoiceInterval
+from tape import TapeSnapshot, VoiceInterval
 
 
 def _tick(value: object, name: str = "tick") -> int:
@@ -383,6 +383,23 @@ class PlaybackCoordinator:
         channel = self._channel(channel_index)
         channel.recorder.clear(tick)
         self._reconcile(channel, tick)
+
+    def restore_tape(self, channel_index: int, tick: int, snapshot: TapeSnapshot) -> None:
+        """Restore one tape and reconcile its current playback occupancy."""
+        tick = _tick(tick)
+        self._advance_to(tick)
+        channel = self._channel(channel_index)
+        tape = channel.scheduler.tape
+        previous = channel.scheduler.active_interval
+        old_length = tape.length_ticks
+        old_phase = (
+            (tick - channel.scheduler.phase_origin_tick) % old_length
+            if old_length else None
+        )
+        tape.restore(snapshot)
+        self._reconcile_tape_change(
+            channel, tick, old_length, old_phase, previous, tape.length_ticks, 0
+        )
 
     def trim_tape(
         self, channel_index: int, tick: int, trim_ticks: int, edge: str = "end"
