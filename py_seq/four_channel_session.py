@@ -804,6 +804,18 @@ class FourChannelSession:
             ),
         )
 
+    def clear_triggers(self) -> None:
+        """Restore immediate recording boundaries and disable automatic resets."""
+        self.configure_reset(ResetMode.OFF)
+        if self._recording_state is RecordingState.WAITING_START:
+            self._begin_recording_window(self.current_tick)
+        elif self._recording_state is RecordingState.WAITING_STOP:
+            self.cancel_pending_stop()
+        self.configure_recording_sync(
+            start_mode=RecordingStartMode.IMMEDIATE,
+            stop_mode=RecordingStopMode.IMMEDIATE,
+        )
+
     def _derive_recording_sync_config(
         self,
         *,
@@ -1744,6 +1756,7 @@ class FourChannelSession:
         self, *, reset_gesture_count: bool
     ) -> None:
         self._recording_state = RecordingState.RECORDING
+        self._cycle_waiting_for_start = False
         self._clear_pending_recording_boundary()
         if reset_gesture_count:
             self._stop_gestures_remaining = None

@@ -422,7 +422,7 @@ def test_vertical_scale_commands_apply_in_gui_and_enter_history(monkeypatch):
     assert "Unknown keyword 'bad'" in frames[4][8]
 
 
-def test_undo_hotkey_targets_selected_channel_only_outside_command_entry(monkeypatch):
+def test_undo_and_clear_triggers_hotkeys_only_outside_command_entry(monkeypatch):
     pygame = pytest.importorskip("pygame")
     import py_seq.pygame_gui as gui
 
@@ -463,19 +463,20 @@ def test_undo_hotkey_targets_selected_channel_only_outside_command_entry(monkeyp
 
     events = iter([
         [key(pygame.K_u, "u")],
-        [key(pygame.K_ESCAPE), key(pygame.K_u, "u")],
+        [key(pygame.K_ESCAPE), key(pygame.K_u, "u"), key(pygame.K_c, "c")],
         [key(pygame.K_ESCAPE), key(pygame.K_ESCAPE)],
-        [key(pygame.K_u, "U")],
+        [key(pygame.K_u, "U"), key(pygame.K_c, "c")],
         [pygame.event.Event(pygame.QUIT)],
     ])
     monkeypatch.setattr(pygame.event, "get", lambda: next(events))
     monkeypatch.setattr(gui, "_draw_ui", lambda *args: frames.append(args))
     gui.run_gui(cast(FourChannelGuiRuntime, Runtime()), fps=1000)
 
-    assert frames[1][7] == "u"
+    assert frames[1][7] == "uc"
     assert submitted == [
         (GuiIntentKind.UNDO, {"channel_id": "channel-3"}),
         (GuiIntentKind.UNDO, {"channel_id": "channel-3"}),
+        (GuiIntentKind.CLEAR_TRIGGERS, {}),
         (GuiIntentKind.SHUTDOWN, {}),
     ]
 

@@ -50,6 +50,119 @@ def make_session(
     return session, sinks
 
 
+@pytest.mark.parametrize("start_mode", [
+    RecordingStartMode.NEXT_BEAT,
+    RecordingStartMode.NEXT_GESTURE,
+    RecordingStartMode.NEXT_REFERENCE_LOOP_START,
+    RecordingStartMode.MIDI_TRANSPORT,
+])
+@pytest.mark.parametrize("playing", [False, True])
+def test_clear_triggers_starts_pending_recording(start_mode, playing):
+    session, _ = make_session((0, 1000, 1000, 1000))
+    session.configure_recording_sync(
+        start_mode=start_mode, stop_mode=RecordingStopMode.AFTER_DURATION,
+        stop_after_ticks=100, reference_channel=1,
+    )
+    session.configure_reset(ResetMode.BEAT, interval_beats=1)
+    if playing:
+        session.toggle_transport()
+        session.advance(20)
+    session.set_recording_armed(True)
+    assert session.recording_state is RecordingState.WAITING_START
+    origin = session.position_origin_tick
+    session.clear_triggers()
+    assert session.recording_state is RecordingState.RECORDING
+    assert session.record_armed and session.recorder(0).record_armed
+    assert session.start_mode is RecordingStartMode.IMMEDIATE
+    assert session.stop_mode is RecordingStopMode.IMMEDIATE
+    assert session.reset_mode is ResetMode.OFF
+    assert session.position_origin_tick == origin
+    assert session.transport_running is playing
+    if not playing:
+        session.toggle_transport()
+    tick = session.current_tick
+    session.process_midi_message(mido.Message("note_on", note=60, velocity=90), tick + 10)
+    session.process_midi_message(mido.Message("note_off", note=60), tick + 20)
+    session.advance(tick + 150)
+    assert session.recording_state is RecordingState.RECORDING
+    session.set_recording_armed(False)
+    assert session.can_undo(0)
+    session.undo(0)
+    assert session.tape(0).length_ticks == 0
+    session.close()
+
+
+@pytest.mark.parametrize("cycle", [False, True])
+def test_clear_triggers_cancels_pending_stop_and_keeps_recording(cycle):
+    session, _ = make_session((1000, 1000, 1000, 1000))
+    if cycle:
+        session.configure_recording_sync(
+            stop_mode=RecordingStopMode.NEXT_GESTURE, stop_gesture_cycle=True
+        )
+    else:
+        session.configure_recording_sync(stop_mode=RecordingStopMode.NEXT_BEAT)
+    session.configure_reset(ResetMode.BEAT, interval_beats=2)
+    session.toggle_transport()
+    session.set_recording_armed(True)
+    session.process_midi_message(mido.Message("note_on", note=60, velocity=90), 10)
+    session.process_midi_message(mido.Message("note_off", note=60), 20)
+    if not cycle:
+        session.request_recording_stop()
+    assert session.recording_state is RecordingState.WAITING_STOP
+    session.clear_triggers()
+    session.process_midi_message(mido.Message("note_on", note=62, velocity=90), 30)
+    session.process_midi_message(mido.Message("note_off", note=62), 40)
+    session.advance(2000)
+    assert session.recording_state is RecordingState.RECORDING
+    assert session.stop_mode is RecordingStopMode.IMMEDIATE
+    assert session.reset_mode is ResetMode.OFF
+    session.set_recording_armed(False)
+    assert len(session.tape(0).intervals()) == 2
+    session.undo(0)
+    assert session.tape(0).intervals() == ()
+    session.close()
+
+
+def test_clear_triggers_while_idle_preserves_phase_and_loop():
+    session, _ = make_session((100, 100, 100, 100))
+    session.tape(0).insert(IntervalInsert(10, 10, 60, 90, 1))
+    session.extend_loop(0, 10)
+    session.shift_phase(0, 25)
+    session.configure_recording_sync(
+        start_mode=RecordingStartMode.NEXT_BEAT,
+        stop_mode=RecordingStopMode.NEXT_GESTURE,
+    )
+    session.configure_reset(ResetMode.BEAT, interval_beats=1)
+    before = session.tape(0).snapshot(), session.phase_origin_tick(0)
+    session.clear_triggers()
+    assert (session.tape(0).snapshot(), session.phase_origin_tick(0)) == before
+    assert session.phase_offset_tick(0) == 25 and session.can_undo(0)
+    assert session.start_mode is RecordingStartMode.IMMEDIATE
+    assert session.stop_mode is RecordingStopMode.IMMEDIATE
+    assert session.reset_mode is ResetMode.OFF
+
+
+def test_clear_triggers_cancels_active_duration_stop_without_interrupting_recording():
+    session, _ = make_session((1000, 1000, 1000, 1000))
+    session.configure_recording_sync(
+        stop_mode=RecordingStopMode.AFTER_DURATION, stop_after_ticks=100,
+        reference_channel=1,
+    )
+    session.configure_reset(ResetMode.LOOP)
+    session.toggle_transport()
+    session.set_recording_armed(True)
+    session.advance(20)
+    session.clear_triggers()
+    session.advance(1200)
+    assert session.current_tick == 1200
+    assert session.position_origin_tick == 0
+    assert session.recording_state is RecordingState.RECORDING
+    assert session.stop_after_ticks is None
+    assert session.reset_mode is ResetMode.OFF
+    session.set_recording_armed(False)
+    session.close()
+
+
 def test_undo_is_independent_single_level_and_preserves_noops():
     session, _ = make_session((100, 100, 100, 100))
     for channel in (0, 1):

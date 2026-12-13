@@ -85,6 +85,27 @@ def test_undo_command_and_independent_channel_indicators():
     runtime.close()
 
 
+def test_clear_triggers_intent_starts_pending_recording_and_updates_snapshot():
+    session, _ = make_session()
+    session.configure_recording_sync(
+        start_mode=RecordingStartMode.NEXT_BEAT,
+        stop_mode=RecordingStopMode.NEXT_BEAT,
+    )
+    session.configure_reset(ResetMode.BEAT, interval_beats=1)
+    session.toggle_transport()
+    session.set_recording_armed(True)
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    intent = GuiIntent(1, 0, GuiIntentKind.CLEAR_TRIGGERS)
+    runtime._validate_intent(intent)
+    runtime._commands.put_nowait(intent)
+    runtime._process_pending()
+    snapshot = runtime.get_snapshot()
+    assert snapshot.recording_state == "RECORDING"
+    assert snapshot.recording_start_mode == snapshot.recording_stop_mode == "IMMEDIATE"
+    assert snapshot.reset_mode == "OFF"
+    runtime.close()
+
+
 @pytest.mark.parametrize(
     "command,expected",
     [("record erase note", "ERASE_NOTE"), ("record erase gesture", "ERASE_GESTURE"),
@@ -2572,7 +2593,7 @@ def test_gui_quit_completion_only_submits_in_command_mode(monkeypatch):
     fake_pygame = SimpleNamespace(
         QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
         K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
-        K_BACKSPACE=8, K_BACKSLASH=92, K_DELETE=127, K_u=117, K_d=100, K_m=109, K_p=112, K_UP=273, K_DOWN=274,
+        K_BACKSPACE=8, K_BACKSLASH=92, K_DELETE=127, K_u=117, K_d=100, K_m=109, K_p=112, K_c=99, K_UP=273, K_DOWN=274,
         K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
         K_PLUS=43, K_KP_PLUS=270, K_EQUALS=61, K_MINUS=45, K_KP_MINUS=269,
         RESIZABLE=1, init=lambda: None, quit=lambda: None,

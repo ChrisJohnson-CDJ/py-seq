@@ -160,6 +160,7 @@ class GuiIntentKind(Enum):
     RECORDING_ARM = auto()
     RECORDING_TOGGLE = auto()
     RECORDING_SYNC = auto()
+    CLEAR_TRIGGERS = auto()
     RESET = auto()
     RESET_CONFIG = auto()
     LOOP_LENGTH = auto()
@@ -1099,6 +1100,9 @@ class FourChannelGuiRuntime:
         if intent.kind is GuiIntentKind.RECORDING_TOGGLE:
             self.session.toggle_recording()
             return
+        if intent.kind is GuiIntentKind.CLEAR_TRIGGERS:
+            self.session.clear_triggers()
+            return
         if intent.kind is GuiIntentKind.RECORDING_SYNC:
             if intent.value == "reference" and intent.channel_id is not None:
                 reference_channel = self._channel_index(intent.channel_id)
@@ -1805,6 +1809,8 @@ class FourChannelGuiRuntime:
             return "Recording armed" if intent.value else "Recording off"
         if intent.kind is GuiIntentKind.RECORDING_TOGGLE:
             return self.session.recording_state.name.replace("_", " ").title()
+        if intent.kind is GuiIntentKind.CLEAR_TRIGGERS:
+            return "Start immediate; stop immediate; reset off"
         if intent.kind is GuiIntentKind.RECORDING_SYNC:
             start_mode = self.session.start_mode.name
             stop_mode = self.session.stop_mode.name

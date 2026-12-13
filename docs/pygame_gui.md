@@ -19,6 +19,7 @@ GUI redraws do not control transport or recording.
 | `|` (Shift-`\`) | Switch directly to overdub |
 | Delete | Clear the selected channel's tape and immediately stop any sounding playback note |
 | U | Undo the selected channel's most recent musical edit |
+| C | Clear recording start, stop, and automatic reset triggers |
 | D | Toggle loop-length display between beats and seconds |
 | M | Toggle mute for the selected channel; any sounding note is stopped immediately, while recording and playback continue silently |
 | R | Reset the global beat origin and unlocked playheads to their stored phase origins |
@@ -42,6 +43,11 @@ for any sounding note on that channel. Playback and recording continue while
 muted, but the channel sends no output. Pressing M toggles only the selected
 channel, so after `mute all` pressing M unmutes that channel and leaves the
 others muted.
+
+Pressing C sets recording start and stop to immediate and automatic reset to
+off. A pending recording start begins immediately; if transport is stopped,
+capture begins when it starts. A pending recording stop is canceled and
+recording continues. Loop material and playhead positions are not reset.
 
 The `skip` command affects Tab and Page Up/Down navigation. Skipping the
 selected channel does not immediately change the selection. If every channel is

@@ -1533,6 +1533,8 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                             runtime.submit(GuiIntentKind.MUTE_TOGGLE)
                         elif event.key == pygame.K_p:
                             runtime.submit(GuiIntentKind.PHASE_LOCK_TOGGLE)
+                        elif event.key == pygame.K_c:
+                            runtime.submit(GuiIntentKind.CLEAR_TRIGGERS)
                         elif event.key in (pygame.K_PLUS, pygame.K_KP_PLUS) or (
                             event.key == pygame.K_EQUALS
                             and pygame.key.get_mods() & pygame.KMOD_SHIFT

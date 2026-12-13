@@ -17,6 +17,10 @@ stop. An undefined channel's first recording window establishes its loop
 length; time before a synchronized start is excluded. Subtractive modes and
 pitch replace do not define an empty loop.
 
+Press C to set start and stop to immediate and turn automatic reset off. A
+waiting start becomes active immediately (capture still requires the transport);
+a waiting stop is canceled and recording continues until stopped.
+
 ```mermaid
 stateDiagram-v2
     [*] --> IDLE
