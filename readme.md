@@ -24,6 +24,7 @@ Start with the [quickstart](docs/quickstart.md), then explore:
 - [Musical workflows](docs/musical_workflows.md) — ways to combine operations.
 - [Pygame interface](docs/pygame_gui.md) and [command reference](docs/commands.md).
 - [MIDI](docs/midi.md) — routing, configuration, transport, and clock.
+- [Cheatsheet](docs/py-seq-cheatsheet.html)
 
 For developers: [playback](docs/playback.md), the
 [recording pipeline](docs/recording_pipeline_api.md), and the
@@ -67,15 +68,6 @@ Pygame's system font lookup and rendering libraries can differ. The screenshot
 generator uses the current private GUI draw and snapshot helpers, so changes
 to those helpers may require updating it. The proof-of-concept tape plot does
 not yet render notes crossing the circular seam.
-
-## License
-
-Copyright (C) 2026 Christopher Johnson
-
-Source code: https://github.com/ChrisJohnson-CDJ/py-seq
-
-Py-SEQ is licensed under the GNU General Public License v3.0. See
-[LICENSE](LICENSE) for the full text.
 
 ## Testing
 
