@@ -51,6 +51,7 @@ from py_seq.four_channel_session import (
 from py_seq.gui_runtime import GuiIntentKind, GuiNotification
 from py_seq.recording_commands import (
     BpmTransitionCommand,
+    ContentTrimCommand,
     MidiConfigCommand,
     MidiOutputCommand,
     RecordingSyncCommand,
@@ -810,6 +811,9 @@ def test_length_command_requires_a_positive_length_and_exact_syntax():
 
 
 def test_trim_command_parses_duration_and_material_count_forms():
+    assert parse_trim_command("trim start") == ContentTrimCommand("start")
+    assert parse_trim_command("trim end") == ContentTrimCommand("end")
+    assert parse_trim_command("trim both") == ContentTrimCommand("both")
     assert parse_trim_command("TRIM 1/8") == TapeExtentCommand(
         "trim", 480, False, "end", "duration"
     )

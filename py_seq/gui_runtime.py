@@ -31,6 +31,7 @@ from .four_channel_session import (
 )
 from .recording_commands import (
     BpmTransitionCommand,
+    ContentTrimCommand,
     MidiConfigCommand,
     MidiOutputCommand,
     RecordingSyncCommand,
@@ -73,6 +74,7 @@ GuiIntentValue = (
     | ResetCommand
     | SessionCommand
     | TapeExtentCommand
+    | ContentTrimCommand
     | PhaseNavigationCommand
     | TransposeCommand
     | BpmTransitionCommand
@@ -184,7 +186,7 @@ class GuiIntentKind(Enum):
 
 def _parse_extent_intent(
     kind: GuiIntentKind, value: GuiIntentValue
-) -> TapeExtentCommand:
+) -> TapeExtentCommand | ContentTrimCommand:
     operation = "extend" if kind is GuiIntentKind.EXTEND_TAPE else "trim"
     if isinstance(value, str):
         command = (
@@ -192,12 +194,18 @@ def _parse_extent_intent(
             if operation == "extend"
             else parse_trim_command(value)
         )
+    elif isinstance(value, ContentTrimCommand):
+        command = value
     elif isinstance(value, TapeExtentCommand):
         command = value
     elif isinstance(value, int) and not isinstance(value, bool):
         command = TapeExtentCommand(operation, value, False, "end", "duration")
     else:
         raise TypeError("tape extent command must be text or a parsed command")
+    if isinstance(command, ContentTrimCommand):
+        if operation != "trim":
+            raise ValueError("content-relative trim does not match its intent")
+        return command
     if command.operation != operation:
         raise ValueError("tape extent command does not match its intent")
     return command
@@ -1147,6 +1155,9 @@ class FourChannelGuiRuntime:
 
             channel = self._channel_index(intent.channel_id)
             tape = self.session.tapes[channel]
+            if isinstance(command, ContentTrimCommand):
+                self.session.trim_loop_content(channel, command.edge)
+                return
             extent_ticks = command.quantity
             if command.operation == "extend":
                 if command.absolute:
@@ -1821,6 +1832,8 @@ class FourChannelGuiRuntime:
             channel = self._channel_index(intent.channel_id)
             tape = self.session.tapes[channel]
             command = _parse_extent_intent(intent.kind, intent.value)
+            if isinstance(command, ContentTrimCommand):
+                return f"Loop trimmed to {tape.length_ticks} ticks"
             if command.operation == "extend":
                 if command.absolute:
                     return f"Loop length set to {tape.length_ticks} ticks"
@@ -1999,6 +2012,7 @@ class FourChannelGuiRuntime:
         ) and not (
             isinstance(intent.value, str)
             or isinstance(intent.value, TapeExtentCommand)
+            or isinstance(intent.value, ContentTrimCommand)
             or (
                 isinstance(intent.value, int)
                 and not isinstance(intent.value, bool)

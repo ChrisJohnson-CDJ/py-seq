@@ -891,6 +891,56 @@ def test_trimming_running_loop_preserves_playhead_phase_after_iterations():
     session.close()
 
 
+@pytest.mark.parametrize(
+    "advance_ticks,old_phase",
+    [(0, 10), (20, 30)],
+)
+def test_content_trim_rebases_phase_in_removed_and_surviving_space(
+    advance_ticks, old_phase
+):
+    session, _ = make_session((100, 200, 300, 400))
+    session.tape(0).insert(IntervalInsert(20, 10, 64, 83, 12))
+    session.tape(0).insert(IntervalInsert(60, 10, 67, 101, 13))
+    session.shift_phase(0, 10)
+    if advance_ticks:
+        session.advance(advance_ticks)
+
+    old_origin = session.phase_origin_tick(0)
+    old_offset = session.phase_offset_tick(0)
+    assert (session.current_tick - old_origin) % 100 == old_phase
+
+    assert session.trim_loop_content(0, "start") == 80
+    expected_phase = (old_phase - 20) % 80
+    assert (session.current_tick - session.phase_origin_tick(0)) % 80 == expected_phase
+    assert session.phase_offset_tick(0) == old_offset
+    assert [interval.start for interval in session.tape(0).intervals()] == [0, 40]
+    session.close()
+
+
+def test_content_trim_during_playback_keeps_surviving_active_note_sounding():
+    session, sinks = make_session((100, 200, 300, 400))
+    session.tape(0).insert(IntervalInsert(20, 20, 60, 90, 1))
+    session.reset(0)
+    session.toggle_transport()
+    session.advance(25)
+
+    assert session.trim_loop_content(0, "start") == 80
+    assert session.phase_origin_tick(0) == 20
+    assert [
+        message.type
+        for message in sinks[0].messages
+        if message.type in ("note_on", "note_off")
+    ] == ["note_on"]
+
+    session.advance(40)
+    assert [
+        message.type
+        for message in sinks[0].messages
+        if message.type in ("note_on", "note_off")
+    ] == ["note_on", "note_off"]
+    session.close()
+
+
 def test_extending_running_loop_at_start_keeps_active_note_sounding():
     session, sinks = make_session((100, 200, 300, 400))
     session.tape(0).insert(IntervalInsert(10, 40, 60, 90, 1))

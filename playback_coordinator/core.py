@@ -11,6 +11,7 @@ from midi_output import MidiOutputAdapter, MidiOutputError
 from pre_processor import VoiceEvent, VoiceEventType
 from playback_scheduler import PlaybackEvent, PlaybackEventKind, PlaybackScheduler
 from recorder import Recorder
+from tape import VoiceInterval
 
 
 def _tick(value: object, name: str = "tick") -> int:
@@ -390,6 +391,32 @@ class PlaybackCoordinator:
             channel_index, tick, trim_ticks, edge, extending=False
         )
 
+    def trim_tape_content(
+        self, channel_index: int, tick: int, edge: str
+    ) -> int:
+        tick = _tick(tick)
+        self._advance_to(tick)
+        channel = self._channel(channel_index)
+        tape = channel.scheduler.tape
+        previous = channel.scheduler.active_interval
+        old_length = tape.length_ticks
+        old_phase = (
+            (tick - channel.scheduler.phase_origin_tick) % old_length
+            if old_length
+            else None
+        )
+        length, start_trim = tape.trim_content(edge)
+        self._reconcile_tape_change(
+            channel,
+            tick,
+            old_length,
+            old_phase,
+            previous,
+            length,
+            -start_trim,
+        )
+        return length
+
     def extend_tape(
         self, channel_index: int, tick: int, extend_ticks: int, edge: str = "end"
     ) -> int:
@@ -424,19 +451,41 @@ class PlaybackCoordinator:
             length = tape.extend_extent(extent_ticks, edge)
         else:
             length = tape.trim_extent(extent_ticks, edge)
-        if old_phase is not None and length > 0 and extent_ticks > 0:
-            phase_offset = 0
-            if edge == "start":
-                phase_offset = extent_ticks if extending else -extent_ticks
+        phase_offset = 0
+        if edge == "start":
+            phase_offset = extent_ticks if extending else -extent_ticks
+        self._reconcile_tape_change(
+            channel,
+            tick,
+            old_length,
+            old_phase,
+            previous,
+            length,
+            phase_offset,
+        )
+        return length
+
+    def _reconcile_tape_change(
+        self,
+        channel: PlaybackChannel,
+        tick: int,
+        old_length: int,
+        old_phase: int | None,
+        previous: VoiceInterval | None,
+        length: int,
+        phase_offset: int,
+    ) -> None:
+        if old_phase is not None and length > 0 and length != old_length:
             new_phase = (old_phase + phase_offset) % length
             new_origin = tick - new_phase
             channel.recorder.set_phase_origin_tick(new_origin)
             channel.scheduler.set_phase_origin_tick(new_origin)
         if previous is not None:
-            current = tape.at(tick - channel.scheduler.phase_origin_tick)
+            current = channel.scheduler.tape.at(
+                tick - channel.scheduler.phase_origin_tick
+            )
             channel.articulator.retarget_playback_interval(previous, current)
         self._reconcile(channel, tick)
-        return length
 
     def set_focus(self, channel_index: int, tick: int) -> None:
         tick = _tick(tick)

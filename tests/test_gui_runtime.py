@@ -1769,6 +1769,42 @@ def test_runtime_trim_command_truncates_wrapped_note_at_new_loop_boundary():
         runtime.close()
 
 
+@pytest.mark.parametrize("edge", ["start", "end", "both"])
+def test_runtime_content_trim_targets_selected_channel(edge):
+    session, _ = make_session()
+    session.tape(1).insert(IntervalInsert(480, 120, 64, 83, 12))
+    session.tape(1).insert(IntervalInsert(1440, 240, 67, 101, 13))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.start()
+    try:
+        parsed = parse_gui_command(
+            f"trim {edge}", selected_channel_id="channel-2"
+        )
+        assert isinstance(parsed.kind, GuiIntentKind)
+        assert parsed.channel_id == "channel-2"
+        runtime.submit(
+            parsed.kind,
+            channel_id=parsed.channel_id,
+            value=parsed.value,
+        )
+        notification = wait_for_notification(runtime, "command_applied")
+
+        assert notification.message.startswith("Loop trimmed to ")
+        if edge == "start":
+            assert session.tape(1).length_ticks == 4320
+            assert [item.start for item in session.tape(1).intervals()] == [0, 960]
+        elif edge == "end":
+            assert session.tape(1).length_ticks == 1680
+            assert [item.start for item in session.tape(1).intervals()] == [480, 1440]
+        else:
+            assert session.tape(1).length_ticks == 1200
+            assert [item.start for item in session.tape(1).intervals()] == [0, 960]
+        assert session.tape(0).length_ticks == 3840
+        assert session.tape(0).intervals() == ()
+    finally:
+        runtime.close()
+
+
 def test_runtime_extend_start_moves_material_and_reports_new_extent():
     session, _ = make_session()
     session.tape(0).insert(IntervalInsert(10, 20, 60, 90, 1))

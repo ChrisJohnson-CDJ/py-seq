@@ -249,6 +249,83 @@ def test_trim_start_rebases_surviving_material_and_clips_wrapped_interval():
     )
 
 
+def test_trim_content_start_removes_leading_space_and_preserves_internal_rest():
+    tape = Tape(100)
+    first = insert(tape, 20, 5, pitch=64, velocity=83, gesture_id=12)
+    second = insert(tape, 60, 10, pitch=67, velocity=101, gesture_id=13)
+
+    assert tape.trim_content("start") == (80, 20)
+    assert tape.intervals() == (
+        VoiceInterval(first.id, 0, 5, 64, 83, 12),
+        VoiceInterval(second.id, 40, 10, 67, 101, 13),
+    )
+
+
+def test_trim_content_end_removes_trailing_space_without_moving_notes():
+    tape = Tape(100)
+    first = insert(tape, 20, 5, pitch=64, velocity=83, gesture_id=12)
+    second = insert(tape, 60, 10, pitch=67, velocity=101, gesture_id=13)
+
+    assert tape.trim_content("end") == (70, 0)
+    assert tape.intervals() == (first, second)
+
+
+def test_trim_content_both_uses_original_boundaries_atomically():
+    tape = Tape(100)
+    first = insert(tape, 20, 5, pitch=64, velocity=83, gesture_id=12)
+    second = insert(tape, 60, 10, pitch=67, velocity=101, gesture_id=13)
+
+    assert tape.trim_content("both") == (50, 20)
+    assert tape.intervals() == (
+        VoiceInterval(first.id, 0, 5, 64, 83, 12),
+        VoiceInterval(second.id, 40, 10, 67, 101, 13),
+    )
+
+
+def test_trim_content_single_empty_and_untrimmable_sequences():
+    empty = Tape(100)
+    empty_revision = empty.revision
+    assert empty.trim_content("both") == (100, 0)
+    assert empty.revision == empty_revision
+
+    single = Tape(100)
+    only = insert(single, 25, 10, pitch=72, velocity=99, gesture_id=8)
+    assert single.trim_content("both") == (10, 25)
+    assert single.intervals() == (
+        VoiceInterval(only.id, 0, 10, 72, 99, 8),
+    )
+
+    full = Tape(100)
+    interval = insert(full, 90, 100)
+    full_revision = full.revision
+    assert full.trim_content("start") == (100, 0)
+    assert full.trim_content("end") == (100, 0)
+    assert full.trim_content("both") == (100, 0)
+    assert full.revision == full_revision
+    assert full.intervals() == (interval,)
+
+
+def test_trim_content_handles_wrapped_note_boundaries_without_shortening_it():
+    tape = Tape(100)
+    wrapped = insert(tape, 90, 20)
+    before = tape.snapshot()
+    assert tape.trim_content("end") == (100, 0)
+    assert tape.snapshot() == before
+
+    assert tape.trim_content("both") == (20, 90)
+    assert tape.intervals() == (
+        VoiceInterval(wrapped.id, 0, 20, 60, 90, 1),
+    )
+
+    start_only = Tape(100)
+    insert(start_only, 90, 20)
+    start_before = start_only.snapshot()
+
+    with pytest.raises(InvalidIntervalError, match="below a note duration"):
+        start_only.trim_content("start")
+    assert start_only.snapshot() == start_before
+
+
 def test_extend_splits_seam_spanning_interval_and_preserves_gesture_id():
     for edge, expected in (
         ("end", ((0, 10), (90, 10))),

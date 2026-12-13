@@ -35,13 +35,27 @@ between the trim boundary and the nearest surviving material. This is mirrored
 for start-edge trims. An absolute note or gesture target greater than the
 available material count is rejected rather than adding material.
 
-Both operations preserve the time spacing of surviving material rather than
-scaling it. Notes cut by a trim boundary are shortened; material crossing an
-extended former loop seam is split while retaining its gesture identity.
-Trimming and extending are allowed during playback, but not while that channel
-is armed or participating in a pending or active recording. The playhead phase
-is reconciled against the changed extent, and a trim that reaches zero length
-empties the loop.
+`trim start`, `trim end`, and `trim both` instead remove all unoccupied space
+before the first stored note onset, after the last note end, or at both sequence
+boundaries. These content-relative operations preserve note durations, internal
+rests, and gesture IDs; `trim both` computes both boundaries from the same
+original tape. They do not quantize the resulting length. An empty tape or a
+boundary with no unoccupied space is unchanged. If a trim would make the loop
+shorter than one of its notes, it is rejected rather than shortening that note.
+A note crossing the existing loop end leaves no trailing space for `trim end`;
+`trim both` still uses the stored note end and onset to compute its resulting
+extent. Boundary detection uses stored tape positions, not the phase offset or
+current playhead. During playback, the existing loop-edit reconciliation keeps
+a surviving sounding note active and maps the playhead onto the rebased sequence.
+
+Duration/count trimming and extension preserve the time spacing of surviving
+material rather than scaling it. Notes cut by a duration/count trim boundary
+are shortened; material crossing an extended former loop seam is split while
+retaining its gesture identity.
+Duration/count trimming and extending are allowed during playback, but not while
+that channel is armed or participating in a pending or active recording. The
+playhead phase is reconciled against the changed extent, and a duration trim
+that reaches zero length empties the loop.
 
 ## Copy loop
 

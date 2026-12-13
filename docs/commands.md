@@ -40,6 +40,7 @@ See [recording](recording.md) for mode, start, stop, and coalescing behavior.
 | `length {beats\|m/n\|beats+m/n\|beats-m/n}` | Set the selected empty channel's loop length |
 | `extend [=]duration [start\|end]` | Add empty tape at the selected edge |
 | `trim [=](duration\|Nn\|Ng) [start\|end] [retain\|discard]` | Shorten the loop or retain a material count |
+| `trim start\|end\|both` | Remove unoccupied space at the sequence boundaries |
 | `copy {1-4}` | Copy the specified source into the selected destination |
 | `+N` / `-N` | Change the selected channel's transposition relatively |
 | `+0` / `-0` | Reset transposition to zero |

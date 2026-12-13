@@ -146,6 +146,16 @@ class TapeExtentCommand:
         if self.operation == "extend" and self.rest_policy != "retain":
             raise ValueError("extend does not accept a rest policy")
 
+
+@dataclass(frozen=True)
+class ContentTrimCommand:
+    edge: Literal["start", "end", "both"]
+
+    def __post_init__(self) -> None:
+        if self.edge not in ("start", "end", "both"):
+            raise ValueError("edge must be 'start', 'end', or 'both'")
+
+
 @dataclass(frozen=True)
 class PhaseNavigationCommand:
     operation: Literal["forward", "rewind", "position"]
@@ -304,7 +314,18 @@ def _parse_tape_extent_command(
     )
 
 
-def parse_trim_command(command: str) -> TapeExtentCommand:
+def parse_trim_command(
+    command: str,
+) -> TapeExtentCommand | ContentTrimCommand:
+    if not isinstance(command, str):
+        raise TypeError("command must be a string")
+    parts = command.strip().lower().split()
+    if (
+        len(parts) == 2
+        and parts[1] in ("start", "end", "both")
+        and resolve_keyword(parts[0], ("trim",)) == "trim"
+    ):
+        return ContentTrimCommand(parts[1])
     return _parse_tape_extent_command(command, "trim")
 
 
@@ -618,6 +639,7 @@ def parse_transpose_command(command: str) -> TransposeCommand:
 
 __all__ = [
     "BpmTransitionCommand",
+    "ContentTrimCommand",
     "parse_bpm_command",
     "parse_length_command",
     "parse_trim_command",

@@ -359,6 +359,55 @@ class Tape:
         """Shorten the loop by trimming its end and adapting crossing intervals."""
         return self.trim_extent(trim_ticks, "end")
 
+    def trim_content(self, edge: str) -> tuple[int, int]:
+        """Trim unoccupied content boundaries; return length and start displacement."""
+        if edge not in ("start", "end", "both"):
+            raise ValueError("edge must be 'start', 'end', or 'both'")
+        if self._length_ticks == 0 or not self._intervals:
+            return self._length_ticks, 0
+
+        old_length = self._length_ticks
+        intervals = self.intervals()
+        if any(interval.duration == old_length for interval in intervals):
+            return old_length, 0
+        start = min(interval.start for interval in intervals)
+        end = max(
+            interval.start + interval.duration for interval in intervals
+        )
+        if edge == "end" and end >= old_length:
+            return old_length, 0
+        start_trim = start if edge in ("start", "both") else 0
+        end_boundary = end if edge in ("end", "both") else old_length
+        if start_trim == 0 and end_boundary == old_length:
+            return old_length, 0
+
+        new_length = end_boundary - start_trim
+        if new_length >= old_length:
+            return old_length, 0
+        candidate = {
+            interval.id: VoiceInterval(
+                interval.id,
+                interval.start - start_trim,
+                interval.duration,
+                interval.pitch,
+                interval.velocity,
+                interval.gesture_id,
+            )
+            for interval in intervals
+        }
+        if any(interval.duration > new_length for interval in candidate.values()):
+            raise InvalidIntervalError(
+                "content-relative trim would shorten the loop below a note duration"
+            )
+        self._validate_non_overlapping(candidate.values(), length_ticks=new_length)
+
+        self._length_ticks = new_length
+        self._intervals = candidate
+        if new_length == 0:
+            self._length_provisional = True
+        self._revision += 1
+        return new_length, start_trim
+
     def trim_extent(self, trim_ticks: int, edge: str) -> int:
         """Shorten one edge, preserving the surviving timeline without scaling."""
         trim_ticks = _require_integer(trim_ticks, "trim_ticks")

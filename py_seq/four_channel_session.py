@@ -1103,6 +1103,21 @@ class FourChannelSession:
             self._disable_loop_reset()
         return length
 
+    def trim_loop_content(self, channel: int, edge: str) -> int:
+        channel = self._channel_index(channel)
+        self._validate_loop_extent_change(channel, "trim")
+        length = self.coordinator.trim_tape_content(
+            channel, self.current_tick, edge
+        )
+        self._phase_offsets[channel] = self.phase_offset_tick(channel)
+        if (
+            self._reset_mode is ResetMode.LOOP
+            and self._reference_channel == channel
+            and length == 0
+        ):
+            self._disable_loop_reset()
+        return length
+
     def extend_loop(self, channel: int, extend_ticks: int, edge: str = "end") -> int:
         channel = self._channel_index(channel)
         extend_ticks = _validate_tick(extend_ticks)
