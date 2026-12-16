@@ -63,6 +63,12 @@ from .gui_runtime import (
     GuiSnapshot,
     occurrence_end_tick,
 )
+from .keyboard_composition import (
+    CompositionFeedback,
+    KeyboardCommand,
+    KeyboardComposer,
+    Keycap,
+)
 
 WINDOW_SIZE = (1024, 600)
 VISIBLE_BEATS = 16.0
@@ -108,6 +114,7 @@ _GUI_COMMAND_KEYWORDS = (
     "tempo",
     "midi",
     "mute",
+    "display",
     "coalesce",
     "skip",
     "scale",
@@ -137,6 +144,7 @@ class ParsedProgramCommand:
 
 class LocalGuiIntentKind(Enum):
     VERTICAL_SCALE = auto()
+    TIME_DISPLAY = auto()
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,6 +300,7 @@ class CommandCompletion:
                         "coalesce": COALESCE_TARGETS,
                         "skip": _SKIP_KEYWORDS,
                         "scale": ("vertical",),
+                        "display": ("beats", "seconds"),
                         "record": ("erase", "punch", "overdub"),
                     }.get(command, ())
                 elif len(context) == 2 and command == "midi":
@@ -487,6 +496,13 @@ def parse_gui_command(
             LocalGuiIntentKind.VERTICAL_SCALE,
             value=resolve_keyword(parts[2], _VERTICAL_SCALE_MODES),
         )
+    if command_word == "display":
+        if len(command_parts) != 2:
+            raise GuiCommandError("use 'display beats' or 'display seconds'")
+        return ParsedGuiCommand(
+            LocalGuiIntentKind.TIME_DISPLAY,
+            value=resolve_keyword(command_parts[1].lower(), ("beats", "seconds")),
+        )
     if command_word == "tune":
         raise GuiCommandError("use 'tune C0' through 'tune C4'")
 
@@ -503,6 +519,26 @@ def parse_gui_command(
         )
 
     raise GuiCommandError("Invalid command")
+
+
+def parse_keyboard_command(
+    command: str,
+    *,
+    selected_channel_id: str,
+) -> KeyboardCommand:
+    parsed = parse_gui_command(
+        command,
+        selected_channel_id=selected_channel_id,
+    )
+    if not isinstance(parsed.kind, GuiIntentKind):
+        raise GuiCommandError("Command is not supported by the performance keyboard")
+    return KeyboardCommand(
+        parsed.kind,
+        parsed.channel_id,
+        parsed.value,
+        parsed.bank_msb,
+    )
+
 
 def _is_complete_command(command: str, selected_channel_id: str) -> bool:
     if _is_quit_command(command):
@@ -964,6 +1000,7 @@ def _draw_ui(
     recent_occurrences: set[tuple[str, int, int]],
     completion_preview: str | None = None,
     vertical_scale: VerticalScaleMode = "auto",
+    composition_feedback: CompositionFeedback | None = None,
 ) -> None:
     width, height = screen.get_size()
     screen.fill(BACKGROUND)
@@ -1179,6 +1216,10 @@ def _draw_ui(
         _draw_text(
             screen, preview, font, SECONDARY, (20 + font.size(typed)[0], footer_y + 17)
         )
+    elif composition_feedback is not None and not command_mode:
+        _draw_composition_feedback(
+            pygame, screen, font, composition_feedback, footer_y + 13
+        )
     else:
         _draw_text(
             screen,
@@ -1225,6 +1266,46 @@ def _truncate_text(text, font, available_width: int) -> str:
     while prefix and font.size(prefix)[0] + ellipsis_width > available_width:
         prefix = prefix[:-1]
     return f"{prefix}{ellipsis}"
+
+
+def _draw_composition_feedback(pygame, screen, font, feedback, y: int) -> None:
+    if feedback is None:
+        return
+    x = 20
+    scope_color = (216, 181, 75) if feedback.scope == "GLOBAL" else SECONDARY
+    scope = _truncate_text(feedback.scope, font, 70)
+    _draw_text(screen, scope, font, scope_color, (x, y + 6))
+    x += font.size(scope)[0] + 10
+    for keycap in feedback.keycaps:
+        cap_width = max(32, font.size(keycap.physical)[0] + 10)
+        if x + cap_width > screen.get_width() - 20:
+            break
+        cap = pygame.Rect(x, y, cap_width, 27)
+        pygame.draw.rect(screen, keycap.color, cap, border_radius=4)
+        border = LOOP_BOUNDARY if feedback.state == "invalid" else keycap.color
+        pygame.draw.rect(screen, border, cap, 1, border_radius=4)
+        text_color = PRIMARY if keycap.color == (82, 90, 102) else BACKGROUND
+        _draw_text(
+            screen,
+            keycap.physical,
+            font,
+            text_color,
+            (x + (cap_width - font.size(keycap.physical)[0]) // 2, y + 1),
+        )
+        if keycap.concept:
+            _draw_text(
+                screen,
+                keycap.concept,
+                font,
+                text_color,
+                (x + (cap_width - font.size(keycap.concept)[0]) // 2, y + 14),
+            )
+        x += cap_width + 3
+    available = max(0, screen.get_width() - 25 - x)
+    if available:
+        color = LOOP_BOUNDARY if feedback.state == "invalid" else PRIMARY
+        message = _truncate_text(feedback.message, font, available)
+        _draw_text(screen, message, font, color, (x + 5, y + 6))
 
 
 def _handle_notification(
@@ -1285,6 +1366,53 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
         status_severity = "info"
         recent_occurrences: set[tuple[str, int, int]] = set()
         shutdown_sent = False
+        composer = KeyboardComposer(parse_keyboard_command)
+        keyboard_feedback_by_request: dict[int, CompositionFeedback] = {}
+        keyboard_feedback_until = 0.0
+
+        def dispatch_composition(result) -> None:
+            nonlocal status_text, status_until, status_severity, closing
+            nonlocal keyboard_feedback_until
+            if result.pending:
+                keyboard_feedback_until = 0.0
+            elif result.feedback is not None:
+                keyboard_feedback_until = time.monotonic() + 5
+            if result.error:
+                status_text = result.error
+                status_until = time.monotonic() + 5
+                status_severity = "error"
+                return
+            command = result.command
+            if command is None:
+                return
+            try:
+                kwargs = {}
+                if command.channel_id is not None:
+                    kwargs["channel_id"] = command.channel_id
+                if command.value is not None:
+                    kwargs["value"] = command.value
+                if command.bank_msb is not None:
+                    kwargs["bank_msb"] = command.bank_msb
+                request_id = runtime.submit(
+                    command.kind,
+                    **kwargs,
+                )
+                if composer.feedback is not None:
+                    keyboard_feedback_by_request[request_id] = composer.feedback
+            except GuiCommandQueueFull as error:
+                status_text = str(error)
+                status_until = time.monotonic() + 5
+                status_severity = "error"
+                if composer.feedback is not None:
+                    composer.feedback = CompositionFeedback(
+                        composer.feedback.scope,
+                        composer.feedback.keycaps,
+                        str(error),
+                        "invalid",
+                    )
+                    keyboard_feedback_until = time.monotonic() + 5
+            except GuiHostUnavailable:
+                closing = True
 
         running = True
         while running:
@@ -1293,8 +1421,37 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
             for notification in runtime.drain_notifications():
                 if notification.kind == "command_applied":
                     command_history.applied(notification.request_id)
+                    feedback = (
+                        keyboard_feedback_by_request.pop(
+                            notification.request_id, None
+                        )
+                        if notification.request_id is not None
+                        else None
+                    )
+                    if feedback is not None and composer.feedback == feedback:
+                        composer.feedback = CompositionFeedback(
+                            feedback.scope,
+                            feedback.keycaps,
+                            notification.message,
+                            "applied",
+                        )
                 elif notification.kind == "command_rejected":
                     command_history.rejected(notification.request_id)
+                    feedback = (
+                        keyboard_feedback_by_request.pop(
+                            notification.request_id, None
+                        )
+                        if notification.request_id is not None
+                        else None
+                    )
+                    if feedback is not None and composer.feedback == feedback:
+                        composer.feedback = CompositionFeedback(
+                            feedback.scope,
+                            feedback.keycaps,
+                            notification.message,
+                            "invalid",
+                        )
+                        keyboard_feedback_until = time.monotonic() + 5
                 candidate_text, candidate_until, candidate_severity = _handle_notification(
                     notification,
                     recent_occurrences,
@@ -1434,6 +1591,12 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                         status_text = f"Vertical scale: {vertical_scale}"
                                         status_until = time.monotonic() + 2
                                         status_severity = "info"
+                                    elif command.kind is LocalGuiIntentKind.TIME_DISPLAY:
+                                        show_seconds = command.value == "seconds"
+                                        command_history.add(command_text)
+                                        status_text = f"Time display: {command.value}"
+                                        status_until = time.monotonic() + 2
+                                        status_severity = "info"
                                     else:
                                         request_id = runtime.submit(
                                             command.kind,
@@ -1480,76 +1643,120 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                 closing = True
                         continue
 
+                    if getattr(event, "repeat", False) and event.key not in (
+                        pygame.K_BACKSPACE,
+                        pygame.K_TAB,
+                        pygame.K_PAGEUP,
+                        pygame.K_PAGEDOWN,
+                    ):
+                        continue
                     try:
                         if event.key == pygame.K_ESCAPE:
-                            selected = next(
-                                channel
-                                for channel in snapshot.channels
-                                if channel.channel_id == snapshot.selected_channel_id
-                            )
-                            if selected.pending_transpose_direction is not None:
-                                runtime.submit(GuiIntentKind.TRANSPOSE_CANCEL)
+                            if composer.pending:
+                                composer.cancel()
+                                keyboard_feedback_until = time.monotonic() + 5
                             else:
-                                command_mode = True
-                                command_text = ""
-                                command_history.reset_navigation()
-                                completion.cancel()
-                        elif event.key == pygame.K_r:
-                            runtime.submit(GuiIntentKind.RESET)
-                        elif event.key == pygame.K_SPACE:
-                            runtime.submit(GuiIntentKind.TRANSPORT_TOGGLE)
-                        elif event.key == pygame.K_TAB:
-                            runtime.submit(GuiIntentKind.SELECT_NEXT_CHANNEL)
-                        elif event.key == pygame.K_PAGEDOWN:
-                            runtime.submit(GuiIntentKind.SELECT_NEXT_CHANNEL)
-                        elif event.key == pygame.K_PAGEUP:
-                            runtime.submit(GuiIntentKind.SELECT_PREVIOUS_CHANNEL)
-                        elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-                            runtime.submit(GuiIntentKind.RECORDING_TOGGLE)
-                        elif event.key == pygame.K_BACKSPACE:
-                            runtime.submit(GuiIntentKind.OVERWRITE_TOGGLE)
-                        elif event.key == pygame.K_BACKSLASH:
-                            if getattr(event, "mod", 0) & pygame.KMOD_SHIFT:
-                                runtime.submit(
-                                    GuiIntentKind.RECORD_MODE,
-                                    channel_id=snapshot.selected_channel_id,
-                                    value="overdub",
+                                selected = next(
+                                    channel
+                                    for channel in snapshot.channels
+                                    if channel.channel_id == snapshot.selected_channel_id
                                 )
+                                if selected.pending_transpose_direction is not None:
+                                    runtime.submit(GuiIntentKind.TRANSPOSE_CANCEL)
+                                else:
+                                    command_mode = True
+                                    command_text = ""
+                                    command_history.reset_navigation()
+                                    completion.cancel()
+                        elif event.key in (pygame.K_TAB, pygame.K_PAGEDOWN, pygame.K_PAGEUP):
+                            composer.cancel()
+                            keyboard_feedback_until = time.monotonic() + 5
+                            navigation = (
+                                GuiIntentKind.SELECT_PREVIOUS_CHANNEL
+                                if event.key == pygame.K_PAGEUP
+                                else GuiIntentKind.SELECT_NEXT_CHANNEL
+                            )
+                            runtime.submit(navigation)
+                        elif event.key == pygame.K_SPACE:
+                            composer.cancel()
+                            keyboard_feedback_until = time.monotonic() + 5
+                            runtime.submit(GuiIntentKind.TRANSPORT_TOGGLE)
+                        elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                            if composer.pending:
+                                dispatch_composition(composer.commit())
                             else:
-                                runtime.submit(GuiIntentKind.RECORD_MODE_CYCLE)
+                                if snapshot.recording_state == "IDLE":
+                                    message = (
+                                        "Recording started"
+                                        if snapshot.recording_start_mode == "IMMEDIATE"
+                                        else "Recording armed"
+                                    )
+                                elif snapshot.recording_state == "WAITING_START":
+                                    message = "Arming cancelled"
+                                elif snapshot.recording_state == "WAITING_STOP":
+                                    message = (
+                                        "Recording stopped"
+                                        if snapshot.recording_stop_gesture_cycle
+                                        else "Recording stop cancelled"
+                                    )
+                                elif snapshot.recording_stop_mode in (
+                                    "NEXT_BEAT",
+                                    "NEXT_REFERENCE_LOOP_START",
+                                ):
+                                    message = "Recording stop pending"
+                                else:
+                                    message = "Recording stopped"
+                                feedback = CompositionFeedback(
+                                    f"CH {int(snapshot.selected_channel_id.split('-')[-1])}",
+                                    (Keycap("ENTER", "ENT", (82, 90, 102)),),
+                                    message,
+                                    "applied",
+                                )
+                                request_id = runtime.submit(
+                                    GuiIntentKind.RECORDING_TOGGLE,
+                                )
+                                keyboard_feedback_by_request[request_id] = feedback
+                                composer.feedback = feedback
+                                keyboard_feedback_until = time.monotonic() + 5
+                        elif event.key == pygame.K_BACKSPACE:
+                            if composer.pending:
+                                composer.backspace()
+                            else:
+                                runtime.submit(GuiIntentKind.OVERWRITE_TOGGLE)
                         elif event.key == pygame.K_DELETE:
+                            composer.cancel()
+                            keyboard_feedback_until = time.monotonic() + 5
                             runtime.submit(
                                 GuiIntentKind.CLEAR_TAPE,
                                 channel_id=snapshot.selected_channel_id,
                             )
-                        elif event.key == pygame.K_u:
-                            runtime.submit(
-                                GuiIntentKind.UNDO,
-                                channel_id=snapshot.selected_channel_id,
+                        else:
+                            key = (
+                                chr(event.key)
+                                if ord("a") <= event.key <= ord("z")
+                                or ord("0") <= event.key <= ord("9")
+                                else "-"
+                                if event.key == getattr(pygame, "K_MINUS", -1)
+                                else None
                             )
-                        elif event.key == pygame.K_d:
-                            show_seconds = not show_seconds
-                        elif event.key == pygame.K_m:
-                            runtime.submit(GuiIntentKind.MUTE_TOGGLE)
-                        elif event.key == pygame.K_p:
-                            runtime.submit(GuiIntentKind.PHASE_LOCK_TOGGLE)
-                        elif event.key == pygame.K_c:
-                            runtime.submit(GuiIntentKind.CLEAR_TRIGGERS)
-                        elif event.key in (pygame.K_PLUS, pygame.K_KP_PLUS) or (
-                            event.key == pygame.K_EQUALS
-                            and pygame.key.get_mods() & pygame.KMOD_SHIFT
-                        ):
-                            runtime.submit(
-                                GuiIntentKind.TRANSPOSE,
-                                channel_id=snapshot.selected_channel_id,
-                                value=parse_transpose_command("+"),
-                            )
-                        elif event.key in (pygame.K_MINUS, pygame.K_KP_MINUS):
-                            runtime.submit(
-                                GuiIntentKind.TRANSPOSE,
-                                channel_id=snapshot.selected_channel_id,
-                                value=parse_transpose_command("-"),
-                            )
+                            if key is not None:
+                                shifted = bool(
+                                    getattr(event, "mod", 0)
+                                    & getattr(pygame, "KMOD_SHIFT", 3)
+                                )
+                                if event.key == pygame.K_r and composer.pending:
+                                    composer.cancel()
+                                    keyboard_feedback_until = time.monotonic() + 5
+                                elif composer.should_interrupt(key, shifted=shifted):
+                                    composer.cancel()
+                                    keyboard_feedback_until = time.monotonic() + 5
+                                dispatch_composition(
+                                    composer.press(
+                                        key,
+                                        shifted=shifted,
+                                        selected_channel_id=snapshot.selected_channel_id,
+                                    )
+                                )
                     except GuiCommandQueueFull as error:
                         status_text = str(error)
                         status_until = time.monotonic() + 5
@@ -1574,6 +1781,13 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
             if time.monotonic() > status_until and not command_mode:
                 status_text = "Ready"
                 status_severity = "info"
+            if (
+                composer.feedback is not None
+                and not composer.pending
+                and keyboard_feedback_until
+                and time.monotonic() > keyboard_feedback_until
+            ):
+                composer.feedback = None
             if snapshot.notification_overflow_count:
                 status_text = (
                     f"{snapshot.notification_overflow_count} host notifications lost"
@@ -1592,6 +1806,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                 recent_occurrences,
                 completion.preview,
                 vertical_scale,
+                composer.feedback if not command_mode else None,
             )
             if status_severity == "error":
                 pygame.display.set_caption(f"PY-SEQ - {status_text[:80]}")

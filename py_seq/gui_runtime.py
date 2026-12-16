@@ -870,6 +870,7 @@ class FourChannelGuiRuntime:
                 intent = item
                 assert isinstance(intent, GuiIntent)
                 processed = True
+                previous_recording_state = self.session.recording_state.name
                 try:
                     self._apply_intent(intent, tick)
                     self._record_tape_changes(tick, intent.request_id)
@@ -891,7 +892,10 @@ class FourChannelGuiRuntime:
                             GuiNotification(
                                 request_id=intent.request_id,
                                 kind="command_applied",
-                                message=self._success_message(intent),
+                                message=self._success_message(
+                                    intent,
+                                    previous_recording_state,
+                                ),
                                 severity=(
                                     "warning"
                                     if intent.request_id == self._phase_wrap_request_id
@@ -1322,6 +1326,11 @@ class FourChannelGuiRuntime:
             self._sync_live_voices(tick)
             return
         if intent.kind is GuiIntentKind.PITCH_REPLACE_TOGGLE:
+            if (
+                intent.channel_id is not None
+                and self._channel_index(intent.channel_id) != self.session.active_channel
+            ):
+                raise ValueError("selected channel changed before command was applied")
             if self.session.mode is RecordMode.REPLACE_PITCH and not self.session.record_armed:
                 self.session.set_recording_armed(True)
             else:
@@ -1366,10 +1375,23 @@ class FourChannelGuiRuntime:
             self._sync_live_voices(tick)
             return
         if intent.kind is GuiIntentKind.MUTE_TOGGLE:
-            self._toggle_selected_mute()
+            index = (
+                self.session.active_channel
+                if intent.channel_id is None
+                else self._channel_index(intent.channel_id)
+            )
+            if index != self.session.active_channel:
+                raise ValueError("selected channel changed before command was applied")
+            self.session.set_mute(index, not self.session.is_muted(index))
             return
         if intent.kind is GuiIntentKind.PHASE_LOCK_TOGGLE:
-            active = self.session.active_channel
+            active = (
+                self.session.active_channel
+                if intent.channel_id is None
+                else self._channel_index(intent.channel_id)
+            )
+            if active != self.session.active_channel:
+                raise ValueError("selected channel changed before command was applied")
             self.session.set_phase_locked(active, not self.session.phase_locked(active))
             return
         if intent.kind is GuiIntentKind.MUTE:
@@ -1770,7 +1792,11 @@ class FourChannelGuiRuntime:
             if self._lifecycle is not _GuiLifecycle.FAILED:
                 self._lifecycle = _GuiLifecycle.FAILED
 
-    def _success_message(self, intent: GuiIntent) -> str:
+    def _success_message(
+        self,
+        intent: GuiIntent,
+        previous_recording_state: str | None = None,
+    ) -> str:
         if intent.kind in (GuiIntentKind.TRANSPORT, GuiIntentKind.TRANSPORT_TOGGLE):
             return (
                 "Transport playing"
@@ -1798,17 +1824,46 @@ class FourChannelGuiRuntime:
         if intent.kind is GuiIntentKind.RECORD_MODE:
             return f"Recording mode {self.session.mode.name.replace('_', ' ').lower()}"
         if intent.kind is GuiIntentKind.PHASE_LOCK_TOGGLE:
-            selected = _CHANNEL_IDS[self.session.active_channel]
-            state = "Locked" if self.session.phase_locked(self.session.active_channel) else "Unlocked"
-            return f"{state} phase {selected}"
+            active = (
+                self.session.active_channel
+                if intent.channel_id is None
+                else self._channel_index(intent.channel_id)
+            )
+            state = "Locked" if self.session.phase_locked(active) else "Unlocked"
+            return f"{state} phase CH {active + 1}"
         if intent.kind is GuiIntentKind.MUTE_TOGGLE:
-            selected = _CHANNEL_IDS[self.session.active_channel]
-            state = "Muted" if self.session.is_muted(self.session.active_channel) else "Unmuted"
-            return f"{state} {selected}"
+            active = (
+                self.session.active_channel
+                if intent.channel_id is None
+                else self._channel_index(intent.channel_id)
+            )
+            state = "muted" if self.session.is_muted(active) else "unmuted"
+            return f"CH {active + 1} {state}"
         if intent.kind is GuiIntentKind.RECORDING_ARM:
-            return "Recording armed" if intent.value else "Recording off"
+            return "Recording armed" if intent.value else "Recording stopped"
         if intent.kind is GuiIntentKind.RECORDING_TOGGLE:
-            return self.session.recording_state.name.replace("_", " ").title()
+            state = self.session.recording_state.name
+            if previous_recording_state == "IDLE":
+                return (
+                    "Recording armed"
+                    if state == "WAITING_START"
+                    else "Recording started"
+                )
+            if previous_recording_state == "WAITING_START":
+                return "Arming cancelled"
+            if previous_recording_state == "RECORDING":
+                return (
+                    "Recording stop pending"
+                    if state == "WAITING_STOP"
+                    else "Recording stopped"
+                )
+            if previous_recording_state == "WAITING_STOP":
+                return (
+                    "Recording stopped"
+                    if state == "IDLE"
+                    else "Recording stop cancelled"
+                )
+            return state.replace("_", " ").title()
         if intent.kind is GuiIntentKind.CLEAR_TRIGGERS:
             return "Start immediate; stop immediate; reset off"
         if intent.kind is GuiIntentKind.RECORDING_SYNC:
@@ -1921,7 +1976,7 @@ class FourChannelGuiRuntime:
                 raise RuntimeError("validated bank/program intent has incomplete values")
             return f"Bank {intent.bank_msb:03d}, program {value:03d} sent"
         if intent.kind is GuiIntentKind.MUTE:
-            return "Mute all" if intent.value else "Mute off"
+            return "All channels muted" if intent.value else "All channels unmuted"
         if intent.kind is GuiIntentKind.COALESCE:
             return "Coalesce on" if intent.value else "Coalesce off"
         if intent.kind is GuiIntentKind.TRANSPOSE_CANCEL:

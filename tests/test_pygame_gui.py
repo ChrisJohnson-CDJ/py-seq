@@ -39,6 +39,7 @@ from py_seq.pygame_gui import (
     interpolated_position_beats,
     list_midi_ports,
     parse_gui_command,
+    parse_keyboard_command,
     parse_program_command,
 )
 from py_seq.four_channel_session import (
@@ -49,6 +50,7 @@ from py_seq.four_channel_session import (
     ResetMode,
 )
 from py_seq.gui_runtime import GuiIntentKind, GuiNotification
+from py_seq.keyboard_composition import KeyboardComposer
 from py_seq.recording_commands import (
     BpmTransitionCommand,
     ContentTrimCommand,
@@ -56,6 +58,7 @@ from py_seq.recording_commands import (
     MidiOutputCommand,
     RecordingSyncCommand,
     ResetCommand,
+    TapeExtentCommand,
     TransposeCommand,
     parse_bpm_command,
     parse_extend_command,
@@ -100,6 +103,115 @@ def test_gui_parser_accepts_midi_routes_and_beat_lengths():
     assert args.length == [4 * 960, 5 * 960, 6 * 960, 7 * 960]
     assert args.bpm == 120
     assert args.fps == 30
+
+
+def test_keyboard_composer_reuses_handlers_and_commits_contextually():
+    def compose(keys, *, enter=False):
+        composer = KeyboardComposer(parse_keyboard_command)
+        result = None
+        for key, shifted in keys:
+            result = composer.press(
+                key,
+                shifted=shifted,
+                selected_channel_id="channel-2",
+            )
+        assert result is not None
+        return composer.commit() if enter else result
+
+    cyclic_stop_result = compose(
+        [("e", False), ("f", False), ("4", False), ("d", False)]
+    )
+    assert cyclic_stop_result.command is not None
+    cyclic_stop = cyclic_stop_result.command
+    assert cyclic_stop.kind is GuiIntentKind.RECORDING_SYNC
+    assert isinstance(cyclic_stop.value, RecordingSyncCommand)
+    assert cyclic_stop.value.stop_gesture_count == 4
+    assert cyclic_stop.value.stop_gesture_cycle
+
+    mixed_fraction_result = compose(
+        [("t", False), ("1", False), ("-", False), ("3", False), ("9", True)]
+    )
+    assert mixed_fraction_result.command is not None
+    mixed_fraction = mixed_fraction_result.command
+    assert mixed_fraction.kind is GuiIntentKind.TRIM_TAPE
+    assert isinstance(mixed_fraction.value, TapeExtentCommand)
+    assert mixed_fraction.value.quantity == 1680
+    assert mixed_fraction.channel_id == "channel-2"
+
+    immediate_phase_result = compose(
+        [("y", False), ("a", False), ("2", False), ("s", False)]
+    )
+    assert immediate_phase_result.command is not None
+    immediate_phase = immediate_phase_result.command
+    assert immediate_phase.kind is GuiIntentKind.PHASE_NAVIGATE
+    assert isinstance(immediate_phase.value, PhaseNavigationCommand)
+    assert immediate_phase.value.immediate
+    assert immediate_phase.value.quantity == 2 * 960
+
+    tempo_result = compose(
+        [("q", False), ("1", False), ("2", False), ("0", False)],
+        enter=True,
+    )
+    assert tempo_result.command is not None
+    tempo = tempo_result.command
+    assert tempo.kind is GuiIntentKind.BPM_CHANGE
+    assert isinstance(tempo.value, float)
+    assert tempo.value == 120
+
+    transition_result = compose(
+        [
+            ("q", False), ("1", False), ("2", False), ("0", False),
+            ("y", False), ("3", False), ("0", False),
+        ],
+        enter=True,
+    )
+    assert transition_result.command is not None
+    transition = transition_result.command
+    assert isinstance(transition.value, BpmTransitionCommand)
+    assert transition.value.target == 120
+    assert transition.value.seconds == 30
+
+    transpose_result = compose([("n", False)])
+    assert transpose_result.command is not None
+    transpose = transpose_result.command
+    assert transpose.kind is GuiIntentKind.TRANSPOSE
+    assert isinstance(transpose.value, TransposeCommand)
+    assert transpose.channel_id == "channel-2"
+
+    shifted_phase_result = compose(
+        [("y", True), ("3", False), ("z", False)]
+    )
+    assert shifted_phase_result.command is not None
+    shifted_phase = shifted_phase_result.command
+    assert isinstance(shifted_phase.value, PhaseNavigationCommand)
+    assert shifted_phase.value.immediate
+    assert shifted_phase.channel_id == "channel-2"
+
+
+def test_keyboard_composer_rejects_incomplete_and_invalid_fractions_atomically():
+    composer = KeyboardComposer(parse_keyboard_command)
+    composer.press("t", shifted=False, selected_channel_id="channel-1")
+    pending = composer.press("4", shifted=False, selected_channel_id="channel-1")
+    assert pending.pending
+    rejected = composer.commit()
+    assert rejected.command is None
+    assert rejected.error == "Missing musical unit"
+
+    composer = KeyboardComposer(parse_keyboard_command)
+    composer.press("t", shifted=False, selected_channel_id="channel-1")
+    composer.press("9", shifted=False, selected_channel_id="channel-1")
+    rejected = composer.press("8", shifted=True, selected_channel_id="channel-1")
+    assert rejected.command is None
+    assert rejected.error is not None
+    assert rejected.feedback is not None
+    assert rejected.feedback.state == "invalid"
+    assert [cap.physical for cap in rejected.feedback.keycaps] == [
+        "T", "9", "SHIFT+8"
+    ]
+
+    assert parse_gui_command(
+        "skip none", selected_channel_id="channel-1"
+    ).kind is GuiIntentKind.SKIP_CHANNEL
 
 
 def test_gui_parser_rejects_invalid_routes_and_lengths():
@@ -331,6 +443,7 @@ def test_quit_command_does_not_match_shortcuts_or_extra_arguments(command):
         ("sc ", "sc vertical"),
         ("sc v ", "sc v fixed"),
         ("scale vertical a", "scale vertical auto"),
+        ("display ", "display beats"),
         ("tune", "tune C0"),
         ("tune ", "tune C0"),
         ("tune C4", "tune C0"),
@@ -358,6 +471,19 @@ def test_vertical_scale_command_parsing_and_completion():
         with pytest.raises(ValueError):
             parse_gui_command(text, selected_channel_id="channel-1")
         assert not _is_complete_command(text, "channel-1")
+
+
+def test_beats_seconds_display_is_available_as_a_text_command():
+    assert parse_gui_command(
+        "display seconds", selected_channel_id="channel-1"
+    ) == parse_gui_command(
+        "display seconds", selected_channel_id="channel-4"
+    )
+    assert parse_gui_command(
+        "display beats", selected_channel_id="channel-1"
+    ).value == "beats"
+    with pytest.raises(ValueError):
+        parse_gui_command("display bars", selected_channel_id="channel-1")
 
 
 def test_vertical_scale_commands_apply_in_gui_and_enter_history(monkeypatch):
@@ -415,7 +541,7 @@ def test_vertical_scale_commands_apply_in_gui_and_enter_history(monkeypatch):
 
     gui.run_gui(cast(FourChannelGuiRuntime, Runtime()), fps=1000)
 
-    assert [frame[-1] for frame in frames] == [
+    assert [frame[-2] for frame in frames] == [
         "auto", "fixed", "auto", "auto", "auto", "auto"
     ]
     assert frames[3][7] == "scale vertical auto"
@@ -462,21 +588,150 @@ def test_undo_and_clear_triggers_hotkeys_only_outside_command_entry(monkeypatch)
         return pygame.event.Event(pygame.KEYDOWN, key=keycode, unicode=text)
 
     events = iter([
-        [key(pygame.K_u, "u")],
-        [key(pygame.K_ESCAPE), key(pygame.K_u, "u"), key(pygame.K_c, "c")],
+        [key(pygame.K_k, "k")],
+        [key(pygame.K_ESCAPE), key(pygame.K_k, "k"), key(pygame.K_c, "c")],
         [key(pygame.K_ESCAPE), key(pygame.K_ESCAPE)],
-        [key(pygame.K_u, "U"), key(pygame.K_c, "c")],
+        [key(pygame.K_k, "k"), key(pygame.K_c, "c")],
         [pygame.event.Event(pygame.QUIT)],
     ])
     monkeypatch.setattr(pygame.event, "get", lambda: next(events))
     monkeypatch.setattr(gui, "_draw_ui", lambda *args: frames.append(args))
     gui.run_gui(cast(FourChannelGuiRuntime, Runtime()), fps=1000)
 
-    assert frames[1][7] == "uc"
+    assert frames[1][7] == "kc"
     assert submitted == [
         (GuiIntentKind.UNDO, {"channel_id": "channel-3"}),
         (GuiIntentKind.UNDO, {"channel_id": "channel-3"}),
         (GuiIntentKind.CLEAR_TRIGGERS, {}),
+        (GuiIntentKind.SHUTDOWN, {}),
+    ]
+
+
+def test_composed_mutes_repeat_suppression_and_contextual_enter(monkeypatch):
+    pygame = pytest.importorskip("pygame")
+    import py_seq.pygame_gui as gui
+
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    routes = tuple(MidiRoute(str(i), i, CollectingMidiSink()) for i in range(4))
+    session = FourChannelSession(
+        (0, 0, 0, 0), 120, (routes[0], routes[1], routes[2], routes[3])
+    )
+    snapshot = replace(
+        FourChannelGuiRuntime(session).get_snapshot(),
+        selected_channel_id="channel-2",
+        recording_state="RECORDING",
+        recording_armed=True,
+    )
+    submitted = []
+
+    class Runtime:
+        lifecycle = "running"
+        shutdown_timeout = 1
+
+        def start(self):
+            pass
+
+        def close(self, **kwargs):
+            session.close()
+
+        def get_snapshot(self):
+            return snapshot
+
+        def drain_notifications(self):
+            return ()
+
+        def submit(self, kind, **kwargs):
+            submitted.append((kind, kwargs))
+            if kind is GuiIntentKind.SHUTDOWN:
+                self.lifecycle = "stopped"
+            return len(submitted)
+
+    def key(keycode, text="", *, mod=0, repeat=False):
+        return pygame.event.Event(
+            pygame.KEYDOWN,
+            key=keycode,
+            unicode=text,
+            mod=mod,
+            repeat=repeat,
+        )
+
+    events = iter([
+        [
+            key(pygame.K_m, "m"),
+            key(pygame.K_m, "m", repeat=True),
+            key(pygame.K_q, "q"),
+            key(pygame.K_m, "m"),
+            key(pygame.K_m, "M", mod=pygame.KMOD_SHIFT),
+            key(pygame.K_t, "t"),
+            key(pygame.K_4, "4"),
+            key(pygame.K_RETURN),
+        ],
+        [
+            key(pygame.K_t, "t"),
+            key(pygame.K_4, "4"),
+            key(pygame.K_ESCAPE),
+            key(pygame.K_RETURN),
+        ],
+        [pygame.event.Event(pygame.QUIT)],
+    ])
+    monkeypatch.setattr(pygame.event, "get", lambda: next(events))
+    monkeypatch.setattr(gui, "_draw_ui", lambda *args: None)
+    gui.run_gui(cast(FourChannelGuiRuntime, Runtime()), fps=1000)
+
+    assert submitted == [
+        (GuiIntentKind.MUTE_TOGGLE, {"channel_id": "channel-2"}),
+        (GuiIntentKind.MUTE, {"value": True}),
+        (GuiIntentKind.MUTE, {"value": False}),
+        (GuiIntentKind.RECORDING_TOGGLE, {}),
+        (GuiIntentKind.SHUTDOWN, {}),
+    ]
+
+
+def test_standalone_enter_arms_when_recording_is_inactive(monkeypatch):
+    pygame = pytest.importorskip("pygame")
+    import py_seq.pygame_gui as gui
+
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    routes = tuple(MidiRoute(str(i), i, CollectingMidiSink()) for i in range(4))
+    session = FourChannelSession(
+        (0, 0, 0, 0), 120, (routes[0], routes[1], routes[2], routes[3])
+    )
+    snapshot = FourChannelGuiRuntime(session).get_snapshot()
+    submitted = []
+
+    class Runtime:
+        lifecycle = "running"
+        shutdown_timeout = 1
+
+        def start(self):
+            pass
+
+        def close(self, **kwargs):
+            session.close()
+
+        def get_snapshot(self):
+            return snapshot
+
+        def drain_notifications(self):
+            return ()
+
+        def submit(self, kind, **kwargs):
+            submitted.append((kind, kwargs))
+            if kind is GuiIntentKind.SHUTDOWN:
+                self.lifecycle = "stopped"
+
+    events = iter([
+        [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)],
+        [pygame.event.Event(pygame.QUIT)],
+    ])
+    monkeypatch.setattr(pygame.event, "get", lambda: next(events))
+    monkeypatch.setattr(gui, "_draw_ui", lambda *args: None)
+    gui.run_gui(cast(FourChannelGuiRuntime, Runtime()), fps=1000)
+
+    assert submitted == [
+        (GuiIntentKind.RECORDING_TOGGLE, {}),
         (GuiIntentKind.SHUTDOWN, {}),
     ]
 

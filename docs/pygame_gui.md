@@ -13,41 +13,57 @@ GUI redraws do not control transport or recording.
 | Tab | Select the next channel not excluded by `skip` |
 | Page Down | Select the next channel not excluded by `skip` |
 | Page Up | Select the previous channel not excluded by `skip` |
-| Enter | Arm recording, cancel a waiting start, stop recording, or cancel a pending stop |
-| Backspace | Toggle overwrite for the selected channel; enabling overwrite also arms recording |
-| `\` | Cycle pitch replace, punch (free-form erase), erase note, erase gesture, then overdub |
-| `|` (Shift-`\`) | Switch directly to overdub |
+| Enter | Commit a complete pending command; otherwise arm, cancel arming, or stop recording |
+| Escape | Cancel composition; otherwise open command entry |
+| Backspace | Edit pending composition; toggle overwrite when no composition is pending |
 | Delete | Clear the selected channel's tape and immediately stop any sounding playback note |
-| U | Undo the selected channel's most recent musical edit |
-| C | Clear recording start, stop, and automatic reset triggers |
-| D | Toggle loop-length display between beats and seconds |
-| M | Toggle mute for the selected channel; any sounding note is stopped immediately, while recording and playback continue silently |
-| R | Reset the global beat origin and unlocked playheads to their stored phase origins |
-| P | Toggle phase lock for the selected channel; locked channels keep their playhead across resets |
-| `+` / `-` (including keypad) | Arm positive or negative MIDI transposition for the selected channel (see [Transposition](loop_operations.md#transposition)) |
-| Esc | Open command entry; clear a command or exit on an empty prompt; cancel a pending transposition |
+| Q, M | `Q M` mutes all channels; `M` toggles mute for the selected channel |
+| Shift+M | Unmute all channels |
+| W, E | Compose start and stop conditions |
+| R, F, C | Reset, configure automatic reset, or clear trigger configuration |
+| T, V | Compose trim and extend operations |
+| Y, B, G | Compose forward, backward, and absolute phase operations |
+| U, I, H | Select overdub, overwrite, and pitch-replace modes |
+| J, K, N, P, L | Erase modes, undo, MIDI transpose, phase lock, and reference loop |
+| Shift+digits | Fast fractional duration denominators |
 | Close window | Shut down the host and release MIDI resources |
 
-Changing channels cancels a pending transposition and transfers any armed
-recording request; see [recording lifecycle](recording.md#recording-lifecycle-and-synchronization)
-for mode and synchronization behavior.
+## Compositional keyboard
 
-The GUI does not predict host state. Toggle keys (Space, Tab, Enter, Backspace,
-backslash, and M) are resolved by the host when the request is applied, so repeated presses
-within one frame take effect in order. Keys that target the displayed channel
-(Delete, U, and channel-targeted command-entry commands) carry that channel's id. If
-Tab changes the channel before such a request is applied, the host rejects it
-with "selected channel changed before command was applied" rather than
-retargeting it. Mute is tracked per channel. Muting immediately sends a note-off
-for any sounding note on that channel. Playback and recording continue while
-muted, but the channel sends no output. Pressing M toggles only the selected
-channel, so after `mute all` pressing M unmutes that channel and leaves the
-others muted.
+Compose commands from the physical keys in the table above. Operation keys
+establish context; quantities are entered before their musical unit. Beat,
+gesture, note, rest, and transport keys act as contextual units or modifiers.
+For example:
 
-Pressing C sets recording start and stop to immediate and automatic reset to
-off. A pending recording start begins immediately; if transport is stopped,
-capture begins when it starts. A pending recording stop is canceled and
-recording continues. Loop material and playhead positions are not reset.
+```text
+E F 4 D       Stop cyclically after four gestures
+T G 4 Z       Trim to four notes
+Y A 2 S       Immediately advance two beats
+V 8 S         Extend by eight beats
+J J           Select punch mode
+Q 120 Enter   Set tempo to 120 BPM
+```
+
+Shift+numeric keys terminate fractional durations: Shift+8 is 1/8, Shift+9
+is 1/16, and `1 - 3 Shift+9` is one beat plus 3/16. Musical units and
+fraction denominators commit complete commands immediately. Enter commits
+tempo commands; it never supplies a missing unit. An incomplete or invalid
+composition is rejected without applying an operation.
+
+Escape cancels a pending composition. Tab and Page Up/Down cancel it before
+changing channels. Space, reset, and Delete cancel it before performing their
+usual direct action. Enter commits only a complete pending command; an
+incomplete or invalid command is rejected without changing recording state.
+When no command is pending, Enter arms recording using the selected mode and
+configured start condition, cancels a waiting start, or stops an active
+recording. The feedback distinguishes armed, started, cancelled, and stopped
+states. The Enter keycap concept is **Commit / Record** (`ENT`).
+
+Mute is tracked per channel. Muting immediately sends a note-off for any
+sounding note on that channel; playback and recording continue silently.
+`M` changes only the selected channel. `Q M` explicitly mutes every channel,
+and Shift+M explicitly unmutes every channel. These global actions are
+idempotent and do not alter transport or phase.
 
 The `skip` command affects Tab and Page Up/Down navigation. Skipping the
 selected channel does not immediately change the selection. If every channel is
@@ -153,6 +169,9 @@ An informational `UNDO` indicator occupies a fixed position in each channel
 label when that channel has a checkpoint, including when its loop is empty.
 It is not clickable. The `undo` command consumes the selected channel's
 checkpoint; loading a session clears all indicators.
+
+Use `display beats` or `display seconds` to change the loop-length units.
+Display configuration remains a text command and is not saved between sessions.
 
 Vertical note scaling defaults to `auto` for each application session. An empty
 loop starts with a 60-semitone scale centered on C2 (MIDI note 36). In auto

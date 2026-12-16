@@ -80,9 +80,9 @@ orderly looper shutdown, MIDI panic/release, and port cleanup. See
    [MIDI configuration commands](midi.md#midi-devices-and-configuration).
 2. Select an undefined channel with Tab. With the default immediate start and
    stop settings, press Space to start the transport, then Enter to arm.
-3. Play a phrase, then press Enter again. The first recording window defines
-   the loop length; the phrase repeats on that channel's output.
-4. Press Enter to overdub another pass. Press Enter again to stop recording.
+3. Play a phrase, then press Enter again to stop. The first recording window
+   defines the loop length; the phrase repeats on that channel's output.
+4. Press Enter to arm another overdub pass. Press Enter again to stop recording.
    The transport continues until you press Space.
 
 For a predictable first pass, enter `bpm 120` in command mode; without a

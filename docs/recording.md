@@ -17,6 +17,11 @@ stop. An undefined channel's first recording window establishes its loop
 length; time before a synchronized start is excluded. Subtractive modes and
 pitch replace do not define an empty loop.
 
+When no keyboard command is pending, Enter arms recording from `IDLE`, cancels
+a `WAITING_START`, and applies the existing manual-stop behavior while
+recording. When a keyboard command is pending, Enter is reserved for committing
+that command; Escape cancels the command before Enter can act on recording.
+
 Press C to set start and stop to immediate and turn automatic reset off. A
 waiting start becomes active immediately (capture still requires the transport);
 a waiting stop is canceled and recording continues until stopped.

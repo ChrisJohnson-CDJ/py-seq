@@ -55,21 +55,27 @@
           <h2>Essential keys</h2>
           <table>
             <tr><td><kbd>Esc</kbd></td><td>Open command entry / clear / close</td></tr>
-            <tr><td><kbd>Enter</kbd></td><td>Arm; stop; cancel waiting start/stop</td></tr>
+            <tr><td><kbd>Enter</kbd></td><td>Commit pending command; otherwise arm, cancel arming, or stop recording</td></tr>
             <tr><td><kbd>Space</kbd></td><td>Start / stop transport</td></tr>
             <tr><td><kbd>Tab</kbd></td><td>Next non-skipped channel</td></tr>
             <tr><td><kbd>PgUp</kbd>/<kbd>PgDn</kbd></td><td>Previous / next channel</td></tr>
-            <tr><td><kbd>M</kbd></td><td>Mute selected channel</td></tr>
-            <tr><td><kbd>D</kbd></td><td>Beats / seconds display</td></tr>
-            <tr><td><kbd>R</kbd></td><td>Manual reset</td></tr>
-            <tr><td><kbd>P</kbd></td><td>Phase lock selected channel</td></tr>
-            <tr><td><kbd>Backspace</kbd></td><td>Toggle overwrite / arm recording</td></tr>
-            <tr><td><kbd>\</kbd></td><td>Cycle pitch replace / punch (free-form erase) / erase note / erase gesture / overdub</td></tr>
-            <tr><td><kbd>|</kbd></td><td>Switch directly to overdub</td></tr>
-            <tr><td><kbd>Del</kbd></td><td>Clear selected tape</td></tr>
-            <tr><td><kbd>U</kbd></td><td>Undo selected channel's last musical edit</td></tr>
-            <tr><td><kbd>C</kbd></td><td>Clear start, stop, and reset triggers</td></tr>
-            <tr><td><kbd>+</kbd>/<kbd>-</kbd></td><td>Select transposition by MIDI note</td></tr>
+            <tr><td><kbd>Q</kbd></td><td>Global command scope</td></tr>
+            <tr><td><kbd>Q</kbd> <kbd>M</kbd></td><td>Mute all channels</td></tr>
+            <tr><td><kbd>M</kbd></td><td>Toggle mute on selected channel</td></tr>
+            <tr><td><kbd>Shift</kbd>+<kbd>M</kbd></td><td>Unmute all channels</td></tr>
+            <tr><td><kbd>W</kbd>/<kbd>E</kbd></td><td>Compose start / stop conditions</td></tr>
+            <tr><td><kbd>R</kbd>/<kbd>F</kbd>/<kbd>C</kbd></td><td>Reset / automatic reset / clear trigger configuration</td></tr>
+            <tr><td><kbd>T</kbd>/<kbd>V</kbd></td><td>Compose trim / extend operations</td></tr>
+            <tr><td><kbd>Y</kbd>/<kbd>B</kbd>/<kbd>G</kbd></td><td>Forward / backward / absolute phase operations</td></tr>
+            <tr><td><kbd>U</kbd>/<kbd>I</kbd>/<kbd>H</kbd></td><td>Select overdub / overwrite / pitch-replace modes</td></tr>
+            <tr><td><kbd>J</kbd>/<kbd>K</kbd>/<kbd>N</kbd></td><td>Erase modes / undo / MIDI transpose</td></tr>
+            <tr><td><kbd>O</kbd>/<kbd>L</kbd>/<kbd>P</kbd></td><td>Rest space / reference loop / phase lock</td></tr>
+            <tr><td><kbd>A</kbd>/<kbd>S</kbd>/<kbd>D</kbd>/<kbd>Z</kbd>/<kbd>X</kbd></td><td>Immediate / beat / gesture / note / transport concepts</td></tr>
+            <tr><td><kbd>Shift</kbd>+digits</td><td>Fast fractional duration denominators</td></tr>
+            <tr><td><kbd>Backspace</kbd></td><td>Edit pending composition; otherwise toggle overwrite</td></tr>
+            <tr><td><kbd>Del</kbd></td><td>Clear selected channel's tape</td></tr>
+            <tr><td><code>skip</code></td><td>Text command; no dedicated keyboard mapping</td></tr>
+            <tr><td><code>display beats|seconds</code></td><td>Text command; no dedicated keyboard mapping</td></tr>
           </table>
         </section>
       </div>
@@ -79,10 +85,10 @@
           <ol>
             <li><b>Connect</b> MIDI input and output.</li>
             <li>Select a lane with <kbd>Tab</kbd>.</li>
-            <li>Press <kbd>Space</kbd>, then <kbd>Enter</kbd>.</li>
+            <li>Press <kbd>Space</kbd>, then <kbd>Enter</kbd> to arm.</li>
             <li>Play a phrase.</li>
-            <li>Press <kbd>Enter</kbd> again to commit and repeat.</li>
-            <li>Enter overdubs; Enter again stops recording.</li>
+            <li>Press <kbd>Enter</kbd> again to stop and commit the first loop.</li>
+            <li>Press <kbd>Enter</kbd> to arm an overdub pass; press it again to stop.</li>
           </ol>
           <div class="hint">Try <code>bpm 120</code>. Default tempo is 10 BPM. The first recording window defines an undefined loop’s length.</div>
         </section>
@@ -128,7 +134,7 @@
             <tr><td><code>stop loop</code></td><td>Enter, then reference wrap</td></tr>
             <tr><td><code>stop transport</code></td><td>incoming MIDI Stop</td></tr>
           </table>
-          <div class="warn">Recording requires the internal transport to run. Enter cancels a pending start or a beat/loop stop unless gesture-cycle commit applies.</div>
+          <div class="warn">Recording requires the internal transport to run. With no keyboard composition pending, Enter cancels a waiting start or applies the configured manual-stop behavior (including beat/loop boundaries and gesture-cycle commit).</div>
         </section>
         <section>
           <h2>Durations</h2>

@@ -106,6 +106,47 @@ def test_clear_triggers_intent_starts_pending_recording_and_updates_snapshot():
     runtime.close()
 
 
+def test_recording_toggle_feedback_describes_resulting_state():
+    def toggle_result(session):
+        runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+        previous_state = session.recording_state.name
+        intent = GuiIntent(1, 0, GuiIntentKind.RECORDING_TOGGLE)
+        runtime._apply_intent(intent, 0)
+        result = (
+            runtime._success_message(intent, previous_state),
+            session.recording_state.name,
+        )
+        runtime.close()
+        return result
+
+    session, _ = make_session()
+    assert toggle_result(session) == ("Recording started", "RECORDING")
+
+    session, _ = make_session()
+    session.configure_recording_sync(start_mode=RecordingStartMode.NEXT_BEAT)
+    session.set_recording_armed(True)
+    assert toggle_result(session) == ("Arming cancelled", "IDLE")
+
+    session, _ = make_session()
+    session.configure_recording_sync(start_mode=RecordingStartMode.NEXT_BEAT)
+    assert toggle_result(session) == ("Recording armed", "WAITING_START")
+
+    session, _ = make_session()
+    session.set_recording_armed(True)
+    assert toggle_result(session) == ("Recording stopped", "IDLE")
+
+    session, _ = make_session()
+    session.configure_recording_sync(stop_mode=RecordingStopMode.NEXT_BEAT)
+    session.set_recording_armed(True)
+    assert toggle_result(session) == ("Recording stop pending", "WAITING_STOP")
+
+    session, _ = make_session()
+    session.configure_recording_sync(stop_mode=RecordingStopMode.NEXT_BEAT)
+    session.set_recording_armed(True)
+    session.request_recording_stop()
+    assert toggle_result(session) == ("Recording stop cancelled", "RECORDING")
+
+
 @pytest.mark.parametrize(
     "command,expected",
     [("record erase note", "ERASE_NOTE"), ("record erase gesture", "ERASE_GESTURE"),
@@ -647,6 +688,49 @@ def test_mute_all_command_applies_without_a_channel_target():
     runtime.close()
 
 
+def test_explicit_global_mute_and_unmute_are_idempotent_and_preserve_transport_phase():
+    session, _ = make_session()
+    session.toggle_transport()
+    for channel in range(CHANNEL_COUNT):
+        session.shift_phase(channel, (channel + 1) * 12)
+    phases = tuple(session.phase_offset_tick(i) for i in range(CHANNEL_COUNT))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+
+    for mask in range(1 << CHANNEL_COUNT):
+        for channel in range(CHANNEL_COUNT):
+            session.set_mute(channel, bool(mask & (1 << channel)))
+        mute = GuiIntent(1, 0, GuiIntentKind.MUTE, value=True)
+        runtime._apply_intent(mute, 0)
+        runtime._apply_intent(mute, 0)
+        assert session.muted_channels == frozenset(range(CHANNEL_COUNT))
+        assert runtime._success_message(mute) == "All channels muted"
+
+        unmute = GuiIntent(2, 0, GuiIntentKind.MUTE, value=False)
+        runtime._apply_intent(unmute, 0)
+        runtime._apply_intent(unmute, 0)
+        assert not session.muted_channels
+        assert runtime._success_message(unmute) == "All channels unmuted"
+
+    assert session.transport_running
+    assert tuple(session.phase_offset_tick(i) for i in range(CHANNEL_COUNT)) == phases
+    runtime.close()
+
+
+def test_channel_mute_toggle_uses_captured_channel_and_reports_result():
+    session, _ = make_session()
+    session.select_channel(1)
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    toggle = GuiIntent(
+        1, 0, GuiIntentKind.MUTE_TOGGLE, channel_id="channel-2"
+    )
+
+    runtime._apply_intent(toggle, 0)
+
+    assert session.muted_channels == frozenset({1})
+    assert runtime._success_message(toggle) == "CH 2 muted"
+    runtime.close()
+
+
 def test_coalesce_command_toggles_session_coalesce():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
@@ -1101,9 +1185,9 @@ def test_gui_reconciles_real_worker_automatic_midi_transitions(monkeypatch):
         start_mode=RecordingStartMode.MIDI_TRANSPORT,
         stop_mode=RecordingStopMode.MIDI_TRANSPORT,
     )
+    session.set_recording_armed(True)
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
-    enter = SimpleNamespace(type=1, key=13)
-    events = iter(((enter,), (SimpleNamespace(type=2),)))
+    events = iter(((), (SimpleNamespace(type=2),)))
     frames = [0]
 
     def wait_for_state(state):
@@ -2340,8 +2424,8 @@ def test_gui_backspace_deletes_characters_or_shift_deletes_tokens(monkeypatch):
     events = iter((
         (
             key(8),
-            key(92),
-            key(92, "|", mod=1),
+            key(117, "u"),
+            key(117, "U", mod=1),
             key(27),
             *text_events("bpm 120"),
             key(13),
@@ -2381,11 +2465,11 @@ def test_gui_backspace_deletes_characters_or_shift_deletes_tokens(monkeypatch):
         "midi label ", "", "p007:04", "",
     ]
     assert [kind for kind, _ in submitted].count(GuiIntentKind.OVERWRITE_TOGGLE) == 1
-    assert [kind for kind, _ in submitted].count(GuiIntentKind.RECORD_MODE_CYCLE) == 1
     assert (
         GuiIntentKind.RECORD_MODE,
         {"channel_id": "channel-1", "value": "overdub"},
     ) in submitted
+    assert (GuiIntentKind.COALESCE, {"value": True}) in submitted
     assert [
         kwargs["value"] for kind, kwargs in submitted if kind is GuiIntentKind.BPM_CHANGE
     ] == [120.0, 60.0]
@@ -2584,7 +2668,6 @@ def test_gui_quit_completion_only_submits_in_command_mode(monkeypatch):
         return SimpleNamespace(type=1, key=code, unicode=text)
 
     events = iter((
-        (key(113, "q"),),
         (key(27), key(113, "q"), key(0, "u"), key(9)),
         (key(13),),
         (SimpleNamespace(type=2),),
@@ -2609,7 +2692,7 @@ def test_gui_quit_completion_only_submits_in_command_mode(monkeypatch):
     monkeypatch.setattr(pygame_gui, "_draw_ui", lambda *args: displayed.append((args[6], args[7])))
     pygame_gui.run_gui(FakeRuntime())  # pyright: ignore[reportArgumentType]
 
-    assert displayed == [(False, ""), (True, "qu"), (False, "")]
+    assert displayed == [(True, "qu"), (False, "")]
     assert submitted == [GuiIntentKind.SHUTDOWN]
     real_runtime.close()
 
