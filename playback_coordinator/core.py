@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from collections.abc import Callable
 
-from articulator import Articulator, LiveVoice, NoteAction
+from articulator import Articulator, LiveVoice, NoteAction, NoteActionKind
 from interval_resolver import RecordMode
 from midi_output import MidiOutputAdapter, MidiOutputError
 from pre_processor import VoiceEvent, VoiceEventType
 from playback_scheduler import PlaybackEvent, PlaybackEventKind, PlaybackScheduler
 from recorder import Recorder
 from tape import TapeSnapshot, VoiceInterval
+
+logger = logging.getLogger(__name__)
 
 
 def _tick(value: object, name: str = "tick") -> int:
@@ -81,6 +84,24 @@ class PlaybackCoordinator:
         self._output_suppressed_channels: set[int] = set()
         self._deferred_onset: tuple[PlaybackChannel, int] | None = None
         self._deferred_events: list[PlaybackEvent] = []
+        self._natural_onset_observer: (
+            Callable[[int, PlaybackEvent], None] | None
+        ) = None
+        self._articulation_transform: (
+            Callable[[int, int, VoiceInterval | None], int] | None
+        ) = None
+
+    def set_plugin_callbacks(
+        self,
+        *,
+        natural_onset_observer: Callable[[int, PlaybackEvent], None] | None = None,
+        articulation_transform: (
+            Callable[[int, int, VoiceInterval | None], int] | None
+        ) = None,
+    ) -> None:
+        """Set optional host callbacks for natural onsets and effective velocity."""
+        self._natural_onset_observer = natural_onset_observer
+        self._articulation_transform = articulation_transform
 
     @property
     def current_tick(self) -> int:
@@ -141,9 +162,11 @@ class PlaybackCoordinator:
         if any(channel.scheduler.running for channel in self.channels):
             raise RuntimeError("coordinator is already running")
         self._advance_to(tick)
-        for channel in self.channels:
+        for index, channel in enumerate(self.channels):
             channel.recorder.set_transport_running(True, tick)
-            self._apply_events(channel, channel.scheduler.start(tick))
+            events = channel.scheduler.start(tick)
+            self._observe_natural_onsets(index, events)
+            self._apply_events(channel, events)
         self._current_tick = tick
 
     def advance(self, tick: int) -> None:
@@ -213,6 +236,7 @@ class PlaybackCoordinator:
             if channel.scheduler.running:
                 try:
                     events = channel.scheduler.advance_before(tick)
+                    self._observe_natural_onsets(index, events)
                     if not punching[index]:
                         self._apply_events(channel, events)
                 except MidiOutputError as error:
@@ -375,7 +399,9 @@ class PlaybackCoordinator:
             any(item.scheduler.running for item in self.channels)
             and not channel.scheduler.running
         ):
-            self._apply_events(channel, channel.scheduler.start(tick))
+            events = channel.scheduler.start(tick)
+            self._observe_natural_onsets(channel_index, events)
+            self._apply_events(channel, events)
 
     def clear_tape(self, channel_index: int, tick: int) -> None:
         tick = _tick(tick)
@@ -383,6 +409,28 @@ class PlaybackCoordinator:
         channel = self._channel(channel_index)
         channel.recorder.clear(tick)
         self._reconcile(channel, tick)
+
+    def delete_interval(
+        self, channel_index: int, tick: int, interval_id: int
+    ) -> VoiceInterval:
+        tick = _tick(tick)
+        if isinstance(interval_id, bool) or not isinstance(interval_id, int):
+            raise TypeError("interval_id must be an integer")
+        self._advance_to(tick)
+        channel = self._channel(channel_index)
+        tape = channel.scheduler.tape
+        previous = channel.scheduler.active_interval
+        old_length = tape.length_ticks
+        old_phase = (
+            (tick - channel.scheduler.phase_origin_tick) % old_length
+            if old_length
+            else None
+        )
+        removed = tape.remove(interval_id)
+        self._reconcile_tape_change(
+            channel, tick, old_length, old_phase, previous, tape.length_ticks, 0
+        )
+        return removed
 
     def restore_tape(self, channel_index: int, tick: int, snapshot: TapeSnapshot) -> None:
         """Restore one tape and reconcile its current playback occupancy."""
@@ -608,6 +656,7 @@ class PlaybackCoordinator:
         for index, channel in enumerate(self.channels):
             if channel.scheduler.running:
                 events = channel.scheduler.advance(tick)
+                self._observe_natural_onsets(index, events)
                 if not overwriting_silence[index] and not punching[index]:
                     self._apply_events(channel, events)
         for index, channel in enumerate(self.channels):
@@ -654,14 +703,47 @@ class PlaybackCoordinator:
 
     def _emit_for_channel(self, channel: PlaybackChannel, actions: tuple[NoteAction, ...]) -> None:
         muted = False
+        channel_index = -1
         for index, ch in enumerate(self.channels):
             if ch is channel:
+                channel_index = index
                 muted = (
                     index in self._muted_channels
                     or index in self._output_suppressed_channels
                 )
                 break
+        if self._articulation_transform is not None:
+            interval = (
+                channel.articulator.playback_interval
+                if channel.articulator.active_source == "playback"
+                else None
+            )
+            transformed: list[NoteAction] = []
+            for action in actions:
+                if action.kind is NoteActionKind.NOTE_ON:
+                    velocity = self._articulation_transform(
+                        channel_index, action.velocity, interval
+                    )
+                    action = NoteAction(action.kind, action.pitch, velocity)
+                transformed.append(action)
+            actions = tuple(transformed)
         self._emit(channel, actions, muted)
+
+    def _observe_natural_onsets(
+        self, channel_index: int, events: tuple[PlaybackEvent, ...]
+    ) -> None:
+        observer = self._natural_onset_observer
+        if observer is None:
+            return
+        for event in events:
+            if event.kind is PlaybackEventKind.ONSET:
+                try:
+                    observer(channel_index, event)
+                except Exception:
+                    logger.exception(
+                        "natural onset observer failed for channel %s",
+                        channel_index,
+                    )
 
     @staticmethod
     def _emit(channel: PlaybackChannel, actions: tuple[NoteAction, ...], muted: bool = False) -> None:

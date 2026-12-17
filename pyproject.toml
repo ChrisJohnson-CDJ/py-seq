@@ -46,7 +46,10 @@ include = [
   "articulator*",
   "midi_output*",
   "playback_coordinator*",
+  "plugins",
+  "plugins.*",
 ]
+exclude = ["plugins.tests*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -58,6 +61,7 @@ include = [
   "midi_output",
   "playback_coordinator",
   "playback_scheduler",
+  "plugins",
   "pre_processor",
   "py_seq",
   "recorder",

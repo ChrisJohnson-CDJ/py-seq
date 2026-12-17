@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import re
+import shlex
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -52,6 +53,7 @@ from .recording_commands import (
     resolve_keyword,
 )
 from .midi_config import MidiConfig, UnassignedMidiSink, config_path, load_config
+from .plugin_profile import default_profile_path
 from .gui_runtime import (
     FourChannelGuiRuntime,
     GuiChannelSnapshot,
@@ -83,6 +85,7 @@ PLAY = (94, 201, 125)
 PLAYHEAD = (246, 248, 250)
 LOOP_BOUNDARY = (224, 108, 117)
 PHASE_ORIGIN = (255, 196, 86)
+PLUGIN_ACCENT = (163, 120, 196)
 CHANNEL_COLORS = (
     (109, 182, 230),
     (212, 161, 94),
@@ -118,6 +121,7 @@ _GUI_COMMAND_KEYWORDS = (
     "coalesce",
     "skip",
     "scale",
+    "plugin",
     "tune",
     "undo",
 )
@@ -290,6 +294,7 @@ class CommandCompletion:
                 command = resolve_keyword(context[0].lower(), _GUI_COMMAND_KEYWORDS)
                 if len(context) == 1:
                     keywords = {
+                        "plugin": ("status", "profile"),
                         "midi": MIDI_CONFIG_TARGETS,
                         "reset": (*RESET_MODES, "hard"),
                         "start": RECORDING_START_MODES,
@@ -303,6 +308,9 @@ class CommandCompletion:
                         "display": ("beats", "seconds"),
                         "record": ("erase", "punch", "overdub"),
                     }.get(command, ())
+                elif len(context) == 2 and command == "plugin":
+                    subcommand = resolve_keyword(context[1].lower(), ("status", "profile"))
+                    keywords = ("load", "save") if subcommand == "profile" else ()
                 elif len(context) == 2 and command == "midi":
                     target = resolve_keyword(context[1].lower(), MIDI_CONFIG_TARGETS)
                     keywords = (MIDI_LABEL_CLEAR,) if target == "label" else ()
@@ -368,9 +376,38 @@ def parse_gui_command(
     command_parts = command_stripped.lower().split(maxsplit=1)
     command_word = command_parts[0] if command_parts else ""
     if command_word and not is_transpose_command:
-        command_word = resolve_keyword(
-            command_word,
-            _GUI_COMMAND_KEYWORDS,
+        command_word = (
+            "position"
+            if command_word == "p"
+            else resolve_keyword(command_word, _GUI_COMMAND_KEYWORDS)
+        )
+
+    if command_word == "plugin":
+        try:
+            parts = shlex.split(command_stripped)
+        except ValueError as error:
+            raise GuiCommandError(f"Invalid plugin command: {error}") from error
+        try:
+            subcommand = (
+                resolve_keyword(parts[1].lower(), ("status", "profile"))
+                if len(parts) >= 2
+                else ""
+            )
+            if subcommand == "status" and len(parts) == 2:
+                return ParsedGuiCommand(GuiIntentKind.PLUGIN_STATUS)
+            if subcommand == "profile" and len(parts) == 4:
+                operation = resolve_keyword(parts[2].lower(), ("load", "save"))
+                kind = (
+                    GuiIntentKind.PLUGIN_PROFILE_LOAD
+                    if operation == "load"
+                    else GuiIntentKind.PLUGIN_PROFILE_SAVE
+                )
+                return ParsedGuiCommand(kind, value=parts[3])
+        except ValueError as error:
+            raise GuiCommandError(f"Invalid plugin command: {error}") from error
+        raise GuiCommandError(
+            "use 'plugin status', 'plugin profile load PATH', "
+            "or 'plugin profile save PATH'"
         )
 
     if command_word == "reset":
@@ -1059,9 +1096,59 @@ def _draw_ui(
     )
     midi_status = _truncate_text(midi_status, fonts["small"], width - status_x - 20)
     _draw_text(screen, midi_status, fonts["small"], status_color, (status_x, 21))
-    pygame.draw.line(screen, GRID, (20, 50), (width - 20, 50))
+    plugin_ui = snapshot.plugin_ui
+    show_plugin_ui = bool(
+        plugin_ui.label or plugin_ui.status or plugin_ui.controls
+    )
+    top = 82 if show_plugin_ui else 58
+    if show_plugin_ui:
+        plugin_label = plugin_ui.label
+        if plugin_ui.status:
+            plugin_label = f"{plugin_label} · {plugin_ui.status}".strip(" ·")
+        plugin_label_text = _truncate_text(
+            plugin_label, fonts["small_bold"], width - 40
+        )
+        _draw_text(
+            screen,
+            plugin_label_text,
+            fonts["small_bold"],
+            PLUGIN_ACCENT,
+            (20, 52),
+        )
+        control_x = 20 + fonts["small_bold"].size(plugin_label_text)[0] + 20
+        for control in plugin_ui.controls:
+            value = f" {control.value}" if control.value else ""
+            label = f"{control.key} {control.label}{value}"
+            available = width - 20 - control_x
+            if available <= 28:
+                break
+            text = _truncate_text(label, fonts["small_bold"], available - 12)
+            box_width = fonts["small_bold"].size(text)[0] + 12
+            color = (
+                PLUGIN_ACCENT
+                if control.enabled and control.active
+                else GRID
+                if control.enabled
+                else SECONDARY
+            )
+            rect = pygame.Rect(control_x, 49, box_width, 22)
+            pygame.draw.rect(screen, PANEL, rect, border_radius=4)
+            pygame.draw.rect(screen, color, rect, 1, 4)
+            _draw_text(
+                screen,
+                text,
+                fonts["small_bold"],
+                color,
+                (control_x + 6, 53),
+            )
+            control_x += box_width + 6
+    pygame.draw.line(
+        screen,
+        GRID,
+        (20, top - 8),
+        (width - 20, top - 8),
+    )
 
-    top = 58
     footer_height = 44
     lane_gap = 7
     lane_height = (height - top - footer_height - 18 - lane_gap * 3) // CHANNEL_COUNT
@@ -1650,6 +1737,39 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                         pygame.K_PAGEDOWN,
                     ):
                         continue
+                    plugin_key = next(
+                        (
+                            f"F{index}"
+                            for index in range(1, 9)
+                            if event.key == getattr(pygame, f"K_F{index}", None)
+                        ),
+                        None,
+                    )
+                    if plugin_key is not None:
+                        binding = next(
+                            (
+                                control
+                                for control in snapshot.plugin_ui.controls
+                                if control.key == plugin_key
+                            ),
+                            None,
+                        )
+                        if binding is not None and binding.enabled:
+                            composer.cancel()
+                            try:
+                                runtime.submit(
+                                    GuiIntentKind.PLUGIN_ACTION,
+                                    channel_id=binding.plugin_id,
+                                    value=binding.action_id,
+                                )
+                                status_text = f"{plugin_key} {binding.label}"
+                                status_until = time.monotonic() + 2
+                                status_severity = "info"
+                            except (GuiCommandQueueFull, GuiHostUnavailable) as error:
+                                status_text = str(error)
+                                status_until = time.monotonic() + 5
+                                status_severity = "error"
+                        continue
                     try:
                         if event.key == pygame.K_ESCAPE:
                             if composer.pending:
@@ -1874,6 +1994,7 @@ def main(argv: list[str] | None = None) -> int:
             session,
             midi_config=config,
             midi_config_path=path,
+            performance_profile_path=default_profile_path(),
         )
         runtime.connect_configured_midi()
         if args.midi_in is not None or args.midi_out:

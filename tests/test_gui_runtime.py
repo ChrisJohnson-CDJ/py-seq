@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import mido
 import pytest
-from typing import Any
+from typing import Any, cast
 
 from midi_output import CollectingMidiSink
 from py_seq.four_channel_session import (
@@ -27,6 +27,18 @@ from py_seq.gui_runtime import (
     GuiNotification,
     _MidiClockTempo,
 )
+from py_seq.plugin_api import (
+    DeleteNoteOperation,
+    PluginAction,
+    PluginBase,
+    PluginBinding,
+    PluginConfiguration,
+    PluginDefinition,
+    PluginDescriptor,
+    PluginError,
+    PluginRegistry,
+)
+from plugins.diagnostic import DiagnosticPlugin
 from py_seq.pygame_gui import parse_gui_command
 from py_seq import pygame_gui
 from tape import IntervalInsert
@@ -53,6 +65,12 @@ def make_session() -> tuple[
         MidiRoute("OUT4", 3, sinks[3], 3),
     )
     return FourChannelSession((3840, 4800, 5760, 6720), 120, routes), sinks
+
+
+def _intent_kind(kind: object) -> GuiIntentKind:
+    if not isinstance(kind, GuiIntentKind):
+        raise AssertionError(f"expected a runtime GUI intent, got {kind!r}")
+    return kind
 
 
 def test_undo_command_and_independent_channel_indicators():
@@ -82,6 +100,279 @@ def test_undo_command_and_independent_channel_indicators():
     assert session.tape(0).intervals()[0].gesture_id == 8
     session.invalidate_undo()
     assert not any(channel.can_undo for channel in runtime._make_snapshot(0).channels)
+    runtime.close()
+
+
+def test_partial_plugin_deletion_failure_stops_transport_and_reports_failure(
+    monkeypatch,
+):
+    session, sinks = make_session()
+    interval = session.tape(0).insert(IntervalInsert(0, 100, 60, 90, 1))
+    session.toggle_transport()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.plugin_host.configure(
+        (
+            PluginConfiguration(
+                "diagnostic",
+                True,
+                {
+                    "mutation_enabled": True,
+                    "target_channel": 0,
+                    "target_interval_id": interval.id,
+                },
+            ),
+        )
+    )
+    original_delete = session.coordinator.delete_interval
+
+    def delete_then_fail(channel, tick, interval_id):
+        original_delete(channel, tick, interval_id)
+        raise RuntimeError("reconciliation failed")
+
+    monkeypatch.setattr(session.coordinator, "delete_interval", delete_then_fail)
+    runtime.plugin_host.dispatch_action("diagnostic", "test_mutation")
+    runtime._drain_plugin_operations(0)
+
+    assert session.tape(0).intervals() == ()
+    assert not session.transport_running
+    diagnostic = cast(
+        DiagnosticPlugin,
+        runtime.plugin_host._instances["diagnostic"].plugin,
+    )
+    assert diagnostic.last_operation_result is not None
+    assert "failed after changing musical state" in diagnostic.last_operation_result
+    assert any(message.type == "note_off" for message in sinks[0].messages)
+    runtime.close()
+
+
+def test_core_operation_failure_without_tape_change_still_recovers_transport(
+    monkeypatch,
+):
+    session, _ = make_session()
+    interval = session.tape(0).insert(IntervalInsert(10, 100, 60, 90, 1))
+    session.toggle_transport()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.plugin_host.configure(
+        (
+            PluginConfiguration(
+                "diagnostic",
+                True,
+                {
+                    "mutation_enabled": True,
+                    "target_channel": 0,
+                    "target_interval_id": interval.id,
+                },
+            ),
+        )
+    )
+
+    def fail_before_mutation(_channel, _tick, _interval_id):
+        raise RuntimeError("scheduler state uncertain")
+
+    monkeypatch.setattr(
+        session.coordinator, "delete_interval", fail_before_mutation
+    )
+    runtime.plugin_host.dispatch_action("diagnostic", "test_mutation")
+    runtime._drain_plugin_operations(0)
+
+    diagnostic = cast(
+        DiagnosticPlugin,
+        runtime.plugin_host._instances["diagnostic"].plugin,
+    )
+    assert session.tape(0).intervals() == (interval,)
+    assert not session.transport_running
+    assert diagnostic.last_operation_result is not None
+    assert "note deletion failed:" in diagnostic.last_operation_result
+    runtime.close()
+
+
+def test_failed_plugin_action_reports_rejection_not_success():
+    class QueueOperation(PluginBase):
+        descriptor = PluginDescriptor(
+            "operation",
+            "Operation",
+            "Queues a pending operation",
+            "1.0",
+            1,
+            actions=(PluginAction("queue", "Queue"),),
+        )
+
+        def on_action(self, action_id):
+            del action_id
+            self.context.request_operation(DeleteNoteOperation(0, 1))
+
+    class FailingAction(PluginBase):
+        descriptor = PluginDescriptor(
+            "failing",
+            "Failing",
+            "Action failure test",
+            "1.0",
+            1,
+            actions=(PluginAction("fail", "Fail"),),
+        )
+
+        def on_action(self, action_id):
+            del action_id
+            raise RuntimeError("action failed")
+
+    registry = PluginRegistry()
+    registry.register(PluginDefinition(QueueOperation.descriptor, QueueOperation))
+    registry.register(PluginDefinition(FailingAction.descriptor, FailingAction))
+    session, _ = make_session()
+    interval = session.tape(0).insert(IntervalInsert(10, 100, 60, 90, 1))
+    runtime = FourChannelGuiRuntime(
+        session,
+        clock_ns=lambda: 0,
+        plugin_registry=registry,
+        plugin_configurations=(
+            PluginConfiguration("operation", True),
+            PluginConfiguration("failing", True),
+        ),
+    )
+    runtime._initialize_plugins()
+    runtime.plugin_host.dispatch_action("operation", "queue")
+    runtime._commands.put_nowait(
+        GuiIntent(1, 0, GuiIntentKind.PLUGIN_ACTION, "failing", "fail")
+    )
+
+    runtime._process_pending()
+    notifications = runtime.drain_notifications()
+
+    assert any(item.kind == "plugin_fault" for item in notifications)
+    assert any(item.kind == "command_rejected" for item in notifications)
+    assert not any(item.kind == "command_applied" for item in notifications)
+    assert session.tape(0).intervals() == ()
+    session.undo(0)
+    assert session.tape(0).intervals() == (interval,)
+    runtime.close()
+
+
+def test_diagnostic_delete_uses_manual_undo_and_releases_active_note():
+    session, sinks = make_session()
+    interval = session.tape(0).insert(IntervalInsert(0, 100, 60, 90, 1))
+    session.toggle_transport()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.plugin_host.configure(
+        (
+            PluginConfiguration(
+                "diagnostic",
+                True,
+                {
+                    "mutation_enabled": True,
+                    "target_channel": 0,
+                    "target_interval_id": interval.id,
+                },
+            ),
+        )
+    )
+
+    runtime.plugin_host.dispatch_action("diagnostic", "test_mutation")
+    runtime._drain_plugin_operations(0)
+
+    assert session.tape(0).intervals() == ()
+    session.undo(0)
+    assert session.tape(0).intervals() == (interval,)
+    assert any(message.type == "note_off" for message in sinks[0].messages)
+    runtime.close()
+
+
+def test_rejected_diagnostic_delete_preserves_existing_undo_checkpoint():
+    session, _ = make_session()
+    interval = session.tape(0).insert(IntervalInsert(10, 10, 60, 90, 1))
+    session.clear_tape(0)
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.plugin_host.configure(
+        (
+            PluginConfiguration(
+                "diagnostic",
+                True,
+                {
+                    "mutation_enabled": True,
+                    "target_channel": 0,
+                    "target_interval_id": 999,
+                },
+            ),
+        )
+    )
+
+    runtime.plugin_host.dispatch_action("diagnostic", "test_mutation")
+    runtime._drain_plugin_operations(0)
+
+    session.undo(0)
+    assert session.tape(0).intervals() == (interval,)
+    runtime.close()
+
+
+def test_optional_missing_profile_is_silent_and_invalid_load_keeps_active_stack(
+    tmp_path,
+):
+    session, _ = make_session()
+    missing_startup_profile = tmp_path / "missing.json"
+    runtime = FourChannelGuiRuntime(
+        session, performance_profile_path=missing_startup_profile
+    )
+    runtime._initialize_plugins()
+    assert runtime.plugin_host.order == ()
+    assert runtime.drain_notifications() == ()
+
+    runtime.plugin_host.configure((PluginConfiguration("diagnostic", True),))
+    invalid_profile = tmp_path / "invalid.json"
+    invalid_profile.write_text(
+        '{"version": 1, "plugins": [{"id": "missing"}]}',
+        encoding="utf-8",
+    )
+    intent = GuiIntent(
+        1,
+        0,
+        GuiIntentKind.PLUGIN_PROFILE_LOAD,
+        value=str(invalid_profile),
+    )
+    with pytest.raises(PluginError, match="not registered"):
+        runtime._apply_intent(intent, 0)
+    assert runtime.plugin_host.order == ("diagnostic",)
+    runtime.close()
+
+
+def test_recurrence_operations_wait_until_the_complete_scheduler_batch():
+    session, _ = make_session()
+    interval = session.tape(0).insert(IntervalInsert(960, 100, 60, 90, 1))
+    observed_material_during_batch = []
+
+    class Requester(PluginBase):
+        descriptor = PluginDescriptor(
+            "requester", "Requester", "Queues a test deletion", "1", 1
+        )
+
+        def on_recurrence(self, channel, interval, tick):
+            self.context.request_operation(DeleteNoteOperation(channel, interval.id))
+
+    class Observer(PluginBase):
+        descriptor = PluginDescriptor(
+            "observer", "Observer", "Observes the test batch", "1", 1
+        )
+
+        def on_recurrence(self, channel, interval, tick):
+            del channel, tick
+            observed_material_during_batch.append(
+                session.tape(0).intervals() == (interval,)
+            )
+
+    registry = PluginRegistry()
+    registry.register(PluginDefinition(Requester.descriptor, Requester))
+    registry.register(PluginDefinition(Observer.descriptor, Observer))
+    runtime = FourChannelGuiRuntime(session, plugin_registry=registry)
+    runtime.plugin_host.configure(
+        (
+            PluginConfiguration("requester", True),
+            PluginConfiguration("observer", True),
+        )
+    )
+    session.toggle_transport()
+
+    runtime._advance_to(960)
+
+    assert observed_material_during_batch == [True]
+    assert session.tape(0).intervals() == ()
     runtime.close()
 
 
@@ -157,7 +448,7 @@ def test_record_mode_commands_select_runtime_mode(command, expected):
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
     parsed = parse_gui_command(command, selected_channel_id="channel-1")
     assert isinstance(parsed.kind, GuiIntentKind)
-    intent = GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value)
+    intent = GuiIntent(1, 0, _intent_kind(parsed.kind), parsed.channel_id, parsed.value)
     runtime._apply_intent(intent, 0)
     assert runtime._make_snapshot(0).record_mode == expected
     assert session.record_armed is (expected != "OVERDUB")
@@ -189,7 +480,7 @@ def test_runtime_applies_parsed_gui_command_without_reparsing(monkeypatch):
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
     parsed = parse_gui_command("clock on", selected_channel_id="channel-1")
-    intent = GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value)
+    intent = GuiIntent(1, 0, _intent_kind(parsed.kind), parsed.channel_id, parsed.value)
     monkeypatch.setattr(
         "py_seq.gui_runtime.parse_midi_output_command",
         lambda _command: pytest.fail("parsed GUI command should not be reparsed"),
@@ -213,7 +504,9 @@ def test_phase_navigation_mixes_durations_and_cyclic_material_onsets():
 
     def navigate(text, expected, wrapped=False):
         parsed = parse_gui_command(text, selected_channel_id="channel-1")
-        intent = GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value)
+        intent = GuiIntent(
+            1, 0, _intent_kind(parsed.kind), parsed.channel_id, parsed.value
+        )
         runtime._apply_intent(intent, 0)
         assert session.phase_offset_tick(0) == expected
         assert ("wrapped" in runtime._success_message(intent)) == wrapped
@@ -260,7 +553,11 @@ def test_phase_navigation_wrap_notifications_and_rejections():
             ("forward 1r", 0, "warning"),
         ):
             parsed = parse_gui_command(text, selected_channel_id="channel-1")
-            runtime.submit(parsed.kind, channel_id=parsed.channel_id, value=parsed.value)
+            runtime.submit(
+                _intent_kind(parsed.kind),
+                channel_id=parsed.channel_id,
+                value=parsed.value,
+            )
             notification = wait_for_notification(runtime, "command_applied")
             assert notification.severity == severity
             assert ("wrapped" in notification.message) == (severity == "warning")
@@ -268,7 +565,11 @@ def test_phase_navigation_wrap_notifications_and_rejections():
 
         for text in ("forward 1n", "rewind 1g"):
             parsed = parse_gui_command(text, selected_channel_id="channel-1")
-            runtime.submit(parsed.kind, channel_id=parsed.channel_id, value=parsed.value)
+            runtime.submit(
+                _intent_kind(parsed.kind),
+                channel_id=parsed.channel_id,
+                value=parsed.value,
+            )
             assert wait_for_notification(runtime, "command_rejected").severity == "error"
             assert session.phase_offset_tick(0) == 0
     finally:
@@ -408,7 +709,12 @@ def test_reset_commands_keep_automatic_mode_and_hard_reset_locked_channel():
     for text, expected in (("reset", 240), ("reset hard", 0)):
         parsed = parse_gui_command(text, selected_channel_id="channel-1")
         assert parsed.kind is GuiIntentKind.RESET
-        runtime._apply_intent(GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value), 0)
+        runtime._apply_intent(
+            GuiIntent(
+                1, 0, _intent_kind(parsed.kind), parsed.channel_id, parsed.value
+            ),
+            0,
+        )
         assert session.phase_offset_tick(0) == expected
         assert session.phase_offset_tick(1) == 600
         assert session.reset_mode is ResetMode.BEAT
@@ -429,7 +735,7 @@ def test_reference_without_number_uses_selected_channel_and_rejects_stale_select
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
     session.select_channel(1)
     parsed = parse_gui_command("reference", selected_channel_id="channel-2")
-    intent = GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value)
+    intent = GuiIntent(1, 0, _intent_kind(parsed.kind), parsed.channel_id, parsed.value)
 
     runtime._apply_intent(intent, 0)
     assert session.reference_channel == 1
@@ -441,7 +747,7 @@ def test_reference_without_number_uses_selected_channel_and_rejects_stale_select
 
     parsed = parse_gui_command("reference", selected_channel_id="channel-3")
     runtime._apply_intent(
-        GuiIntent(2, 0, parsed.kind, parsed.channel_id, parsed.value), 0
+        GuiIntent(2, 0, _intent_kind(parsed.kind), parsed.channel_id, parsed.value), 0
     )
     assert session.reference_channel == 2
     runtime.close()
@@ -665,7 +971,7 @@ def test_mute_all_then_toggle_unmutes_only_the_selected_channel():
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
     parsed = parse_gui_command("mute all", selected_channel_id="channel-1")
     runtime._apply_intent(
-        GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value), 0
+        GuiIntent(1, 0, _intent_kind(parsed.kind), parsed.channel_id, parsed.value), 0
     )
     assert session.mute_all
 
@@ -681,7 +987,7 @@ def test_mute_all_command_applies_without_a_channel_target():
     parsed = parse_gui_command("mute all", selected_channel_id="channel-1")
 
     runtime._apply_intent(
-        GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value), 0
+        GuiIntent(1, 0, _intent_kind(parsed.kind), parsed.channel_id, parsed.value), 0
     )
 
     assert session.mute_all
@@ -739,7 +1045,10 @@ def test_coalesce_command_toggles_session_coalesce():
     for command, expected in (("coalesce", True), ("coalesce off", False)):
         parsed = parse_gui_command(command, selected_channel_id="channel-1")
         runtime._apply_intent(
-            GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value), 0
+            GuiIntent(
+                1, 0, _intent_kind(parsed.kind), parsed.channel_id, parsed.value
+            ),
+            0,
         )
         assert session.coalesce is expected
     runtime.close()
@@ -786,7 +1095,10 @@ def test_skip_commands_control_tab_navigation():
         selected_channel_id = f"channel-{session.active_channel + 1}"
         parsed = parse_gui_command(text, selected_channel_id=selected_channel_id)
         runtime._apply_intent(
-            GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value), 0
+            GuiIntent(
+                1, 0, _intent_kind(parsed.kind), parsed.channel_id, parsed.value
+            ),
+            0,
         )
 
     def tab():
@@ -820,12 +1132,12 @@ def test_skip_and_tab_commands_are_processed_in_queue_order():
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
     parsed = parse_gui_command("skip", selected_channel_id="channel-1")
     runtime._commands.put_nowait(
-        GuiIntent(1, 0, parsed.kind, parsed.channel_id, parsed.value)
+        GuiIntent(1, 0, _intent_kind(parsed.kind), parsed.channel_id, parsed.value)
     )
     runtime._commands.put_nowait(GuiIntent(2, 0, GuiIntentKind.SELECT_NEXT_CHANNEL))
     parsed = parse_gui_command("skip", selected_channel_id="channel-2")
     runtime._commands.put_nowait(
-        GuiIntent(3, 0, parsed.kind, parsed.channel_id, parsed.value)
+        GuiIntent(3, 0, _intent_kind(parsed.kind), parsed.channel_id, parsed.value)
     )
     runtime._commands.put_nowait(GuiIntent(4, 0, GuiIntentKind.SELECT_NEXT_CHANNEL))
 
@@ -1937,7 +2249,7 @@ def test_runtime_content_trim_targets_selected_channel(edge):
         assert isinstance(parsed.kind, GuiIntentKind)
         assert parsed.channel_id == "channel-2"
         runtime.submit(
-            parsed.kind,
+            _intent_kind(parsed.kind),
             channel_id=parsed.channel_id,
             value=parsed.value,
         )
@@ -2255,7 +2567,11 @@ def test_gui_transition_keeps_playback_articulation_across_tempo_steps():
     parsed = parse_gui_command("bpm 180 1", selected_channel_id="channel-1")
     assert parsed.kind is GuiIntentKind.BPM_CHANGE
     runtime._commands.put_nowait(GuiIntent(1, 0, GuiIntentKind.TRANSPORT, value=True))
-    runtime._commands.put_nowait(GuiIntent(2, 0, parsed.kind, parsed.channel_id, parsed.value))
+    runtime._commands.put_nowait(
+        GuiIntent(
+            2, 0, _intent_kind(parsed.kind), parsed.channel_id, parsed.value
+        )
+    )
     runtime._process_pending()
     for step in range(1, 21):
         now[0] = step * 10_000_000
@@ -2542,6 +2858,89 @@ def test_gui_escape_exits_command_mode_with_ready_status(monkeypatch):
         (False, "", "Ready"),
     ]
     real_runtime.close()
+
+
+def test_plugin_function_keys_ignore_command_mode_and_key_repeat(monkeypatch):
+    session, _ = make_session()
+    real_runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    real_runtime.plugin_host.apply_configuration(
+        (PluginConfiguration("diagnostic", True),),
+        (PluginBinding("F1", "diagnostic", "toggle_enabled"),),
+    )
+    submitted = []
+
+    class FakeRuntime:
+        lifecycle = "running"
+        shutdown_timeout = 1.0
+
+        def start(self):
+            pass
+
+        def get_snapshot(self):
+            return real_runtime._make_snapshot(0)
+
+        def drain_notifications(self):
+            return ()
+
+        def submit(self, kind, **kwargs):
+            submitted.append((kind, kwargs))
+            if kind is GuiIntentKind.SHUTDOWN:
+                self.lifecycle = "stopped"
+            else:
+                real_runtime._apply_intent(
+                    GuiIntent(len(submitted), 0, kind, **kwargs), 0
+                )
+            return len(submitted)
+
+        def close(self, timeout=None):
+            pass
+
+    def key(code, text="", *, repeat=False):
+        return SimpleNamespace(type=1, key=code, unicode=text, repeat=repeat)
+
+    events = iter(
+        (
+            (key(282),),
+            (key(27),),
+            (key(282),),
+            (key(27),),
+            (key(282),),
+            (key(282, repeat=True),),
+            (SimpleNamespace(type=2),),
+        )
+    )
+    fake_pygame = SimpleNamespace(
+        QUIT=2, VIDEORESIZE=3, KEYDOWN=1, K_ESCAPE=27, K_q=113,
+        K_r=114, K_SPACE=32, K_TAB=9, K_RETURN=13, K_KP_ENTER=271,
+        K_BACKSPACE=8, K_DELETE=127, K_d=100, K_UP=273, K_DOWN=274,
+        K_LEFT=276, K_RIGHT=275, K_PAGEUP=280, K_PAGEDOWN=281,
+        K_PLUS=43, K_KP_PLUS=270, K_EQUALS=61, K_MINUS=45, K_KP_MINUS=269,
+        K_F1=282,
+        RESIZABLE=1, init=lambda: None, quit=lambda: None,
+        display=SimpleNamespace(
+            set_mode=lambda *args: object(), set_caption=lambda text: None,
+            flip=lambda: None,
+        ),
+        font=SimpleNamespace(SysFont=lambda *args, **kwargs: object()),
+        time=SimpleNamespace(Clock=lambda: SimpleNamespace(tick=lambda fps: None)),
+        event=SimpleNamespace(get=lambda: next(events, ())),
+    )
+    monkeypatch.setitem(sys.modules, "pygame", fake_pygame)
+    monkeypatch.setattr(pygame_gui, "_draw_ui", lambda *args: None)
+
+    try:
+        pygame_gui.run_gui(FakeRuntime())  # pyright: ignore[reportArgumentType]
+    finally:
+        real_runtime.close()
+
+    actions = [item for item in submitted if item[0] is GuiIntentKind.PLUGIN_ACTION]
+    assert len(actions) == 2
+    assert all(
+        kwargs == {"channel_id": "diagnostic", "value": "toggle_enabled"}
+        for _, kwargs in actions
+    )
+    assert submitted[-1][0] is GuiIntentKind.SHUTDOWN
+
 
 def test_gui_channel_navigation_keys_work_in_and_out_of_command_mode(monkeypatch):
     session, _ = make_session()

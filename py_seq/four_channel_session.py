@@ -13,10 +13,11 @@ from midi_output import MidiMessageSink, MidiOutputAdapter
 from playback_coordinator import PlaybackChannel, PlaybackCoordinator
 from playback_scheduler import PlaybackScheduler
 from pre_processor import (
-    MidiInputEventType, MidiVoicePreprocessor, VoiceEventType, adapt_mido_message,
+    MidiInputEvent, MidiInputEventType, MidiVoicePreprocessor, VoiceEventType,
+    adapt_mido_message,
 )
 from recorder import Recorder
-from tape import IntervalInsert, Tape, TapeSnapshot
+from tape import IntervalInsert, IntervalNotFoundError, Tape, TapeSnapshot
 
 TICKS_PER_BEAT = 960
 CHANNEL_COUNT = 4
@@ -48,6 +49,10 @@ class RecordingState(Enum):
     WAITING_START = auto()
     RECORDING = auto()
     WAITING_STOP = auto()
+
+
+class SessionOperationRejected(RuntimeError):
+    """A valid session operation was rejected by current session state."""
 
 
 class ResetMode(Enum):
@@ -1129,6 +1134,39 @@ class FourChannelSession:
             self._disable_loop_reset()
         self._commit_undo(channel, before)
 
+    def delete_interval(
+        self,
+        channel: int,
+        interval_id: int,
+        *,
+        performer_initiated: bool = True,
+    ) -> None:
+        channel = self._channel_index(channel)
+        if isinstance(interval_id, bool) or not isinstance(interval_id, int):
+            raise TypeError("interval_id must be an integer")
+        if not isinstance(performer_initiated, bool):
+            raise TypeError("performer_initiated must be a bool")
+        if (
+            self._recording_state is not RecordingState.IDLE
+            and self._recording_channel == channel
+        ):
+            raise SessionOperationRejected(
+                "cannot delete a note during recording on its channel"
+            )
+
+        if not any(
+            interval.id == interval_id for interval in self.tapes[channel].intervals()
+        ):
+            raise IntervalNotFoundError(
+                f"interval ID {interval_id} does not exist"
+            )
+        before = self.tapes[channel].snapshot()
+        self.coordinator.delete_interval(channel, self.current_tick, interval_id)
+        if performer_initiated:
+            self._commit_undo(channel, before)
+        else:
+            self._undo_checkpoints[channel] = None
+
     def _validate_loop_extent_change(self, channel: int, operation: str) -> None:
         recorder = self.recorders[channel]
         if self._recording_state is not RecordingState.IDLE and (
@@ -1474,6 +1512,7 @@ class FourChannelSession:
         *,
         on_reset: Callable[[int], None] | None = None,
         on_recording_change: Callable[[int, RecordingState], None] | None = None,
+        input_transform: Callable[[MidiInputEvent, int], MidiInputEvent] | None = None,
     ) -> None:
         midi_event = adapt_mido_message(message, timestamp_ns=0)
         defer = (
@@ -1487,6 +1526,7 @@ class FourChannelSession:
             consumed = self._process_midi_message(
                 message, tick, on_reset=on_reset,
                 on_recording_change=on_recording_change,
+                input_transform=input_transform,
             )
         finally:
             if defer:
@@ -1499,6 +1539,7 @@ class FourChannelSession:
         *,
         on_reset: Callable[[int], None] | None = None,
         on_recording_change: Callable[[int, RecordingState], None] | None = None,
+        input_transform: Callable[[MidiInputEvent, int], MidiInputEvent] | None = None,
     ) -> bool:
         message_type = getattr(message, "type", None)
         if message_type == "start" and self._reset_mode is ResetMode.TRANSPORT:
@@ -1546,6 +1587,10 @@ class FourChannelSession:
             else message
         )
         midi_event = adapt_mido_message(normalized_message, timestamp_ns=0)
+        if input_transform is not None:
+            midi_event = input_transform(midi_event, self.active_channel)
+            if not isinstance(midi_event, MidiInputEvent):
+                raise TypeError("input_transform must return a MidiInputEvent")
         process_voice = True
         consumed = False
         if control_input and message_type in ("note_on", "note_off"):

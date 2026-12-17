@@ -17,6 +17,7 @@ GUI redraws do not control transport or recording.
 | Escape | Cancel composition; otherwise open command entry |
 | Backspace | Edit pending composition; toggle overwrite when no composition is pending |
 | Delete | Clear the selected channel's tape and immediately stop any sounding playback note |
+| F1–F8 | Invoke configured plugin actions, when bound; inactive in command entry |
 | Q, M | `Q M` mutes all channels; `M` toggles mute for the selected channel |
 | Shift+M | Unmute all channels |
 | W, E | Compose start and stop conditions |
@@ -129,6 +130,8 @@ Prefixes apply only to keywords, not to counts, musical lengths, channel
 numbers, or MIDI device names.
 
 See the [command reference](commands.md) for all command syntax.
+Plugin profile and status commands are described in the
+[plugin architecture guide](plugins.md).
 
 ## Tuning
 

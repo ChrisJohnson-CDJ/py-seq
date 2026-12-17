@@ -89,3 +89,15 @@ See [timing](timing.md) for the effect on playback, recording, and phase lock.
 
 MIDI routing and timing details are in [MIDI](midi.md). Individual channel
 mute, overwrite, and pitch replace also have [keyboard controls](pygame_gui.md#keys).
+
+## Plugins
+
+| Command | Action |
+| --- | --- |
+| `plugin status` | Inspect loaded plugin health and callback errors |
+| `plugin profile load PATH` | Validate and activate a performance profile |
+| `plugin profile save PATH` | Save the current declarative plugin settings and bindings |
+
+Quote a path containing spaces. Profile activation requires stopped transport.
+See the [plugin architecture](plugins.md) for the provisional API, profile
+schema, lifecycle, operation boundary, and failure contracts.

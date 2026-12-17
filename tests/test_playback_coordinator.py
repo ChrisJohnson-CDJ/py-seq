@@ -106,6 +106,86 @@ def test_two_tapes_with_different_lengths_remain_independently_phased():
     ] == [("note_on", 65, 3), ("note_off", 65, 3)]
 
 
+def test_natural_onset_observer_excludes_synthetic_occupancy_and_punch_resume():
+    coordinator, sinks = build_coordinator(
+        lengths=(100, 100),
+        intervals=((IntervalInsert(0, 100, 60, 90, 1),), ()),
+    )
+    observed = []
+    coordinator.set_plugin_callbacks(
+        natural_onset_observer=lambda channel, event: observed.append(
+            (channel, event.tick)
+        )
+    )
+    coordinator.set_mute(0, True)
+    coordinator.start(0)
+    assert observed == [(0, 0)]
+    assert sinks[0].messages == []
+
+    coordinator.advance(100)
+    assert observed == [(0, 0), (0, 100)]
+    coordinator.seek(200)
+    coordinator.set_punch_gate(0, True, 201)
+    coordinator.set_punch_gate(0, False, 202)
+    assert observed == [(0, 0), (0, 100)]
+    assert sinks[0].messages == []
+
+
+def test_reset_phase_observes_crossed_natural_onsets_but_not_synthetic_reset_articulation():
+    coordinator, _ = build_coordinator(
+        intervals=((IntervalInsert(20, 10, 60, 90, 1),), ()),
+    )
+    observed = []
+    coordinator.set_plugin_callbacks(
+        natural_onset_observer=lambda channel, event: observed.append(
+            (channel, event.tick)
+        )
+    )
+    coordinator.set_mute(0, True)
+    coordinator.start(0)
+
+    coordinator.reset_phases(25)
+
+    assert observed == [(0, 20)]
+
+
+def test_natural_onset_observer_failure_does_not_interrupt_scheduler_batch(caplog):
+    coordinator, sinks = build_coordinator(
+        intervals=((IntervalInsert(0, 10, 60, 90, 1),), ()),
+    )
+
+    def fail_observer(_channel, _event):
+        raise RuntimeError("observer failed")
+
+    coordinator.set_plugin_callbacks(natural_onset_observer=fail_observer)
+
+    coordinator.start(0)
+    coordinator.advance(10)
+
+    assert [
+        message.type
+        for message in sinks[0].messages
+        if message.type in ("note_on", "note_off")
+    ] == ["note_on", "note_off"]
+    assert "natural onset observer failed" in caplog.text
+
+
+def test_articulation_velocity_override_does_not_change_stored_velocity_or_note_off():
+    coordinator, sinks = build_coordinator(
+        intervals=((IntervalInsert(0, 10, 60, 90, 1),), ()),
+    )
+    coordinator.set_plugin_callbacks(
+        articulation_transform=lambda _channel, _velocity, _interval: 60
+    )
+
+    coordinator.start(0)
+    coordinator.advance(10)
+
+    assert sinks[0].messages[0].velocity == 60
+    assert sinks[0].messages[1].type == "note_off"
+    assert coordinator.channels[0].scheduler.tape.intervals()[0].velocity == 90
+
+
 @pytest.mark.parametrize("mute_all", [False, True])
 def test_muting_channel_releases_in_progress_note(mute_all):
     coordinator, sinks = build_coordinator(

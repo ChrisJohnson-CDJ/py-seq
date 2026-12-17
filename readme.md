@@ -28,6 +28,7 @@ Start with the [quickstart](docs/quickstart.md), then explore:
 
 For developers: [playback](docs/playback.md), the
 [recording pipeline](docs/recording_pipeline_api.md), and the
+[plugin architecture](docs/plugins.md), plus the
 [session persistence API](docs/session_persistence.md). The latter is not
 currently exposed through the Pygame command prompt.
 
@@ -94,6 +95,7 @@ allow its Python wrapper to provision it.
 - `py_seq/gui_runtime.py` and `py_seq/pygame_gui.py` — host worker, UI, and controls
 - `playback_scheduler/`, `playback_coordinator/`, `articulator/`, `midi_output/` — playback path
 - `pre_processor/`, `recorder/`, `interval_resolver/`, `tape/` — recording path
+- `plugins/` — explicitly registered plugin implementations
 - `tests/` — pytest suite
 
 The session owns transport and note handling; the GUI is a presentation and

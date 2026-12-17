@@ -1,3 +1,5 @@
+from typing import cast
+
 import pytest
 
 from interval_resolver import (
@@ -144,7 +146,7 @@ def test_coalesce_must_be_a_bool():
             InsertCandidate(0, 1, 60, 90, 1),
             RecordMode.OVERDUB,
             0,
-            coalesce=1,
+            coalesce=cast(bool, 1),
         )
 
 

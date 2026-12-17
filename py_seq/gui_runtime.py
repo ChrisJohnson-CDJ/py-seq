@@ -19,6 +19,7 @@ import mido
 
 from interval_resolver import RecordMode
 from midi_output import MidiMessageSink, MidoOutputPortSink
+from pre_processor import MidiInputEvent
 from .midi_config import MidiConfig, UnassignedMidiSink, save_config
 from .midi_realtime import MidiOutputMode, MidiRealtimeOutput
 from .four_channel_session import (
@@ -28,6 +29,7 @@ from .four_channel_session import (
     MidiRoute,
     RecordingState,
     ResetMode,
+    SessionOperationRejected,
 )
 from .recording_commands import (
     BpmTransitionCommand,
@@ -53,12 +55,28 @@ from .recording_commands import (
     parse_session_command,
     parse_transpose_command,
 )
+from plugins.diagnostic import DIAGNOSTIC_DEFINITION
+from .plugin_api import (
+    DeleteNoteOperation,
+    PluginConfiguration,
+    PluginHost,
+    PluginOperationRequest,
+    PluginOperationResult,
+    PluginOperationStatus,
+    PluginRegistry,
+    PluginUIState,
+)
+from .plugin_profile import (
+    PerformanceProfile,
+    load_performance_profile,
+    save_performance_profile,
+)
 from .session_persistence import (
     load_session,
     save_session,
     session_file_path,
 )
-from tape import VoiceInterval
+from tape import IntervalNotFoundError, VoiceInterval
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +197,10 @@ class GuiIntentKind(Enum):
     MIDI_CONFIG = auto()
     SESSION_SAVE = auto()
     SESSION_LOAD = auto()
+    PLUGIN_ACTION = auto()
+    PLUGIN_PROFILE_LOAD = auto()
+    PLUGIN_PROFILE_SAVE = auto()
+    PLUGIN_STATUS = auto()
     MUTE = auto()
     COALESCE = auto()
     TRANSPOSE = auto()
@@ -326,6 +348,8 @@ class GuiSnapshot:
     pitch_replace_channel_id: str | None = None
     record_mode: str = "OVERDUB"
     coalesce: bool = False
+    plugin_status: tuple[tuple[str, str, str | None], ...] = ()
+    plugin_ui: PluginUIState = PluginUIState()
 
 
 @dataclass(frozen=True, slots=True)
@@ -395,6 +419,9 @@ class FourChannelGuiRuntime:
         notification_capacity: int = 256,
         input_capacity: int = 2048,
         shutdown_timeout: float = 2.0,
+        plugin_registry: PluginRegistry | None = None,
+        plugin_configurations: tuple[PluginConfiguration, ...] = (),
+        performance_profile_path: Path | None = None,
     ) -> None:
         if tick_interval <= 0 or snapshot_interval <= 0:
             raise ValueError("runtime intervals must be positive")
@@ -404,6 +431,27 @@ class FourChannelGuiRuntime:
             raise ValueError("shutdown_timeout must be positive")
 
         self.session = session
+        if plugin_registry is None:
+            plugin_registry = PluginRegistry()
+            plugin_registry.register(DIAGNOSTIC_DEFINITION)
+        self.plugin_host = PluginHost(plugin_registry)
+        self.plugin_host.set_error_handler(self._on_plugin_fault)
+        if not isinstance(plugin_configurations, tuple) or not all(
+            isinstance(item, PluginConfiguration)
+            for item in plugin_configurations
+        ):
+            raise TypeError("plugin_configurations must be a tuple of PluginConfiguration")
+        self._plugin_configurations = plugin_configurations
+        if performance_profile_path is not None and not isinstance(
+            performance_profile_path, Path
+        ):
+            raise TypeError("performance_profile_path must be a Path or None")
+        self._performance_profile_path = performance_profile_path
+        self._profile_name: str | None = None
+        self.session.coordinator.set_plugin_callbacks(
+            natural_onset_observer=self._observe_plugin_onset,
+            articulation_transform=self._transform_plugin_velocity,
+        )
         self.input_port = input_port
         self.output_sinks = output_sinks
         self.midi_config = midi_config
@@ -716,6 +764,7 @@ class FourChannelGuiRuntime:
     def _run(self) -> None:
         failure: str | None = None
         try:
+            self._initialize_plugins()
             self._publish_snapshot(self.clock_ns())
             while not self._stop_requested.is_set():
                 now_ns = self._process_pending()
@@ -852,9 +901,11 @@ class FourChannelGuiRuntime:
                     self.session.process_midi_message(
                         message, tick, on_reset=self._on_session_reset,
                         on_recording_change=self._on_recording_boundary,
+                        input_transform=self._transform_plugin_input,
                     )
                 except Exception as error:
                     self._record_tape_changes(tick, None)
+                    self._drain_plugin_operations(tick)
                     self._notify(
                         GuiNotification(
                             request_id=None,
@@ -866,6 +917,7 @@ class FourChannelGuiRuntime:
                     continue
                 self._sync_live_voices(tick)
                 self._record_tape_changes(tick, None)
+                self._drain_plugin_operations(tick)
             else:
                 intent = item
                 assert isinstance(intent, GuiIntent)
@@ -873,8 +925,10 @@ class FourChannelGuiRuntime:
                 previous_recording_state = self.session.recording_state.name
                 try:
                     self._apply_intent(intent, tick)
+                    self._drain_plugin_operations(tick)
                     self._record_tape_changes(tick, intent.request_id)
                 except Exception as error:
+                    self._drain_plugin_operations(tick)
                     self._record_tape_changes(tick, intent.request_id)
                     self._notify(
                         GuiNotification(
@@ -1015,8 +1069,38 @@ class FourChannelGuiRuntime:
                     self._stop_tuning()
                     raise
             return
+        if intent.kind is GuiIntentKind.PLUGIN_ACTION:
+            if intent.channel_id is None or not isinstance(intent.value, str):
+                raise TypeError("PLUGIN_ACTION requires a plugin ID and action ID")
+            self.plugin_host.dispatch_action(intent.channel_id, intent.value)
+            return
         if intent.kind is GuiIntentKind.SHUTDOWN:
             self._stop_requested.set()
+            return
+        if intent.kind in (
+            GuiIntentKind.PLUGIN_PROFILE_LOAD,
+            GuiIntentKind.PLUGIN_PROFILE_SAVE,
+        ):
+            if self.session.transport_running:
+                raise ValueError("plugin profiles can only change while transport is stopped")
+            if not isinstance(intent.value, str) or not intent.value.strip():
+                raise TypeError("plugin profile command requires a file path")
+            path = Path(intent.value)
+            if intent.kind is GuiIntentKind.PLUGIN_PROFILE_LOAD:
+                profile = load_performance_profile(path, self.plugin_host.registry)
+                self.plugin_host.apply_configuration(
+                    profile.plugins, profile.bindings
+                )
+                self._profile_name = profile.name
+            else:
+                profile = PerformanceProfile(
+                    self._profile_name,
+                    self.plugin_host.configurations(),
+                    self.plugin_host.bindings,
+                )
+                save_performance_profile(path, profile)
+            return
+        if intent.kind is GuiIntentKind.PLUGIN_STATUS:
             return
         if intent.kind is GuiIntentKind.TRANSPORT:
             self._set_transport(bool(intent.value), intent.submitted_at_ns)
@@ -1477,6 +1561,135 @@ class FourChannelGuiRuntime:
             )
             self._report_invalidated_loop_reset(previous_reset_mode)
             self._record_tape_changes(tick, None)
+            self._drain_plugin_operations(tick)
+
+    def _initialize_plugins(self) -> None:
+        try:
+            if (
+                self._performance_profile_path is not None
+                and self._performance_profile_path.exists()
+            ):
+                profile = load_performance_profile(
+                    self._performance_profile_path, self.plugin_host.registry
+                )
+                self.plugin_host.apply_configuration(
+                    profile.plugins, profile.bindings
+                )
+                self._profile_name = profile.name
+            else:
+                self.plugin_host.configure(self._plugin_configurations)
+        except Exception as error:
+            logger.exception("plugin startup configuration failed")
+            self.plugin_host.configure(())
+            self._profile_name = None
+            self._notify(
+                GuiNotification(
+                    request_id=None,
+                    kind="plugin_profile_rejected",
+                    message=f"Plugin-free startup: {error}",
+                    severity="warning",
+                )
+            )
+
+    def _on_plugin_fault(self, plugin_id: str, message: str) -> None:
+        self._notify(
+            GuiNotification(
+                request_id=None,
+                kind="plugin_fault",
+                message=f"Plugin {plugin_id} faulted: {message}",
+                severity="error",
+            )
+        )
+
+    def _transform_plugin_input(
+        self, event: MidiInputEvent, recording_channel: int
+    ) -> MidiInputEvent:
+        return self.plugin_host.transform_input(event, recording_channel)
+
+    def _observe_plugin_onset(self, channel: int, event) -> None:
+        self.plugin_host.observe_recurrence(channel, event.interval, event.tick)
+
+    def _transform_plugin_velocity(
+        self, channel: int, velocity: int, interval: VoiceInterval | None
+    ) -> int:
+        return self.plugin_host.transform_velocity(velocity, channel, interval)
+
+    def _drain_plugin_operations(self, tick: int) -> None:
+        def execute(request: PluginOperationRequest) -> PluginOperationResult:
+            operation = request.operation
+            if not isinstance(operation, DeleteNoteOperation):
+                raise RuntimeError("unsupported plugin operation reached executor")
+            try:
+                tape = self.session.tape(operation.channel)
+                before = tape.snapshot()
+            except (TypeError, ValueError, IndexError) as error:
+                return PluginOperationResult(
+                    request.request_id,
+                    request.plugin_id,
+                    PluginOperationStatus.REJECTED,
+                    str(error),
+                )
+            try:
+                self.session.delete_interval(
+                    operation.channel,
+                    operation.interval_id,
+                    performer_initiated=request.invocation_kind == "action",
+                )
+                self._sync_live_voices(tick)
+                self._record_tape_changes(tick, None)
+            except (IntervalNotFoundError, SessionOperationRejected) as error:
+                return PluginOperationResult(
+                    request.request_id,
+                    request.plugin_id,
+                    PluginOperationStatus.REJECTED,
+                    str(error),
+                )
+            except Exception as error:
+                try:
+                    changed = tape.snapshot() != before
+                except Exception:
+                    changed = True
+                if changed:
+                    logger.exception(
+                        "plugin operation failed after changing channel %s",
+                        operation.channel,
+                    )
+                    self._recover_plugin_operation_failure()
+                    return PluginOperationResult(
+                        request.request_id,
+                        request.plugin_id,
+                        PluginOperationStatus.FAILED,
+                        f"note deletion failed after changing musical state: {error}",
+                    )
+                logger.exception("plugin operation failed")
+                self._recover_plugin_operation_failure()
+                return PluginOperationResult(
+                    request.request_id,
+                    request.plugin_id,
+                    PluginOperationStatus.FAILED,
+                    f"note deletion failed: {error}",
+                )
+            return PluginOperationResult(
+                request.request_id,
+                request.plugin_id,
+                PluginOperationStatus.COMMITTED,
+                "note deleted",
+            )
+
+        self.plugin_host.drain_operations(execute)
+
+    def _recover_plugin_operation_failure(self) -> None:
+        try:
+            if self.session.transport_running:
+                self._set_transport(False, self.clock_ns())
+            else:
+                self.session.panic()
+        except Exception:
+            logger.exception(
+                "could not safely stop transport or reconcile MIDI after "
+                "a plugin operation failure"
+            )
+            self._stop_requested.set()
 
     def _update_tempo(self, now_ns: int) -> None:
         bpm = self.session.bpm
@@ -1575,6 +1788,10 @@ class FourChannelGuiRuntime:
                 for interval in new_intervals
                 if old_by_id.get(interval.id) != interval
             )
+            created = tuple(
+                new_by_id[interval_id]
+                for interval_id in sorted(new_by_id.keys() - old_by_id.keys())
+            )
             removed = tuple(sorted(old_by_id.keys() - new_by_id.keys()))
             relative_tick = tick - self.session.position_origin_tick
             loop_length = tape.length_ticks
@@ -1600,6 +1817,7 @@ class FourChannelGuiRuntime:
                 for channel in range(CHANNEL_COUNT)
             )
             self._tape_revisions[index] = tape.revision
+            self.plugin_host.notify_change(index, created, changed, removed)
             self._notify(
                 GuiNotification(
                     request_id=request_id,
@@ -1696,6 +1914,15 @@ class FourChannelGuiRuntime:
             skipped_channel_ids=tuple(
                 _CHANNEL_IDS[index] for index in sorted(self._skipped_channels)
             ),
+            plugin_status=tuple(
+                (
+                    descriptor.plugin_id,
+                    state.value,
+                    fault,
+                )
+                for descriptor, state, fault in self.plugin_host.statuses()
+            ),
+            plugin_ui=self.plugin_host.ui_state(self._profile_name),
         )
 
     def _channel_snapshot(self, index: int) -> GuiChannelSnapshot:
@@ -1754,6 +1981,7 @@ class FourChannelGuiRuntime:
     def _cleanup(self) -> None:
         cleanup_errors: list[str] = []
         for description, operation in (
+            ("plugin shutdown", self.plugin_host.shutdown),
             ("tuning stop", self._stop_tuning),
             ("session close", self.session.close),
             ("MIDI panic", self.session.panic),
@@ -1961,6 +2189,18 @@ class FourChannelGuiRuntime:
             return f"Cleared {intent.channel_id}"
         if intent.kind is GuiIntentKind.UNDO:
             return f"Undo requested for {intent.channel_id}"
+        if intent.kind is GuiIntentKind.PLUGIN_ACTION:
+            return "Plugin action applied"
+        if intent.kind is GuiIntentKind.PLUGIN_PROFILE_LOAD:
+            return f"Loaded performance profile {intent.value}"
+        if intent.kind is GuiIntentKind.PLUGIN_PROFILE_SAVE:
+            return f"Saved performance profile {intent.value}"
+        if intent.kind is GuiIntentKind.PLUGIN_STATUS:
+            return " | ".join(
+                f"{descriptor.plugin_id}: {state.value}"
+                + (f" ({fault})" if fault else "")
+                for descriptor, state, fault in self.plugin_host.statuses()
+            ) or "No plugins loaded"
         if intent.kind is GuiIntentKind.PROGRAM:
             value = intent.value
             if not isinstance(value, int) or isinstance(value, bool):
@@ -2009,6 +2249,10 @@ class FourChannelGuiRuntime:
             raise TypeError("kind must be a GuiIntentKind")
         if intent.kind is GuiIntentKind.SKIP_CHANNEL and intent.value is not None:
             raise TypeError("SKIP_CHANNEL does not accept a channel number")
+        if intent.kind is GuiIntentKind.PLUGIN_ACTION and (
+            not intent.channel_id or not isinstance(intent.value, str)
+        ):
+            raise TypeError("PLUGIN_ACTION requires a plugin ID and action ID")
         if intent.kind is GuiIntentKind.TUNE and intent.value is not None:
             if (
                 isinstance(intent.value, bool)
