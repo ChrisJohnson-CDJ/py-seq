@@ -187,9 +187,11 @@ plugin profile save "path/to/performance.json"
 F1–F8 bindings support toggles and one-shot actions. They are inactive in
 command entry; keyboard repeat does not repeat one-shot actions. Existing
 primary keyboard clusters remain unchanged. The host renders a compact
-semantic status row from the plugin/profile label, global state, and
-configured key/action/value/enabled/active fields. It is hidden when no plugin
-or binding is relevant. Plugins provide no custom drawing or dedicated panel.
+profile label and status in the header, and configured function-key controls
+below the channels. Buttons distinguish available, active, disabled and
+faulted states; long labels may be shortened to fit. The control row is hidden
+when no keys are bound, and buttons appear disabled during command entry.
+Plugins provide no custom drawing or dedicated panel.
 
 The [diagnostic plugin](plugins/diagnostic.md) demonstrates the extension
 points. Its deletion action is guarded by `mutation_enabled` and an explicitly

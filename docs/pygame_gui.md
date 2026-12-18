@@ -159,7 +159,8 @@ stop modes and counts, reference channel, reset mode, and MIDI output modes.
 Fields are separated by `|` and spread across the available width; narrow
 windows truncate the line. Rounding is display-only; the internal tick position
 stays exact. The second line shows
-status messages or the active command prompt.
+status messages or the active command prompt. During keyboard composition,
+the keycaps and prompt share this line with the current status message.
 
 Each channel's label line shows its letter identifier, name, transposition
 offset (a signed value such as `+0`, `+7`, or `-12`), MIDI channel,

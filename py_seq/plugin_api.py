@@ -121,6 +121,7 @@ class PluginControlState:
     enabled: bool
     active: bool | None
     action_type: str
+    faulted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -396,18 +397,9 @@ class PluginHost:
 
     def ui_state(self, profile_name: str | None = None) -> PluginUIState:
         controls: list[PluginControlState] = []
-        active_names: list[str] = []
-        for plugin_id in self._order:
-            instance = self._instances[plugin_id]
-            if instance.state is PluginState.ENABLED:
-                active_names.append(instance.definition.descriptor.name)
         for binding in self._bindings:
             instance = self._instances[binding.plugin_id]
             action = self._action(instance, binding.action_id)
-            enabled = (
-                instance.state is PluginState.ENABLED
-                or binding.action_id == "toggle_enabled"
-            )
             value: str | None = None
             active: bool | None = (
                 instance.state is PluginState.ENABLED
@@ -425,6 +417,10 @@ class PluginHost:
                     and (state[1] is None or isinstance(state[1], bool))
                 ):
                     value, active = state
+            enabled = (
+                instance.state is PluginState.ENABLED
+                or binding.action_id == "toggle_enabled"
+            )
             controls.append(
                 PluginControlState(
                     binding.key,
@@ -435,8 +431,14 @@ class PluginHost:
                     enabled,
                     active,
                     action.kind.value,
+                    instance.state is PluginState.FAULTED,
                 )
             )
+        active_names = [
+            self._instances[plugin_id].definition.descriptor.name
+            for plugin_id in self._order
+            if self._instances[plugin_id].state is PluginState.ENABLED
+        ]
         label = profile_name or (
             f"PLUGINS {len(self._order)}" if self._order else ""
         )

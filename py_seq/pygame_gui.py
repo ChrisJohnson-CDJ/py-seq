@@ -86,6 +86,9 @@ PLAYHEAD = (246, 248, 250)
 LOOP_BOUNDARY = (224, 108, 117)
 PHASE_ORIGIN = (255, 196, 86)
 PLUGIN_ACCENT = (163, 120, 196)
+PLUGIN_AVAILABLE = (41, 32, 54)
+PLUGIN_ACTIVE = (76, 43, 112)
+PLUGIN_DISABLED = (36, 43, 52)
 CHANNEL_COLORS = (
     (109, 182, 230),
     (212, 161, 94),
@@ -1042,8 +1045,19 @@ def _draw_ui(
     width, height = screen.get_size()
     screen.fill(BACKGROUND)
     _draw_text(screen, "PY-SEQ", fonts["title"], PRIMARY, (20, 12))
+    connected_outputs = sum(channel.output_connected for channel in snapshot.channels)
+    input_state = "IN OK" if snapshot.input_connected else "IN --"
+    output_state = f"OUT {connected_outputs}/{CHANNEL_COUNT}"
+    if snapshot.lifecycle == "failed":
+        midi_status = "HOST ERROR"
+        status_color = LOOP_BOUNDARY
+    else:
+        midi_status = f"MIDI {input_state}  {output_state}"
+        status_color = PLAY
+    status_x = max(20, width - fonts["small"].size(midi_status)[0] - 25)
     mute_indicator = " [MUTE ALL]" if snapshot.mute_all else ""
     state_text = ("PLAYING" if snapshot.transport.playing else "PAUSED") + mute_indicator
+    state_text = _truncate_text(state_text, fonts["small_bold"], max(0, status_x - 162))
     _draw_text(
         screen,
         state_text,
@@ -1052,12 +1066,14 @@ def _draw_ui(
         (150, 21),
     )
     tempo_text = f"{snapshot.transport.tempo_bpm:g} BPM"
+    tempo_x = max(245, 150 + fonts["small_bold"].size(state_text)[0] + 12)
+    tempo_text = _truncate_text(tempo_text, fonts["small"], max(0, status_x - tempo_x - 12))
     _draw_text(
         screen,
         tempo_text,
         fonts["small"],
         PRIMARY,
-        (245, 21),
+        (tempo_x, 21),
     )
     midi_in_bpm = (
         "---" if snapshot.midi_in_bpm is None else str(snapshot.midi_in_bpm)
@@ -1065,7 +1081,10 @@ def _draw_ui(
     midi_in_text = f"MIDI IN BPM {midi_in_bpm}"
     if snapshot.midi_in_no_clock:
         midi_in_text += " (no clock)"
-    midi_in_x = max(340, 245 + fonts["small"].size(tempo_text)[0] + 20)
+    midi_in_x = max(340, tempo_x + fonts["small"].size(tempo_text)[0] + 20)
+    midi_in_text = _truncate_text(
+        midi_in_text, fonts["small"], max(0, status_x - midi_in_x - 12)
+    )
     _draw_text(screen, midi_in_text, fonts["small"], PRIMARY, (midi_in_x, 21))
     next_x = midi_in_x + fonts["small"].size(midi_in_text)[0] + 20
     mode_text = {
@@ -1076,85 +1095,42 @@ def _draw_ui(
         "PUNCH": "PUNCH",
     }.get(snapshot.record_mode)
     if mode_text is not None:
+        mode_text = _truncate_text(mode_text, fonts["small_bold"], max(0, status_x - next_x - 12))
         _draw_text(screen, mode_text, fonts["small_bold"], LOOP_BOUNDARY, (next_x, 21))
         next_x += fonts["small_bold"].size(mode_text)[0] + 20
     if snapshot.coalesce:
-        _draw_text(screen, "COALESCE", fonts["small_bold"], LOOP_BOUNDARY, (next_x, 21))
-        next_x += fonts["small_bold"].size("COALESCE")[0] + 20
-    connected_outputs = sum(channel.output_connected for channel in snapshot.channels)
-    input_state = "IN OK" if snapshot.input_connected else "IN --"
-    output_state = f"OUT {connected_outputs}/{CHANNEL_COUNT}"
-    if snapshot.lifecycle == "failed":
-        midi_status = "HOST ERROR"
-        status_color = LOOP_BOUNDARY
-    else:
-        midi_status = f"MIDI {input_state}  {output_state}"
-        status_color = PLAY
-    status_x = max(
-        next_x,
-        width - fonts["small"].size(midi_status)[0] - 25,
+        coalesce_text = _truncate_text(
+            "COALESCE", fonts["small_bold"], max(0, status_x - next_x - 12)
+        )
+        _draw_text(screen, coalesce_text, fonts["small_bold"], LOOP_BOUNDARY, (next_x, 21))
+        next_x += fonts["small_bold"].size(coalesce_text)[0] + 20
+    plugin_ui = snapshot.plugin_ui
+    plugin_label = plugin_ui.label
+    if plugin_ui.status:
+        plugin_label = f"{plugin_label} · {plugin_ui.status}".strip(" ·")
+    plugin_label = _truncate_text(
+        plugin_label, fonts["small_bold"], max(0, status_x - next_x - 12)
     )
+    if plugin_label:
+        _draw_text(screen, plugin_label, fonts["small_bold"], PLUGIN_ACCENT, (next_x, 21))
     midi_status = _truncate_text(midi_status, fonts["small"], width - status_x - 20)
     _draw_text(screen, midi_status, fonts["small"], status_color, (status_x, 21))
-    plugin_ui = snapshot.plugin_ui
-    show_plugin_ui = bool(
-        plugin_ui.label or plugin_ui.status or plugin_ui.controls
-    )
-    top = 82 if show_plugin_ui else 58
-    if show_plugin_ui:
-        plugin_label = plugin_ui.label
-        if plugin_ui.status:
-            plugin_label = f"{plugin_label} · {plugin_ui.status}".strip(" ·")
-        plugin_label_text = _truncate_text(
-            plugin_label, fonts["small_bold"], width - 40
-        )
-        _draw_text(
-            screen,
-            plugin_label_text,
-            fonts["small_bold"],
-            PLUGIN_ACCENT,
-            (20, 52),
-        )
-        control_x = 20 + fonts["small_bold"].size(plugin_label_text)[0] + 20
-        for control in plugin_ui.controls:
-            value = f" {control.value}" if control.value else ""
-            label = f"{control.key} {control.label}{value}"
-            available = width - 20 - control_x
-            if available <= 28:
-                break
-            text = _truncate_text(label, fonts["small_bold"], available - 12)
-            box_width = fonts["small_bold"].size(text)[0] + 12
-            color = (
-                PLUGIN_ACCENT
-                if control.enabled and control.active
-                else GRID
-                if control.enabled
-                else SECONDARY
-            )
-            rect = pygame.Rect(control_x, 49, box_width, 22)
-            pygame.draw.rect(screen, PANEL, rect, border_radius=4)
-            pygame.draw.rect(screen, color, rect, 1, 4)
-            _draw_text(
-                screen,
-                text,
-                fonts["small_bold"],
-                color,
-                (control_x + 6, 53),
-            )
-            control_x += box_width + 6
+    top = 50
     pygame.draw.line(
         screen,
         GRID,
-        (20, top - 8),
-        (width - 20, top - 8),
+        (10, top - 5),
+        (width - 10, top - 5),
     )
 
-    footer_height = 44
-    lane_gap = 7
-    lane_height = (height - top - footer_height - 18 - lane_gap * 3) // CHANNEL_COUNT
+    footer_y = height - 51
+    controls_y = footer_y - 27
+    lane_bottom = (controls_y if plugin_ui.controls else footer_y) - 5
+    lane_gap = 5
+    lane_height = (lane_bottom - top - lane_gap * 3) // CHANNEL_COUNT
     for index, channel in enumerate(snapshot.channels):
         y = top + index * (lane_height + lane_gap)
-        rect = pygame.Rect(18, y, width - 36, lane_height)
+        rect = pygame.Rect(10, y, width - 20, lane_height)
         color = CHANNEL_COLORS[index % len(CHANNEL_COLORS)]
         selected = channel.channel_id == snapshot.selected_channel_id
         pygame.draw.rect(screen, PANEL, rect, border_radius=5)
@@ -1287,7 +1263,30 @@ def _draw_ui(
             vertical_scale,
         )
 
-    footer_y = height - footer_height + 3
+    if plugin_ui.controls:
+        control_x = 10
+        font = fonts["small_bold"]
+        for index, control in enumerate(plugin_ui.controls):
+            remaining = len(plugin_ui.controls) - index
+            available = width - 10 - control_x - 5 * (remaining - 1)
+            value = f" {control.value}" if control.value else ""
+            label = f"{control.key} {control.label}{value}"
+            box_width = min(font.size(label)[0] + 12, available // remaining)
+            text = _truncate_text(label, font, box_width - 12)
+            if control.faulted:
+                fill, border, text_color = PLUGIN_DISABLED, LOOP_BOUNDARY, LOOP_BOUNDARY
+            elif not control.enabled or command_mode:
+                fill, border, text_color = PLUGIN_DISABLED, SECONDARY, SECONDARY
+            elif control.active:
+                fill, border, text_color = PLUGIN_ACTIVE, PLUGIN_ACCENT, PRIMARY
+            else:
+                fill, border, text_color = PLUGIN_AVAILABLE, PLUGIN_ACCENT, PRIMARY
+            rect = pygame.Rect(control_x, controls_y, box_width, 22)
+            pygame.draw.rect(screen, fill, rect, border_radius=4)
+            pygame.draw.rect(screen, border, rect, 1, 4)
+            _draw_text(screen, text, font, text_color, (control_x + 6, controls_y + 4))
+            control_x += box_width + 5
+
     configuration, status = _footer_lines(
         snapshot, display_beats, command_mode, command_text, status_text
     )
@@ -1304,9 +1303,12 @@ def _draw_ui(
             screen, preview, font, SECONDARY, (20 + font.size(typed)[0], footer_y + 17)
         )
     elif composition_feedback is not None and not command_mode:
+        status = _truncate_text(status, font, available_width // 3)
+        status_x = width - 20 - font.size(status)[0]
         _draw_composition_feedback(
-            pygame, screen, font, composition_feedback, footer_y + 13
+            pygame, screen, font, composition_feedback, footer_y + 19, status_x - 8
         )
+        _draw_text(screen, status, font, SECONDARY, (status_x, footer_y + 25))
     else:
         _draw_text(
             screen,
@@ -1355,19 +1357,19 @@ def _truncate_text(text, font, available_width: int) -> str:
     return f"{prefix}{ellipsis}"
 
 
-def _draw_composition_feedback(pygame, screen, font, feedback, y: int) -> None:
+def _draw_composition_feedback(pygame, screen, font, feedback, y: int, right: int) -> None:
     if feedback is None:
         return
     x = 20
     scope_color = (216, 181, 75) if feedback.scope == "GLOBAL" else SECONDARY
-    scope = _truncate_text(feedback.scope, font, 70)
+    scope = _truncate_text(feedback.scope, font, min(70, max(0, right - x)))
     _draw_text(screen, scope, font, scope_color, (x, y + 6))
     x += font.size(scope)[0] + 10
     for keycap in feedback.keycaps:
-        cap_width = max(32, font.size(keycap.physical)[0] + 10)
-        if x + cap_width > screen.get_width() - 20:
+        cap_width = max(32, font.size(keycap.physical)[0] + 10, font.size(keycap.concept)[0] + 10)
+        if x + cap_width > right:
             break
-        cap = pygame.Rect(x, y, cap_width, 27)
+        cap = pygame.Rect(x, y, cap_width, 29)
         pygame.draw.rect(screen, keycap.color, cap, border_radius=4)
         border = LOOP_BOUNDARY if feedback.state == "invalid" else keycap.color
         pygame.draw.rect(screen, border, cap, 1, border_radius=4)
@@ -1388,7 +1390,7 @@ def _draw_composition_feedback(pygame, screen, font, feedback, y: int) -> None:
                 (x + (cap_width - font.size(keycap.concept)[0]) // 2, y + 14),
             )
         x += cap_width + 3
-    available = max(0, screen.get_width() - 25 - x)
+    available = max(0, right - 5 - x)
     if available:
         color = LOOP_BOUNDARY if feedback.state == "invalid" else PRIMARY
         message = _truncate_text(feedback.message, font, available)

@@ -382,6 +382,32 @@ def test_ui_snapshot_exposes_only_configured_plugin_controls():
     assert state.controls[1].enabled
 
 
+def test_ui_controls_distinguish_faults_from_disabled_plugins():
+    host = PluginHost(build_registry())
+    host.apply_configuration(
+        (PluginConfiguration("probe", True),),
+        (
+            PluginBinding("F1", "probe", "toggle_enabled"),
+            PluginBinding("F2", "probe", "change"),
+        ),
+    )
+    plugin = cast(ProbePlugin, host._instances["probe"].plugin)
+    plugin.fail_transform = True
+    host.transform_velocity(100, 0, None)
+
+    controls = host.ui_state().controls
+    assert all(control.faulted for control in controls)
+    assert controls[0].enabled
+    assert not controls[1].enabled
+
+    host.disable("probe")
+    host.dispatch_action("probe", "toggle_enabled")
+    host.disable("probe")
+    controls = host.ui_state().controls
+    assert all(not control.faulted for control in controls)
+    assert not controls[1].enabled
+
+
 def test_host_shutdown_disables_and_shuts_down_active_plugin():
     host = enabled_host()
     plugin = cast(ProbePlugin, host._instances["probe"].plugin)

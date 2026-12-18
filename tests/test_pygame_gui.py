@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Literal, cast
 
 import mido
@@ -50,7 +51,8 @@ from py_seq.four_channel_session import (
     ResetMode,
 )
 from py_seq.gui_runtime import GuiIntentKind, GuiNotification
-from py_seq.keyboard_composition import KeyboardComposer
+from py_seq.keyboard_composition import CompositionFeedback, KeyboardComposer, Keycap
+from py_seq.plugin_api import PluginControlState, PluginUIState
 from py_seq.recording_commands import (
     BpmTransitionCommand,
     ContentTrimCommand,
@@ -1563,6 +1565,109 @@ def test_footer_text_truncation_uses_pixel_width_and_handles_narrow_width():
     assert _truncate_text("text", font, 0) == ""
 
 
+@pytest.mark.parametrize("size", [(800, 600), (1024, 600), (1920, 1080)])
+def test_compact_layout_keeps_buttons_and_feedback_inside_screen(size, monkeypatch):
+    pygame = pytest.importorskip("pygame")
+    from py_seq import pygame_gui as gui
+
+    pygame.font.init()
+    font = pygame.font.SysFont("dejavusansmono", 12, bold=True)
+    title = pygame.font.SysFont("dejavusansmono", 22, bold=True)
+    fonts = {"title": title, "small": font, "small_bold": font, "note": font}
+    screen = pygame.Surface(size)
+    channel = GuiChannelSnapshot(
+        channel_id="channel-1", name="OUT", midi_channel=0, bank_msb=0, program=0,
+        loop_length_ticks=0, phase_origin_tick=0, tape_revision=0, intervals=(),
+    )
+    controls = tuple(
+        PluginControlState(
+            f"F{index}", "plugin", "action", "LONG ACTION LABEL", "100",
+            index != 3, index == 2, "action", faulted=index == 4,
+        )
+        for index in range(1, 9)
+    )
+    snapshot = GuiSnapshot(
+        revision=1,
+        transport=GuiTransportSnapshot(
+            position_ticks=0, tempo_bpm=120, playing=False, sampled_at_ns=0, epoch=0,
+        ),
+        selected_channel_id="channel-1", recording_armed=False, recording_state="IDLE",
+        recording_start_mode="IMMEDIATE", recording_stop_mode="IMMEDIATE",
+        recording_reference_channel_id=None, overwrite_channel_id=None,
+        channels=tuple(replace(channel, channel_id=f"channel-{i}") for i in range(1, 5)),
+        input_connected=False, lifecycle="running", notification_overflow_count=0,
+        midi_input_overflow_count=0,
+        plugin_ui=PluginUIState("PROFILE", "ACTIVE", controls),
+    )
+    feedback = CompositionFeedback(
+        "CH 1", (Keycap("Y", "FWD", (76, 166, 160)),),
+        "Awaiting quantity or unit", "pending",
+    )
+    rectangles = []
+    texts = []
+    draw_text = gui._draw_text
+
+    def capture_text(surface, text, text_font, color, position):
+        texts.append((text, text_font, position))
+        draw_text(surface, text, text_font, color, position)
+
+    def capture_rect(surface, color, rect, *args, **kwargs):
+        rectangles.append((color, pygame.Rect(rect), args))
+        return pygame.draw.rect(surface, color, rect, *args, **kwargs)
+
+    fake_pygame = SimpleNamespace(
+        Rect=pygame.Rect,
+        draw=SimpleNamespace(rect=capture_rect, line=pygame.draw.line),
+    )
+    monkeypatch.setattr(gui, "_draw_text", capture_text)
+    monkeypatch.setattr(gui, "_draw_note_lane", lambda *args: None)
+    gui._draw_ui(
+        fake_pygame, screen, fonts, snapshot, 0, False, False, "", "Ready", set(),
+        composition_feedback=feedback,
+    )
+
+    button_y = size[1] - 78
+    buttons = [(color, rect) for color, rect, args in rectangles if rect.y == button_y and not args]
+    assert len(buttons) == 8
+    assert [color for color, _ in buttons[:4]] == [
+        gui.PLUGIN_AVAILABLE, gui.PLUGIN_ACTIVE, gui.PLUGIN_DISABLED, gui.PLUGIN_DISABLED,
+    ]
+    assert all(rect.right <= size[0] - 10 for _, rect in buttons)
+    borders = [color for color, rect, args in rectangles if rect.y == button_y and args]
+    assert borders[3] == gui.LOOP_BOUNDARY
+    button_texts = [text for text, _, (_, y) in texts if y == button_y + 4]
+    assert [text.split()[0] for text in button_texts] == [f"F{i}" for i in range(1, 9)]
+    assert any(text == "Ready" for text, _, _ in texts)
+    assert any(text == "FWD" for text, _, _ in texts)
+    assert all(
+        x >= 0 and y >= 0 and x + text_font.size(text)[0] <= size[0]
+        and y + text_font.get_height() <= size[1]
+        for text, text_font, (x, y) in texts
+    )
+    lanes = [
+        rect for color, rect, args in rectangles
+        if color == gui.PANEL and not args and rect.x == 10 and rect.width == size[0] - 20
+    ]
+    assert len(lanes) == 4 and lanes[-1].bottom <= button_y - 5
+
+    rectangles.clear()
+    texts.clear()
+    gui._draw_ui(
+        fake_pygame, screen, fonts,
+        replace(snapshot, mute_all=True, midi_in_no_clock=True, record_mode="ERASE_GESTURE",
+                coalesce=True),
+        0, False, True, "", "", set(),
+    )
+    buttons = [(color, rect) for color, rect, args in rectangles if rect.y == button_y and not args]
+    assert buttons[0][0] == gui.PLUGIN_DISABLED
+    header = sorted(
+        (x, x + text_font.size(text)[0])
+        for text, text_font, (x, y) in texts if y == 21 and text
+    )
+    assert all(end <= next_start for (_, end), (next_start, _) in zip(header, header[1:]))
+    assert any(text.startswith("MIDI IN --") for text, _, _ in texts)
+
+
 def test_uninitialized_loop_has_safe_display_label():
     assert _loop_label(1, 0) == "--:-- ( --%)"
     assert _loop_label(0, 4).endswith("(  0%)")
@@ -2239,7 +2344,7 @@ def test_zero_tempo_uses_beats_and_title_bar_displays_input_bpm(
     assert font.colors["SKIPPED"] == LOOP_BOUNDARY
     assert screen.placements["SKIPPED / MUTED / RECORDING"][0] + font.size(
         "SKIPPED / MUTED / RECORDING"
-    )[0] == 800 - 18 - 12
+    )[0] == 800 - 10 - 12
     metadata = next(text for text in screen.texts if text.startswith("A OUT"))
     assert screen.placements[metadata][0] + font.size(metadata)[0] < (
         screen.placements["SKIPPED / MUTED / RECORDING"][0]
