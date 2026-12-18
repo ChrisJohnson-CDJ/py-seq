@@ -73,6 +73,7 @@ from .plugin_profile import (
 )
 from .session_persistence import (
     load_session,
+    read_session_snapshot,
     save_session,
     session_file_path,
 )
@@ -197,6 +198,7 @@ class GuiIntentKind(Enum):
     MIDI_CONFIG = auto()
     SESSION_SAVE = auto()
     SESSION_LOAD = auto()
+    CHANNEL_MODE = auto()
     PLUGIN_ACTION = auto()
     PLUGIN_PROFILE_LOAD = auto()
     PLUGIN_PROFILE_SAVE = auto()
@@ -402,7 +404,7 @@ class GuiHostUnavailable(RuntimeError):
 
 
 class FourChannelGuiRuntime:
-    """Serialize four-channel looper work away from front-end redraws."""
+    """Serialize looper work away from front-end redraws."""
 
     def __init__(
         self,
@@ -542,7 +544,7 @@ class FourChannelGuiRuntime:
         self._snapshot = self._make_snapshot(now_ns)
         self._thread = threading.Thread(
             target=self._run,
-            name="py-seq-four-channel-host",
+            name="py-seq-host",
             daemon=True,
         )
         self._thread.start()
@@ -558,7 +560,7 @@ class FourChannelGuiRuntime:
     def connect_configured_midi(self) -> None:
         if self._lifecycle is not _GuiLifecycle.READY or self.midi_config is None:
             raise RuntimeError("MIDI configuration must be connected before startup")
-        for index in range(CHANNEL_COUNT):
+        for index in range(self.session.channel_count):
             self._replace_output(index)
         self._replace_input()
         self._snapshot = self._make_snapshot(self.clock_ns())
@@ -782,7 +784,7 @@ class FourChannelGuiRuntime:
                 self._wake.clear()
         except Exception as error:
             failure = f"host worker failed: {error}"
-            logger.exception("four-channel GUI host worker failed")
+            logger.exception("GUI host worker failed")
         finally:
             if failure is None:
                 self._lifecycle = _GuiLifecycle.SHUTTING_DOWN
@@ -1013,6 +1015,70 @@ class FourChannelGuiRuntime:
     def _toggle_selected_mute(self) -> None:
         index = self.session.active_channel
         self.session.set_mute(index, not self.session.is_muted(index))
+
+    def _change_session(self, count: int, now_ns: int, path: Path | None = None) -> None:
+        if count not in (2, 4):
+            raise ValueError("channel count must be 2 or 4")
+        if self.session.transport_running or self.session.recording_state is not RecordingState.IDLE:
+            raise ValueError("stop transport and recording before changing sessions")
+        routes = list(self.session.routes[:count])
+        while len(routes) < count:
+            index = len(routes)
+            if self.midi_config is None:
+                routes.append(MidiRoute("NO OUT", 0, UnassignedMidiSink()))
+            else:
+                setting = self.midi_config.outputs[index]
+                routes.append(MidiRoute(setting.label, setting.channel - 1, UnassignedMidiSink()))
+        candidate = FourChannelSession((0,) * count, self.session.bpm, tuple(routes))
+        try:
+            if path is not None:
+                load_session(candidate, path)
+            candidate.coordinator.set_plugin_callbacks(
+                natural_onset_observer=self._observe_plugin_onset,
+                articulation_transform=self._transform_plugin_velocity,
+            )
+        except Exception:
+            candidate.close()
+            raise
+        try:
+            self._stop_tuning()
+            self.session.close()
+        except Exception:
+            candidate.close()
+            raise
+        previous_intervals = self._intervals
+        self.session = candidate
+        self._skipped_channels.clear()
+        self._tape_revisions = [tape.revision for tape in candidate.tapes]
+        self._intervals = tuple(tape.intervals() for tape in candidate.tapes)
+        for index in range(max(len(previous_intervals), len(self._intervals))):
+            removed = previous_intervals[index] if index < len(previous_intervals) else ()
+            created = self._intervals[index] if index < len(self._intervals) else ()
+            if removed or created:
+                self.plugin_host.notify_change(
+                    index, created, (), tuple(interval.id for interval in removed)
+                )
+        self._live_voices = tuple(None for _ in candidate.tapes)
+        self._live_start_ticks = [None for _ in candidate.tapes]
+        self._pending_transpose_direction = None
+        self._pending_transpose_channel = None
+        self._pending_transpose_note_on_pitch = None
+        self._tempo_transition = None
+        self._clock_origin_ns = now_ns
+        self._tick_origin = 0.0
+        self._tempo_bpm = candidate.bpm
+        self._midi_realtime.set_tempo(now_ns, candidate.bpm)
+        self._midi_realtime.reset(transport_running=False)
+        self._transport_epoch += 1
+        if self.midi_config is not None:
+            for index in range(count):
+                self._replace_output(index)
+            self.midi_config.last_channel_count = count
+            self.save_midi_config()
+        else:
+            sinks = {id(route.sink): route.sink for route in candidate.routes if route.port_index is not None}
+            self._midi_realtime.set_sinks(tuple(sinks.values()))
+        self._notify(GuiNotification(None, "session_changed", f"{count}-channel session"))
 
     def _stop_tuning(self) -> None:
         errors: list[Exception] = []
@@ -1346,6 +1412,7 @@ class FourChannelGuiRuntime:
                     message=f"Session save failed: {e}",
                     severity="error",
                 ))
+                raise
             return
         if intent.kind is GuiIntentKind.SESSION_LOAD:
             if isinstance(intent.value, str):
@@ -1358,7 +1425,8 @@ class FourChannelGuiRuntime:
                 raise ValueError("SESSION_LOAD intent must specify load operation")
             try:
                 file_path = session_file_path(command.name)
-                load_session(self.session, file_path)
+                snapshot = read_session_snapshot(file_path)
+                self._change_session(len(snapshot.channels), intent.submitted_at_ns, file_path)
                 self._tempo_transition = None
                 self._update_tempo(intent.submitted_at_ns)
                 self._notify(GuiNotification(
@@ -1373,19 +1441,25 @@ class FourChannelGuiRuntime:
                     message=f"Session load failed: {e}",
                     severity="error",
                 ))
+                raise
+            return
+        if intent.kind is GuiIntentKind.CHANNEL_MODE:
+            if type(intent.value) is not int:
+                raise TypeError("channel mode must be an integer")
+            self._change_session(intent.value, intent.submitted_at_ns)
             return
 
         if intent.kind is GuiIntentKind.SELECT_NEXT_CHANNEL:
-            for offset in range(1, CHANNEL_COUNT + 1):
-                index = (self.session.active_channel + offset) % CHANNEL_COUNT
+            for offset in range(1, self.session.channel_count + 1):
+                index = (self.session.active_channel + offset) % self.session.channel_count
                 if index not in self._skipped_channels:
                     if index != self.session.active_channel:
                         self._select_channel(index, tick)
                     break
             return
         if intent.kind is GuiIntentKind.SELECT_PREVIOUS_CHANNEL:
-            for offset in range(1, CHANNEL_COUNT + 1):
-                index = (self.session.active_channel - offset) % CHANNEL_COUNT
+            for offset in range(1, self.session.channel_count + 1):
+                index = (self.session.active_channel - offset) % self.session.channel_count
                 if index not in self._skipped_channels:
                     if index != self.session.active_channel:
                         self._select_channel(index, tick)
@@ -1814,7 +1888,7 @@ class FourChannelGuiRuntime:
             )
             self._intervals = tuple(
                 new_intervals if channel == index else self._intervals[channel]
-                for channel in range(CHANNEL_COUNT)
+                for channel in range(self.session.channel_count)
             )
             self._tape_revisions[index] = tape.revision
             self.plugin_host.notify_change(index, created, changed, removed)
@@ -1845,7 +1919,7 @@ class FourChannelGuiRuntime:
                 )
 
     def _make_snapshot(self, now_ns: int) -> GuiSnapshot:
-        channels = tuple(self._channel_snapshot(index) for index in range(CHANNEL_COUNT))
+        channels = tuple(self._channel_snapshot(index) for index in range(self.session.channel_count))
         selected = self.session.active_channel
         overwrite = (
             _CHANNEL_IDS[selected]
@@ -2025,6 +2099,12 @@ class FourChannelGuiRuntime:
         intent: GuiIntent,
         previous_recording_state: str | None = None,
     ) -> str:
+        if intent.kind is GuiIntentKind.CHANNEL_MODE:
+            return f"New {self.session.channel_count}-channel session"
+        if intent.kind is GuiIntentKind.SESSION_SAVE:
+            return "Session saved"
+        if intent.kind is GuiIntentKind.SESSION_LOAD:
+            return f"Loaded {self.session.channel_count}-channel session"
         if intent.kind in (GuiIntentKind.TRANSPORT, GuiIntentKind.TRANSPORT_TOGGLE):
             return (
                 "Transport playing"
@@ -2237,9 +2317,8 @@ class FourChannelGuiRuntime:
             return f"{intent.channel_id} transpose {offset:+d}"
         return "Host shutdown requested"
 
-    @staticmethod
-    def _channel_index(channel_id: str | None) -> int:
-        if channel_id not in _CHANNEL_IDS:
+    def _channel_index(self, channel_id: str | None) -> int:
+        if channel_id not in _CHANNEL_IDS[:self.session.channel_count]:
             raise ValueError(f"unknown channel ID: {channel_id!r}")
         return _CHANNEL_IDS.index(channel_id)
 

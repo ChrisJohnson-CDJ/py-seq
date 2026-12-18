@@ -1,14 +1,14 @@
 # Session persistence API
 
-The Python API can save and load session state. The Pygame interface does not
-currently expose a Session menu or `session save` / `session load` commands.
-These operations are available to callers embedding the session or host API.
+The Python API and Pygame command entry can save and load session state.
+Use `session save NAME` or `session load NAME` in command entry. Loading offers
+to save the current session and switches to the saved channel mode.
 
 ## What is saved
 
 A session file contains:
 
-- **Loop lengths** (in ticks) for each of the four channels
+- **Loop lengths** (in ticks) for each of the two or four channels
 - **Normalized phase offsets** (in ticks) for each channel
 - **Recorded note data** for each loop:
   - Pitch (0–127)
@@ -49,6 +49,9 @@ load_session(session, path)
 idle. It snapshots committed tape contents and the current BPM, not pending
 recording operations. A file is written atomically using a temporary file and
 rename. Save and load propagate errors to the caller.
+Saving refuses to overwrite a session file with a different channel count.
+The Python `load_session` target must have the same count as the file; the GUI
+prepares a matching session when loading a different mode.
 
 `load_session` replaces the current loops and tempo and requires stopped
 transport and recording state `IDLE`. Playback position is not restored; the
@@ -93,8 +96,9 @@ Session files are JSON with the following structure:
 }
 ```
 
-The format is versioned. Version 3 saves phase offsets; version 2 remains
-readable and defaults each offset to zero. Both require a `gesture_id` for
+The format is versioned. Version 4 stores two-channel sessions; versions 2 and
+3 store four-channel sessions. Versions 3 and 4 save phase offsets; version 2 remains
+readable and defaults each offset to zero. All require a `gesture_id` for
 every note.
 
 ## Implementation details
@@ -123,7 +127,7 @@ Session files are written atomically using a temporary file and rename operation
 
 ### Compatibility
 
-Sessions saved with py-seq format version 2 or 3 require:
+Sessions saved with py-seq format version 2, 3 or 4 require:
 
 - The same `ticks_per_beat` resolution (currently fixed at 960)
 - Compatible BPM range (greater than 0 and at most 300)

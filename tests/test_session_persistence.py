@@ -68,6 +68,26 @@ def test_undo_checkpoints_survive_save_and_are_invalidated_only_by_successful_lo
     assert not session.can_undo(0) and not session.can_undo(1)
 
 
+def test_two_channel_format_round_trips_and_cannot_overwrite_four_channel_file(tmp_path):
+    four, _ = make_session()
+    two = FourChannelSession((960, 1920), 100, four.routes[:2])
+    two.tape(0).insert(IntervalInsert(10, 10, 60, 90, 1))
+    path = tmp_path / "two.json"
+    save_session(two, path)
+    assert json.loads(path.read_text())["version"] == 4
+    target = FourChannelSession((0, 0), 120, four.routes[:2])
+    load_session(target, path)
+    assert target.tape(0).intervals()[0].pitch == 60
+    with pytest.raises(ValueError, match="channel count"):
+        load_session(four, path)
+    four_path = tmp_path / "four.json"
+    save_session(four, four_path)
+    original = four_path.read_bytes()
+    with pytest.raises(ValueError, match="channel count"):
+        save_session(two, four_path)
+    assert four_path.read_bytes() == original
+
+
 class TestSessionFilePathAndDirectory:
     def test_session_file_path_validation(self) -> None:
         with pytest.raises(TypeError):

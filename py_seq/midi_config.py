@@ -25,6 +25,7 @@ class MidiConfig:
     outputs: list[MidiSetting] = field(
         default_factory=lambda: [MidiSetting() for _ in range(4)]
     )
+    last_channel_count: int = 4
 
 
 class UnassignedMidiSink:
@@ -78,6 +79,11 @@ def load_config(path: Path) -> MidiConfig:
                 logger.warning("Invalid MIDI label: %r", label)
 
     read_setting(data.get("input"), config.input, output=False)
+    count = data.get("last_channel_count", 4)
+    if type(count) is int and count in (2, 4):
+        config.last_channel_count = count
+    else:
+        logger.warning("Invalid last channel count in %s: %r", path, count)
     outputs = data.get("outputs")
     if isinstance(outputs, list):
         if len(outputs) != 4:
@@ -99,6 +105,7 @@ def save_config(path: Path, config: MidiConfig) -> bool:
             temporary = file.name
             data = {
                 "version": 1,
+                "last_channel_count": config.last_channel_count,
                 "input": {
                     "device": config.input.device,
                     "channel": config.input.channel,

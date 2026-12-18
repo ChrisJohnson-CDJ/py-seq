@@ -192,6 +192,8 @@ below the channels. Buttons distinguish available, active, disabled and
 faulted states; long labels may be shortened to fit. The control row is hidden
 when no keys are bound, and buttons appear disabled during command entry.
 Plugins provide no custom drawing or dedicated panel.
+In two-channel mode, the interface reserves an area for future plugin feedback;
+the current control/status model does not expose a general feedback toolkit.
 
 The [diagnostic plugin](plugins/diagnostic.md) demonstrates the extension
 points. Its deletion action is guarded by `mutation_enabled` and an explicitly
@@ -199,7 +201,7 @@ configured target. Counters are runtime-only.
 
 ## Deferred
 
-Phase 1 does not provide configurable channel counts, persistent note or
+Phase 1 does not provide persistent note or
 lineage identities, production transformation policies, autonomous
 structural-transformation policies, plugin-owned GUI components, plugin
 threads, or rollback of arbitrary plugin-owned state. Channel configuration

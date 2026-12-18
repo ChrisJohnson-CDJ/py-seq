@@ -14,6 +14,7 @@ from tape import IntervalInsert
 
 
 _SESSION_FORMAT_VERSION = 3
+_TWO_CHANNEL_FORMAT_VERSION = 4
 
 
 def sessions_dir() -> Path:
@@ -55,8 +56,8 @@ class SessionSnapshot:
             raise ValueError("bpm must be between 0 and 300")
         if not isinstance(self.ticks_per_beat, int) or self.ticks_per_beat <= 0:
             raise ValueError("ticks_per_beat must be a positive integer")
-        if len(self.channels) != CHANNEL_COUNT:
-            raise ValueError(f"channels must have exactly {CHANNEL_COUNT} items")
+        if len(self.channels) != (2 if self.version == _TWO_CHANNEL_FORMAT_VERSION else CHANNEL_COUNT):
+            raise ValueError("channels do not match the session format")
         if not all(isinstance(ch, ChannelSnapshot) for ch in self.channels):
             raise ValueError("all channels must be ChannelSnapshot objects")
 
@@ -130,7 +131,7 @@ def snapshot_session(session: FourChannelSession) -> SessionSnapshot:
         raise TypeError("session must be a FourChannelSession")
 
     channel_snapshots = []
-    for channel_index in range(CHANNEL_COUNT):
+    for channel_index in range(session.channel_count):
         tape = session.tapes[channel_index]
         snapshot = tape.snapshot()
 
@@ -154,7 +155,7 @@ def snapshot_session(session: FourChannelSession) -> SessionSnapshot:
         )
 
     return SessionSnapshot(
-        version=_SESSION_FORMAT_VERSION,
+        version=_TWO_CHANNEL_FORMAT_VERSION if session.channel_count == 2 else _SESSION_FORMAT_VERSION,
         bpm=session.bpm,
         ticks_per_beat=TICKS_PER_BEAT,
         channels=tuple(channel_snapshots),
@@ -180,6 +181,11 @@ def save_session(session: FourChannelSession, file_path: Path) -> None:
 
     snapshot = snapshot_session(session)
     data = _serialize_snapshot(snapshot)
+
+    if file_path.exists():
+        existing = read_session_snapshot(file_path)
+        if len(existing.channels) != session.channel_count:
+            raise ValueError("cannot overwrite a session with a different channel count")
 
     file_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -230,6 +236,17 @@ def load_session(session: FourChannelSession, file_path: Path) -> None:
     if not session.recording_state.name == "IDLE":
         raise ValueError("cannot load session while recording is active")
 
+    snapshot = read_session_snapshot(file_path)
+    if len(snapshot.channels) != session.channel_count:
+        raise ValueError("session channel count does not match the current session")
+    _apply_snapshot_to_session(session, snapshot)
+    session.invalidate_undo()
+
+
+def read_session_snapshot(file_path: Path) -> SessionSnapshot:
+    """Read and validate a session without changing a running session."""
+    if not isinstance(file_path, Path):
+        raise TypeError("file_path must be a Path")
     if not file_path.exists():
         raise FileNotFoundError(f"session file not found: {file_path}")
 
@@ -246,8 +263,7 @@ def load_session(session: FourChannelSession, file_path: Path) -> None:
 
     _validate_snapshot_compatibility(snapshot)
 
-    _apply_snapshot_to_session(session, snapshot)
-    session.invalidate_undo()
+    return snapshot
 
 
 def _serialize_snapshot(snapshot: SessionSnapshot) -> dict[str, Any]:
@@ -286,7 +302,7 @@ def _deserialize_snapshot(data: dict[str, Any]) -> SessionSnapshot:
         raise ValueError("session data must be a dictionary")
 
     version = data.get("version")
-    if not isinstance(version, int) or version not in (2, _SESSION_FORMAT_VERSION):
+    if not isinstance(version, int) or version not in (2, _SESSION_FORMAT_VERSION, _TWO_CHANNEL_FORMAT_VERSION):
         raise ValueError(f"unsupported session format version: {version}")
 
     bpm = data.get("bpm")
@@ -298,8 +314,9 @@ def _deserialize_snapshot(data: dict[str, Any]) -> SessionSnapshot:
         raise ValueError("ticks_per_beat must be an integer")
 
     channels_data = data.get("channels")
-    if not isinstance(channels_data, list) or len(channels_data) != CHANNEL_COUNT:
-        raise ValueError(f"channels must be a list of exactly {CHANNEL_COUNT} items")
+    expected_count = 2 if version == _TWO_CHANNEL_FORMAT_VERSION else CHANNEL_COUNT
+    if not isinstance(channels_data, list) or len(channels_data) != expected_count:
+        raise ValueError(f"channels must be a list of exactly {expected_count} items")
 
     channels = []
     for channel_data in channels_data:
@@ -365,7 +382,7 @@ def _apply_snapshot_to_session(
     """
     session.set_bpm(snapshot.bpm)
 
-    for channel_index in range(CHANNEL_COUNT):
+    for channel_index in range(session.channel_count):
         tape = session.tapes[channel_index]
         channel_snapshot = snapshot.channels[channel_index]
 
@@ -404,6 +421,7 @@ __all__ = [
     "snapshot_session",
     "save_session",
     "load_session",
+    "read_session_snapshot",
     "sessions_dir",
     "session_file_path",
 ]

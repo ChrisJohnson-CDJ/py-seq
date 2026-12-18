@@ -1,9 +1,20 @@
 # Pygame interface
 
-The Pygame interface shows four MIDI loop lanes on a shared transport. The
+The Pygame interface shows two or four MIDI loop lanes on a shared transport. The
 session and host worker own timing and recording state; the GUI submits
 commands and renders snapshots. The display is not the playback clock, and
 GUI redraws do not control transport or recording.
+
+Start with `--channels 2` or `--channels 4`; without the option, the last-used
+mode is restored (four channels on first use). Two-channel mode has only two
+session channels and reserves the remaining display space for future plugin
+feedback. It does not play or hide additional channels.
+
+Use `channels 2` or `channels 4` in command entry to start an empty session,
+or `session load NAME` to load a saved session and switch to its channel count.
+The interface offers `session save NAME`, `no` to discard, or `cancel` before
+replacing the current session. Stop transport and recording before switching
+or loading. `session save NAME` also saves without switching.
 
 ## Keys
 

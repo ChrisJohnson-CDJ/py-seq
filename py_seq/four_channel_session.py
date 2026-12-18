@@ -119,31 +119,32 @@ class _RecordingSyncConfig:
 
 
 class FourChannelSession:
-    """Four tape loops with one focused input, transport, and record mode."""
+    """Two or four tape loops with one focused input, transport, and record mode."""
 
     def __init__(
         self,
-        lengths_ticks: tuple[int, int, int, int],
+        lengths_ticks: tuple[int, ...],
         bpm: float,
-        routes: tuple[MidiRoute, MidiRoute, MidiRoute, MidiRoute],
+        routes: tuple[MidiRoute, ...],
     ) -> None:
-        if len(lengths_ticks) != CHANNEL_COUNT:
-            raise ValueError("lengths_ticks must contain four loop lengths")
+        if len(lengths_ticks) not in (2, CHANNEL_COUNT):
+            raise ValueError("lengths_ticks must contain two or four loop lengths")
         if any(
             isinstance(length, bool) or not isinstance(length, int) or length < 0
             for length in lengths_ticks
         ):
             raise ValueError("loop lengths must be nonnegative integers")
         bpm = _validate_bpm(bpm)
-        if len(routes) != CHANNEL_COUNT or not all(
+        if len(routes) != len(lengths_ticks) or not all(
             isinstance(route, MidiRoute) for route in routes
         ):
-            raise ValueError("routes must contain four MidiRoute values")
+            raise ValueError("routes must contain one MidiRoute per loop")
 
+        self.channel_count = len(lengths_ticks)
         self.bpm = bpm
         self.routes = routes
-        self.programs = [0] * CHANNEL_COUNT
-        self.bank_msbs = [0] * CHANNEL_COUNT
+        self.programs = [0] * self.channel_count
+        self.bank_msbs = [0] * self.channel_count
         self.tapes = tuple(Tape(length) for length in lengths_ticks)
         self.preprocessor = MidiVoicePreprocessor()
         self.recorders = tuple(
@@ -156,7 +157,7 @@ class FourChannelSession:
             for tape in self.tapes
         )
         self.schedulers = tuple(PlaybackScheduler(tape) for tape in self.tapes)
-        self.articulators = tuple(Articulator() for _ in range(CHANNEL_COUNT))
+        self.articulators = tuple(Articulator() for _ in range(self.channel_count))
         channels = tuple(
             PlaybackChannel(
                 self.recorders[index],
@@ -201,10 +202,10 @@ class FourChannelSession:
         self._last_automatic_reset_tick: int | None = None
         self._last_processed_beat_boundary_tick: int | None = None
         self._muted_channels: set[int] = set()
-        self._phase_locked = [False] * CHANNEL_COUNT
-        self._phase_offsets = [0] * CHANNEL_COUNT
-        self._transpose_offsets = [0] * CHANNEL_COUNT
-        self._undo_checkpoints: list[TapeSnapshot | None] = [None] * CHANNEL_COUNT
+        self._phase_locked = [False] * self.channel_count
+        self._phase_offsets = [0] * self.channel_count
+        self._transpose_offsets = [0] * self.channel_count
+        self._undo_checkpoints: list[TapeSnapshot | None] = [None] * self.channel_count
         self._recording_checkpoint: TapeSnapshot | None = None
 
     @property
@@ -303,7 +304,7 @@ class FourChannelSession:
 
     @property
     def mute_all(self) -> bool:
-        return len(self._muted_channels) == CHANNEL_COUNT
+        return len(self._muted_channels) == self.channel_count
 
     def is_muted(self, channel: int) -> bool:
         return self._channel_index(channel) in self._muted_channels
@@ -318,7 +319,7 @@ class FourChannelSession:
 
     def set_mute_all(self, muted: bool) -> None:
         self.coordinator.set_mute_all(muted)
-        self._muted_channels = set(range(CHANNEL_COUNT)) if muted else set()
+        self._muted_channels = set(range(self.channel_count)) if muted else set()
 
     def transpose_offset(self, channel: int) -> int:
         """Get the transposition offset for a channel in semitones."""
@@ -352,7 +353,7 @@ class FourChannelSession:
         return self._undo_checkpoints[self._channel_index(channel)] is not None
 
     def invalidate_undo(self) -> None:
-        self._undo_checkpoints = [None] * CHANNEL_COUNT
+        self._undo_checkpoints = [None] * self.channel_count
 
     def _commit_undo(self, channel: int, before: TapeSnapshot) -> None:
         if self._recording_checkpoint is not None and channel == self._recording_channel:
@@ -414,7 +415,7 @@ class FourChannelSession:
         output = MidiOutputAdapter(route.sink, route.midi_channel)
         routes = list(self.routes)
         routes[channel] = route
-        self.routes = (routes[0], routes[1], routes[2], routes[3])
+        self.routes = tuple(routes)
         self.coordinator.channels[channel].output = output
 
     def set_output_label(self, channel: int, label: str) -> None:
@@ -425,7 +426,7 @@ class FourChannelSession:
         )
         routes = list(self.routes)
         routes[channel] = updated_route
-        self.routes = (routes[0], routes[1], routes[2], routes[3])
+        self.routes = tuple(routes)
 
     def advance(
         self,
@@ -627,7 +628,7 @@ class FourChannelSession:
                     index for index, locked in enumerate(self._phase_locked) if locked
                 ),
                 phase_offsets=tuple(
-                    self.phase_offset_tick(index) for index in range(CHANNEL_COUNT)
+                    self.phase_offset_tick(index) for index in range(self.channel_count)
                 ),
                 before_reset=before_reset,
             )
@@ -1095,7 +1096,7 @@ class FourChannelSession:
             raise TypeError("coalesce must be a bool")
         if coalesce == self._coalesce:
             return
-        for channel in range(CHANNEL_COUNT):
+        for channel in range(self.channel_count):
             self.coordinator.set_record_coalesce(channel, coalesce, self.current_tick)
         self._coalesce = coalesce
 
@@ -1689,7 +1690,7 @@ class FourChannelSession:
         self._passthrough_subtractive_gesture = False
         self._subtractive_control_gesture = False
         if errors:
-            raise ExceptionGroup("failed to close four-channel session", errors)
+            raise ExceptionGroup("failed to close session", errors)
 
     def replace_input(self) -> None:
         try:
@@ -1727,7 +1728,7 @@ class FourChannelSession:
         if mode in _SUBTRACTIVE_MODES or mode is RecordMode.REPLACE_PITCH:
             if self._definition_channel is not None:
                 self._finalize_loop_definition(resume_playback=True)
-        for channel in range(CHANNEL_COUNT):
+        for channel in range(self.channel_count):
             self.coordinator.set_record_mode(channel, mode, self.current_tick)
         self._mode = mode
         if (
@@ -2112,12 +2113,11 @@ class FourChannelSession:
         self._definition_channel = None
         self._definition_start_tick = None
 
-    @staticmethod
-    def _channel_index(channel: int) -> int:
+    def _channel_index(self, channel: int) -> int:
         if isinstance(channel, bool) or not isinstance(channel, int):
             raise TypeError("channel must be an integer")
-        if not 0 <= channel < CHANNEL_COUNT:
-            raise ValueError("channel must be between 0 and 3")
+        if not 0 <= channel < self.channel_count:
+            raise ValueError(f"channel must be between 0 and {self.channel_count - 1}")
         return channel
 
 

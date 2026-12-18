@@ -73,6 +73,65 @@ def _intent_kind(kind: object) -> GuiIntentKind:
     return kind
 
 
+def test_two_channel_session_switch_and_navigation():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.CHANNEL_MODE, value=2), 0)
+    assert runtime.session.channel_count == 2
+    assert len(runtime._make_snapshot(0).channels) == 2
+    runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.SELECT_NEXT_CHANNEL), 0)
+    assert runtime.session.active_channel == 1
+    runtime._apply_intent(GuiIntent(3, 0, GuiIntentKind.SELECT_NEXT_CHANNEL), 0)
+    assert runtime.session.active_channel == 0
+    runtime.session.set_mute_all(True)
+    assert runtime.session.muted_channels == {0, 1}
+    runtime.session.set_coalesce(True)
+    with pytest.raises(ValueError):
+        runtime.session.tape(2)
+    with pytest.raises(ValueError):
+        runtime._channel_index("channel-3")
+    runtime.close()
+
+
+def test_queued_channel_switch_publishes_two_channel_snapshot():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime._commands.put_nowait(GuiIntent(1, 0, GuiIntentKind.CHANNEL_MODE, value=2))
+    runtime._process_pending()
+    assert len(runtime.get_snapshot().channels) == 2
+    assert any(item.kind == "command_applied" for item in runtime.drain_notifications())
+    runtime.close()
+
+
+def test_load_switches_channel_mode_and_failed_load_preserves_session(tmp_path, monkeypatch):
+    from py_seq.session_persistence import save_session
+
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    four_path = tmp_path / "four.json"
+    save_session(session, four_path)
+    two = FourChannelSession((960, 1920), 90, session.routes[:2])
+    two.tape(0).insert(IntervalInsert(10, 10, 60, 90, 8))
+    path = tmp_path / "two.json"
+    save_session(two, path)
+    monkeypatch.setattr("py_seq.gui_runtime.session_file_path", lambda name: tmp_path / f"{name}.json")
+    runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.SESSION_LOAD, value="two"), 0)
+    assert runtime.session.channel_count == 2
+    assert runtime.session.bpm == 90
+    assert runtime.session.tape(0).intervals()[0].pitch == 60
+    current = runtime.session
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"version": 4, "channels": []}', encoding="utf-8")
+    with pytest.raises(ValueError):
+        runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.SESSION_LOAD, value="bad"), 0)
+    assert runtime.session is current
+    assert runtime.session.tape(0).intervals()[0].pitch == 60
+    runtime._apply_intent(GuiIntent(3, 0, GuiIntentKind.SESSION_LOAD, value="four"), 0)
+    assert runtime.session.channel_count == 4
+    assert runtime.session.tape(0).length_ticks == 3840
+    runtime.close()
+
+
 def test_undo_command_and_independent_channel_indicators():
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)

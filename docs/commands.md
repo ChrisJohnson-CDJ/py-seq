@@ -84,6 +84,9 @@ See [timing](timing.md) for the effect on playback, recording, and phase lock.
 | `skip` | Exclude the selected channel from keyboard channel navigation |
 | `skip none` | Include all channels in navigation again |
 | `scale vertical fixed\|auto` | Select vertical note-display scaling |
+| `channels 2\|4` | Start a new session with two or four channels, after a save prompt |
+| `session save NAME` | Save the current session |
+| `session load NAME` | Load a session and its channel mode, after a save prompt |
 | `tune C0` through `tune C4` | Hold a tuning note on configured outputs |
 | `q` / `quit` | Shut down from command entry |
 

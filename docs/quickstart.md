@@ -45,7 +45,8 @@ python -m py_seq.pygame_gui --help
 ### Pygame GUI
 
 Install the optional GUI dependency with the project, then start the GUI with
-the same four-channel MIDI routing and loop-length options:
+four-channel MIDI routing and loop-length options (use `--channels 2` with two
+loop lengths for a two-channel session):
 
 ```bash
 python -m pip install -e ".[gui]"

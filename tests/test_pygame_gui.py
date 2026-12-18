@@ -567,7 +567,7 @@ def test_vertical_scale_commands_apply_in_gui_and_enter_history(monkeypatch):
 
     gui.run_gui(cast(FourChannelGuiRuntime, Runtime()), fps=1000)
 
-    assert [frame[-2] for frame in frames] == [
+    assert [frame[11] for frame in frames] == [
         "auto", "fixed", "auto", "auto", "auto", "auto"
     ]
     assert frames[3][7] == "scale vertical auto"
@@ -1565,6 +1565,75 @@ def test_footer_text_truncation_uses_pixel_width_and_handles_narrow_width():
     assert _truncate_text("text", font, 0) == ""
 
 
+@pytest.mark.parametrize("save_succeeds", [True, False])
+def test_session_switch_offers_save_and_waits_for_success(monkeypatch, save_succeeds):
+    pygame = pytest.importorskip("pygame")
+    from py_seq import pygame_gui as gui
+
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    routes = tuple(MidiRoute(str(i), i, CollectingMidiSink()) for i in range(4))
+    session = FourChannelSession((0, 0, 0, 0), 120, routes)
+    snapshot = FourChannelGuiRuntime(session).get_snapshot()
+
+    class Runtime:
+        lifecycle = "running"
+        shutdown_timeout = 1
+        requests = []
+        notifications = []
+
+        def start(self):
+            pass
+
+        def close(self, **kwargs):
+            session.close()
+
+        def get_snapshot(self):
+            return snapshot
+
+        def drain_notifications(self):
+            notifications, self.notifications = self.notifications, []
+            return notifications
+
+        def submit(self, kind, **kwargs):
+            self.requests.append((kind, kwargs))
+            request_id = len(self.requests)
+            if kind is GuiIntentKind.SESSION_SAVE:
+                self.notifications.append(GuiNotification(
+                    request_id,
+                    "session_saved" if save_succeeds else "session_save_failed",
+                    "Saved" if save_succeeds else "Save failed",
+                    "info" if save_succeeds else "error",
+                ))
+            if kind is GuiIntentKind.SHUTDOWN:
+                self.lifecycle = "stopped"
+            return request_id
+
+    def key(code, text=""):
+        return pygame.event.Event(pygame.KEYDOWN, key=code, unicode=text)
+
+    def enter(text):
+        return [key(0, char) for char in text] + [key(pygame.K_RETURN)]
+
+    events = iter([
+        [key(pygame.K_ESCAPE)] + enter("channels 2"),
+        enter("session save keep"),
+        [] if save_succeeds else enter("cancel"),
+        [pygame.event.Event(pygame.QUIT)],
+    ])
+    monkeypatch.setattr(pygame.event, "get", lambda: next(events))
+    frames = []
+    monkeypatch.setattr(gui, "_draw_ui", lambda *args: frames.append(args))
+    runtime = Runtime()
+    gui.run_gui(cast(FourChannelGuiRuntime, runtime), fps=1000)
+    assert "Save current session" in frames[0][-1]
+    expected = [GuiIntentKind.SESSION_SAVE]
+    if save_succeeds:
+        expected.append(GuiIntentKind.CHANNEL_MODE)
+    expected.append(GuiIntentKind.SHUTDOWN)
+    assert [kind for kind, _ in runtime.requests] == expected
+
+
 @pytest.mark.parametrize("size", [(800, 600), (1024, 600), (1920, 1080)])
 def test_compact_layout_keeps_buttons_and_feedback_inside_screen(size, monkeypatch):
     pygame = pytest.importorskip("pygame")
@@ -1666,6 +1735,22 @@ def test_compact_layout_keeps_buttons_and_feedback_inside_screen(size, monkeypat
     )
     assert all(end <= next_start for (_, end), (next_start, _) in zip(header, header[1:]))
     assert any(text.startswith("MIDI IN --") for text, _, _ in texts)
+
+    rectangles.clear()
+    texts.clear()
+    gui._draw_ui(
+        fake_pygame, screen, fonts,
+        replace(snapshot, channels=snapshot.channels[:2]),
+        0, False, False, "", "Ready", set(),
+    )
+    assert any(text == "PLUGIN FEEDBACK" for text, _, _ in texts)
+    lanes_and_panel = [
+        rect for color, rect, args in rectangles
+        if color == gui.PANEL and not args and rect.x == 10 and rect.width == size[0] - 20
+    ]
+    assert len(lanes_and_panel) == 3
+    assert lanes_and_panel[1].bottom < lanes_and_panel[2].top
+    assert lanes_and_panel[2].bottom <= button_y
 
 
 def test_uninitialized_loop_has_safe_display_label():

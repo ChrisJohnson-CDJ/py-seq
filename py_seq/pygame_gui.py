@@ -1,4 +1,4 @@
-"""Optional Pygame front end for the four-channel host runtime."""
+"""Optional Pygame front end for the looper host runtime."""
 
 from __future__ import annotations
 
@@ -43,6 +43,7 @@ from .recording_commands import (
     parse_trim_command,
     parse_phase_navigation_command,
     parse_copy_command,
+    parse_session_command,
     parse_midi_output_command,
     parse_midi_config_command,
     parse_recording_sync_command,
@@ -127,6 +128,8 @@ _GUI_COMMAND_KEYWORDS = (
     "plugin",
     "tune",
     "undo",
+    "session",
+    "channels",
 )
 _RECORDING_MODE_LABELS = {
     "IMMEDIATE": "NOW",
@@ -310,6 +313,8 @@ class CommandCompletion:
                         "scale": ("vertical",),
                         "display": ("beats", "seconds"),
                         "record": ("erase", "punch", "overdub"),
+                        "session": ("save", "load"),
+                        "channels": ("2", "4"),
                     }.get(command, ())
                 elif len(context) == 2 and command == "plugin":
                     subcommand = resolve_keyword(context[1].lower(), ("status", "profile"))
@@ -412,6 +417,16 @@ def parse_gui_command(
             "use 'plugin status', 'plugin profile load PATH', "
             "or 'plugin profile save PATH'"
         )
+
+    if command_word == "session":
+        parsed = parse_session_command(command_stripped)
+        kind = GuiIntentKind.SESSION_SAVE if parsed.operation == "save" else GuiIntentKind.SESSION_LOAD
+        return ParsedGuiCommand(kind, value=parsed)
+    if command_word == "channels":
+        parts = command_stripped.lower().split()
+        if len(parts) != 2 or parts[1] not in ("2", "4"):
+            raise GuiCommandError("use 'channels 2' or 'channels 4'")
+        return ParsedGuiCommand(GuiIntentKind.CHANNEL_MODE, value=int(parts[1]))
 
     if command_word == "reset":
         reset_parts = command_stripped.lower().split()
@@ -768,8 +783,9 @@ class _MidiOutAction(argparse.Action):
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Four-channel MIDI tape looper with a Pygame interface."
+        description="Two- or four-channel MIDI tape looper with a Pygame interface."
     )
+    parser.add_argument("--channels", type=int, choices=(2, 4), help="session channel count")
     parser.add_argument("--list-midi", action="store_true", help="list indexed MIDO ports")
     parser.add_argument("--midi-in", type=_nonnegative_index, help="MIDI input port index")
     parser.add_argument(
@@ -781,10 +797,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--length",
-        nargs=CHANNEL_COUNT,
+        nargs="+",
         type=_loop_length_ticks,
-        default=[0] * CHANNEL_COUNT,
-        metavar=("CH1", "CH2", "CH3", "CH4"),
+        default=None,
+        metavar="BEATS",
         help="initial loop lengths in beats (default: define while recording)",
     )
     parser.add_argument(
@@ -1041,13 +1057,14 @@ def _draw_ui(
     completion_preview: str | None = None,
     vertical_scale: VerticalScaleMode = "auto",
     composition_feedback: CompositionFeedback | None = None,
+    confirmation_prompt: str | None = None,
 ) -> None:
     width, height = screen.get_size()
     screen.fill(BACKGROUND)
     _draw_text(screen, "PY-SEQ", fonts["title"], PRIMARY, (20, 12))
     connected_outputs = sum(channel.output_connected for channel in snapshot.channels)
     input_state = "IN OK" if snapshot.input_connected else "IN --"
-    output_state = f"OUT {connected_outputs}/{CHANNEL_COUNT}"
+    output_state = f"OUT {connected_outputs}/{len(snapshot.channels)}"
     if snapshot.lifecycle == "failed":
         midi_status = "HOST ERROR"
         status_color = LOOP_BOUNDARY
@@ -1125,9 +1142,13 @@ def _draw_ui(
 
     footer_y = height - 51
     controls_y = footer_y - 27
-    lane_bottom = (controls_y if plugin_ui.controls else footer_y) - 5
+    content_bottom = (controls_y if plugin_ui.controls else footer_y) - 5
+    lane_bottom = content_bottom
     lane_gap = 5
-    lane_height = (lane_bottom - top - lane_gap * 3) // CHANNEL_COUNT
+    lane_count = len(snapshot.channels)
+    if lane_count == 2:
+        lane_bottom = top + (lane_bottom - top) // 2
+    lane_height = (lane_bottom - top - lane_gap * (lane_count - 1)) // lane_count
     for index, channel in enumerate(snapshot.channels):
         y = top + index * (lane_height + lane_gap)
         rect = pygame.Rect(10, y, width - 20, lane_height)
@@ -1263,6 +1284,12 @@ def _draw_ui(
             vertical_scale,
         )
 
+    if lane_count == 2:
+        panel = pygame.Rect(10, lane_bottom + 5, width - 20, content_bottom - lane_bottom - 5)
+        pygame.draw.rect(screen, PANEL, panel, border_radius=5)
+        pygame.draw.rect(screen, GRID, panel, 1, 5)
+        _draw_text(screen, "PLUGIN FEEDBACK", fonts["small_bold"], SECONDARY, (panel.x + 12, panel.y + 8))
+
     if plugin_ui.controls:
         control_x = 10
         font = fonts["small_bold"]
@@ -1290,6 +1317,8 @@ def _draw_ui(
     configuration, status = _footer_lines(
         snapshot, display_beats, command_mode, command_text, status_text
     )
+    if confirmation_prompt is not None:
+        configuration = confirmation_prompt
     _draw_footer_configuration(screen, configuration, fonts["small"], width - 40, footer_y)
     font = fonts["small_bold"]
     available_width = width - 40
@@ -1458,6 +1487,8 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
         composer = KeyboardComposer(parse_keyboard_command)
         keyboard_feedback_by_request: dict[int, CompositionFeedback] = {}
         keyboard_feedback_until = 0.0
+        pending_session_change: ParsedGuiCommand | None = None
+        pending_save_request: int | None = None
 
         def dispatch_composition(result) -> None:
             nonlocal status_text, status_until, status_severity, closing
@@ -1508,6 +1539,28 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
             now_ns = time.monotonic_ns()
             snapshot = runtime.get_snapshot()
             for notification in runtime.drain_notifications():
+                if notification.kind == "session_changed":
+                    recent_occurrences.clear()
+                    composer.cancel()
+                if notification.request_id == pending_save_request and pending_save_request is not None:
+                    if notification.kind == "session_saved":
+                        assert pending_session_change is not None
+                        assert isinstance(pending_session_change.kind, GuiIntentKind)
+                        try:
+                            runtime.submit(
+                                pending_session_change.kind,
+                                channel_id=pending_session_change.channel_id,
+                                value=pending_session_change.value,
+                                bank_msb=pending_session_change.bank_msb,
+                            )
+                            pending_session_change = None
+                        except (GuiCommandQueueFull, GuiHostUnavailable) as error:
+                            status_text = str(error)
+                            status_until = time.monotonic() + 5
+                            status_severity = "error"
+                        pending_save_request = None
+                    elif notification.kind in ("session_save_failed", "command_rejected"):
+                        pending_save_request = None
                 if notification.kind == "command_applied":
                     command_history.applied(notification.request_id)
                     feedback = (
@@ -1565,8 +1618,8 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
             visible_occurrences: set[tuple[str, int, int]] = set()
             for key in recent_occurrences:
                 interval = intervals_by_id.get(key[:2])
-                channel = channels_by_id[key[0]]
-                if interval is None or channel.loop_length_ticks <= 0:
+                channel = channels_by_id.get(key[0])
+                if interval is None or channel is None or channel.loop_length_ticks <= 0:
                     continue
                 end_tick = occurrence_end_tick(
                     channel.phase_origin_tick,
@@ -1600,7 +1653,10 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                 command_text = preview + " "
                         if event.key == pygame.K_ESCAPE:
                             completion.cancel()
-                            if not command_text.strip():
+                            if pending_session_change is not None:
+                                if pending_save_request is None:
+                                    pending_session_change = None
+                            elif not command_text.strip():
                                 command_mode = False
                             command_text = ""
                             command_history.reset_navigation()
@@ -1655,7 +1711,34 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                             ):
                                 command_text = completion.preview
                             completion.cancel()
-                            if _is_quit_command(command_text):
+                            if pending_session_change is not None:
+                                try:
+                                    if pending_save_request is not None:
+                                        raise GuiCommandError("Waiting for session save")
+                                    choice = command_text.strip().lower()
+                                    if choice == "cancel":
+                                        pending_session_change = None
+                                    elif choice == "no":
+                                        assert isinstance(pending_session_change.kind, GuiIntentKind)
+                                        runtime.submit(
+                                            pending_session_change.kind,
+                                            channel_id=pending_session_change.channel_id,
+                                            value=pending_session_change.value,
+                                            bank_msb=pending_session_change.bank_msb,
+                                        )
+                                        pending_session_change = None
+                                    else:
+                                        save = parse_gui_command(
+                                            command_text, selected_channel_id=snapshot.selected_channel_id
+                                        )
+                                        if save.kind is not GuiIntentKind.SESSION_SAVE:
+                                            raise GuiCommandError("Use 'session save NAME', 'no', or 'cancel'")
+                                        pending_save_request = runtime.submit(save.kind, value=save.value)
+                                except (GuiCommandError, GuiCommandQueueFull, GuiHostUnavailable, TypeError, ValueError) as error:
+                                    status_text = str(error)
+                                    status_until = time.monotonic() + 5
+                                    status_severity = "error"
+                            elif _is_quit_command(command_text):
                                 closing = True
                                 command_mode = False
                             elif (
@@ -1669,7 +1752,9 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                         command_text,
                                         selected_channel_id=snapshot.selected_channel_id,
                                     )
-                                    if command.kind is LocalGuiIntentKind.VERTICAL_SCALE:
+                                    if command.kind in (GuiIntentKind.CHANNEL_MODE, GuiIntentKind.SESSION_LOAD):
+                                        pending_session_change = command
+                                    elif command.kind is LocalGuiIntentKind.VERTICAL_SCALE:
                                         if command.value == "fixed":
                                             vertical_scale = "fixed"
                                         elif command.value == "auto":
@@ -1929,6 +2014,15 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                 completion.preview,
                 vertical_scale,
                 composer.feedback if not command_mode else None,
+                (
+                    status_text
+                    if status_severity == "error"
+                    else "Saving session..."
+                    if pending_save_request is not None
+                    else "Save current session: 'session save NAME', 'no' to discard, or 'cancel'"
+                    if pending_session_change is not None
+                    else None
+                ),
             )
             if status_severity == "error":
                 pygame.display.set_caption(f"PY-SEQ - {status_text[:80]}")
@@ -1953,7 +2047,6 @@ def positive_int(value: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    parser.description = "Four-channel MIDI tape looper with a Pygame interface."
     args = parser.parse_args(argv)
     if args.list_midi:
         return 0 if list_midi_ports() else 1
@@ -1963,6 +2056,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         path = config_path()
         config = load_config(path)
+        channel_count = args.channels or config.last_channel_count
+        if args.length is None:
+            args.length = [0] * channel_count
+        elif len(args.length) != channel_count:
+            parser.error(f"--length requires {channel_count} values in {channel_count}-channel mode")
+        if any(route[0] > channel_count for route in args.midi_out or ()):
+            parser.error(f"--midi-out channel must be between 1 and {channel_count}")
         if args.midi_in is not None:
             try:
                 names = _get_port_names("get_input_names")
@@ -1987,10 +2087,10 @@ def main(argv: list[str] | None = None) -> int:
                 setting.label = label
         routes = tuple(
             MidiRoute(item.label, item.channel - 1, UnassignedMidiSink())
-            for item in config.outputs
+            for item in config.outputs[:channel_count]
         )
         session = FourChannelSession(
-            tuple(args.length), args.bpm, (routes[0], routes[1], routes[2], routes[3])
+            tuple(args.length), args.bpm, routes
         )
         runtime = FourChannelGuiRuntime(
             session,
@@ -1999,7 +2099,8 @@ def main(argv: list[str] | None = None) -> int:
             performance_profile_path=default_profile_path(),
         )
         runtime.connect_configured_midi()
-        if args.midi_in is not None or args.midi_out:
+        if args.midi_in is not None or args.midi_out or config.last_channel_count != channel_count:
+            config.last_channel_count = channel_count
             runtime.save_midi_config()
         session = None
         run_gui(runtime, fps=args.fps)

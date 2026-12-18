@@ -72,6 +72,31 @@ def test_default_config_and_xdg_location(tmp_path, monkeypatch):
     assert [(item.device, item.channel, item.label) for item in config.outputs] == [(None, 1, "")] * 4
 
 
+def test_channel_mode_startup_override_and_remembered_mode(tmp_path, monkeypatch, midi):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    modes = []
+
+    def run(runtime, *, fps):
+        modes.append(len(runtime.get_snapshot().channels))
+        runtime.close()
+
+    monkeypatch.setattr("py_seq.pygame_gui.run_gui", run)
+    assert main(["--channels", "2", "--length", "1", "2"]) == 0
+    assert load_config(config_path()).last_channel_count == 2
+    assert main([]) == 0
+    assert main(["--channels", "4"]) == 0
+    assert modes == [2, 2, 4]
+    assert load_config(config_path()).last_channel_count == 4
+
+
+def test_runtime_channel_switch_remembers_mode(tmp_path, midi):
+    path = tmp_path / "midi.json"
+    runtime = runtime_for(MidiConfig(), path)
+    runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.CHANNEL_MODE, value=2), 0)
+    runtime.close()
+    assert load_config(path).last_channel_count == 2
+
+
 def test_invalid_config_and_individual_valid_fields(tmp_path, caplog):
     path = tmp_path / "midi.json"
     path.write_text("{", encoding="utf-8")
