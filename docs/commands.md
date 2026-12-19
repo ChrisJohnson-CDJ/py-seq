@@ -49,7 +49,8 @@ See [recording](recording.md) for mode, start, stop, and coalescing behavior.
 See [loop operations](loop_operations.md) for restrictions and examples.
 Undo is available during playback, but not during an active recording on the
 target channel. It has one level per channel and no redo. No-op or failed edits
-leave the checkpoint intact; saving preserves it and loading a session clears it.
+leave the checkpoint intact; saving does not clear it, but undo checkpoints
+are not saved and loading a profile or session clears them.
 Phase, mute, transport, and other performance settings are not undone.
 
 ## Phase, tempo, and reset
@@ -84,6 +85,7 @@ See [timing](timing.md) for the effect on playback, recording, and phase lock.
 | `skip` | Exclude the selected channel from keyboard channel navigation |
 | `skip none` | Include all channels in navigation again |
 | `scale vertical fixed\|auto` | Select vertical note-display scaling |
+| `display beats\|seconds` | Select displayed loop-length units |
 | `channels 2\|4` | Start a new session with two or four channels, after a save prompt |
 | `profile save [NAME]` | Save performance configuration |
 | `profile load NAME` | Load configuration while preserving compatible musical state |

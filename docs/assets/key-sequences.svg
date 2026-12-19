@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 235" role="img" aria-labelledby="title description">
+  <title id="title">Two physical-key sequences</title>
+  <desc id="description">Press E, F, 4, D in order to set cyclic stop after four gesture ends. Press Y, A, 2, S in order to move phase forward two beats immediately. Press the keys sequentially, not together.</desc>
+  <rect width="760" height="235" fill="#fff"/>
+  <g font-family="sans-serif" fill="#172333">
+    <text x="20" y="27" font-size="19" font-weight="bold">Press each key in order, not together</text>
+    <g fill="#e2edf6" stroke="#165a91" stroke-width="2">
+      <rect x="22" y="48" width="56" height="48" rx="6"/><rect x="90" y="48" width="56" height="48" rx="6"/><rect x="158" y="48" width="56" height="48" rx="6"/><rect x="226" y="48" width="56" height="48" rx="6"/>
+      <rect x="22" y="144" width="56" height="48" rx="6"/><rect x="90" y="144" width="56" height="48" rx="6"/><rect x="158" y="144" width="56" height="48" rx="6"/><rect x="226" y="144" width="56" height="48" rx="6"/>
+    </g>
+    <g font-size="20" font-weight="bold" text-anchor="middle">
+      <text x="50" y="79">E</text><text x="118" y="79">F</text><text x="186" y="79">4</text><text x="254" y="79">D</text>
+      <text x="50" y="175">Y</text><text x="118" y="175">A</text><text x="186" y="175">2</text><text x="254" y="175">S</text>
+    </g>
+    <g font-size="13" text-anchor="middle">
+      <text x="50" y="116">stop</text><text x="118" y="116">cycle</text><text x="186" y="116">4</text><text x="254" y="116">gestures</text>
+      <text x="50" y="212">forward</text><text x="118" y="212">now</text><text x="186" y="212">2</text><text x="254" y="212">beats</text>
+    </g>
+    <g font-size="16"><text x="316" y="70">Stop after four gesture ends,</text><text x="316" y="92">then at the next gesture start.</text><text x="316" y="166">Move the selected loop's phase</text><text x="316" y="188">forward two beats immediately.</text></g>
+  </g>
+</svg>

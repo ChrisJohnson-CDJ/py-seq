@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 315" role="img" aria-labelledby="title description">
+  <title id="title">Compare note erase, gesture erase, and punch</title>
+  <desc id="description">A ten-beat tape has C4, D4 and E4 consecutively at beats one through four as gesture A, and G4 at beats six through seven as gesture B. A trigger at beat two and a half removes D4 in note erase or all of gesture A in gesture erase. A punch held from two and a half to three and a half removes just that span, leaving the first half of D4 and the last half of E4. Every result remains ten beats long.</desc>
+  <rect width="900" height="315" fill="#fff"/>
+  <g font-family="sans-serif" fill="#172333">
+    <text x="20" y="27" font-size="19" font-weight="bold">Three erase modes on the same tape</text>
+    <text x="20" y="49" font-size="14">A and B label gestures. Each result starts from the original tape.</text>
+    <g stroke="#c5ced8"><path d="M245 75 V252 M365 75 V252 M485 75 V252 M605 75 V252 M725 75 V252 M845 75 V252"/></g>
+    <g font-size="14" text-anchor="middle">
+      <text x="245" y="71">0</text><text x="365" y="71">2</text><text x="485" y="71">4</text><text x="605" y="71">6</text><text x="725" y="71">8</text><text x="845" y="71">10</text>
+    </g>
+    <g font-size="15" font-weight="bold">
+      <text x="20" y="105">Original</text>
+      <text x="20" y="150">Erase note at 2.5</text>
+      <text x="20" y="195">Erase gesture at 2.5</text>
+      <text x="20" y="240">Punch 2.5 to 3.5</text>
+    </g>
+    <g fill="#f3f5f7" stroke="#526372" stroke-width="2">
+      <rect x="245" y="84" width="600" height="28"/><rect x="245" y="129" width="600" height="28"/>
+      <rect x="245" y="174" width="600" height="28"/><rect x="245" y="219" width="600" height="28"/>
+    </g>
+    <g fill="#e2edf6" stroke="#165a91" stroke-width="2">
+      <rect x="305" y="84" width="60" height="28"/><rect x="365" y="84" width="60" height="28"/><rect x="425" y="84" width="60" height="28"/>
+      <rect x="305" y="129" width="60" height="28"/><rect x="425" y="129" width="60" height="28"/>
+      <rect x="305" y="219" width="60" height="28"/><rect x="365" y="219" width="30" height="28"/><rect x="455" y="219" width="30" height="28"/>
+    </g>
+    <g fill="#f1e7f5" stroke="#6c3e80" stroke-width="2">
+      <rect x="605" y="84" width="60" height="28"/><rect x="605" y="129" width="60" height="28"/>
+      <rect x="605" y="174" width="60" height="28"/><rect x="605" y="219" width="60" height="28"/>
+    </g>
+    <g font-size="13" text-anchor="middle">
+      <text x="335" y="103">C4 A</text><text x="395" y="103">D4 A</text><text x="455" y="103">E4 A</text><text x="635" y="103">G4 B</text>
+      <text x="335" y="148">C4</text><text x="455" y="148">E4</text><text x="635" y="148">G4</text>
+      <text x="635" y="193">G4</text>
+      <text x="335" y="238">C4</text><text x="380" y="238">D</text><text x="470" y="238">E</text><text x="635" y="238">G4</text>
+    </g>
+    <path d="M395 117 V162 M395 162 V207 M395 207 V253 M455 207 V253" stroke="#8d2727" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="245" y="276" font-size="14">Dashed lines mark the input trigger or held punch gate. Input acts as silent control.</text>
+    <text x="245" y="297" font-size="14">All four tapes remain 10 beats long; blank space is rest.</text>
+  </g>
+</svg>

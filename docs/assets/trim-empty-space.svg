@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 300" role="img" aria-labelledby="title description">
+  <title id="title">Trim unoccupied space at loop boundaries</title>
+  <desc id="description">A ten-beat tape has C4 from beat two to two and a half and E4 from six to seven. Trim start removes two leading beats, leaving eight beats with notes rebased to zero and four. Trim end removes three trailing beats, leaving seven. Trim both leaves five beats, with notes at zero and four. Internal rest is preserved.</desc>
+  <rect width="840" height="300" fill="#fff"/>
+  <g font-family="sans-serif" fill="#172333">
+    <text x="20" y="27" font-size="19" font-weight="bold">Remove unoccupied space at the edges</text>
+    <text x="20" y="49" font-size="14">Each row starts from the same original tape.</text>
+    <g stroke="#c5ced8"><path d="M225 75 V250 M335 75 V250 M445 75 V250 M555 75 V250 M665 75 V250 M775 75 V250"/></g>
+    <g font-size="14" text-anchor="middle">
+      <text x="225" y="71">0</text><text x="335" y="71">2</text><text x="445" y="71">4</text><text x="555" y="71">6</text><text x="665" y="71">8</text><text x="775" y="71">10</text>
+    </g>
+    <g font-size="15" font-weight="bold">
+      <text x="20" y="105">Original: 10 beats</text>
+      <text x="20" y="150">trim start: 8 beats</text>
+      <text x="20" y="195">trim end: 7 beats</text>
+      <text x="20" y="240">trim both: 5 beats</text>
+    </g>
+    <g fill="#f3f5f7" stroke="#526372" stroke-width="2">
+      <rect x="225" y="84" width="550" height="28"/><rect x="225" y="129" width="440" height="28"/>
+      <rect x="225" y="174" width="385" height="28"/><rect x="225" y="219" width="275" height="28"/>
+    </g>
+    <g fill="#e2edf6" stroke="#165a91" stroke-width="2">
+      <rect x="335" y="84" width="27.5" height="28"/><rect x="555" y="84" width="55" height="28"/>
+      <rect x="225" y="129" width="27.5" height="28"/><rect x="445" y="129" width="55" height="28"/>
+      <rect x="335" y="174" width="27.5" height="28"/><rect x="555" y="174" width="55" height="28"/>
+      <rect x="225" y="219" width="27.5" height="28"/><rect x="445" y="219" width="55" height="28"/>
+    </g>
+    <g font-size="13" text-anchor="middle">
+      <text x="349" y="103">C</text><text x="582" y="103">E4</text>
+      <text x="239" y="148">C</text><text x="472" y="148">E4</text>
+      <text x="349" y="193">C</text><text x="582" y="193">E4</text>
+      <text x="239" y="238">C</text><text x="472" y="238">E4</text>
+    </g>
+    <text x="225" y="278" font-size="14">Start trims rebase note positions; internal rest and note durations remain.</text>
+  </g>
+</svg>

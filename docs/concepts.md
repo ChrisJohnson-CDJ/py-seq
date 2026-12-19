@@ -1,8 +1,7 @@
 # Musical and temporal concepts
 
-Py-SEQ treats a performance as four independent circular tapes sharing a
-transport. You can record a phrase, listen to it repeat, and develop it without
-requiring the other loops to have the same length.
+Py-SEQ uses two or four circular tapes on a shared transport. Give them
+different lengths to let phrases repeat against one another.
 
 ```mermaid
 flowchart LR
@@ -18,18 +17,19 @@ flowchart LR
 
 ## Tape, loops, and material
 
-- A **channel** has a tape, a playhead, and a MIDI output route. A **loop** is
-  the repeated traversal of that tape. The four loops can have different lengths.
-- A **note** is one monophonic interval with a pitch, velocity, onset, and
-  duration. An interval can cross the tape seam. A channel cannot store
-  overlapping notes, though different channels can sound together.
+![A four-beat circular tape with C4 at beats 0–1 and E4 at beats 2–3](assets/circular-tape.svg)
+
+- A **channel** has a tape, playhead, and MIDI output route. A **loop** is one
+  traversal of the tape.
+- A **note** has a pitch, velocity, onset, and duration. It can cross the tape
+  seam. Notes cannot overlap on one channel, but channels can sound together.
 - A **rest** is a span of tape not occupied by a note. An undefined loop has
   length zero; a defined empty loop has a length but contains only rest.
 - An input **gesture** begins with the first held note and ends when the last
   held note is released. Changes between held notes can produce successive
   notes in the same gesture.
-- A **gesture ID** records which gesture produced material. A *contiguous
-  gesture* is adjacent material with the same ID. The same ID can also occur
+- A **gesture ID** identifies the gesture that produced material. A *contiguous
+  gesture* is adjacent material with the same ID; the same ID can also occur
   in disconnected material.
 
 The input voice uses the most recently pressed distinct held pitch. For the

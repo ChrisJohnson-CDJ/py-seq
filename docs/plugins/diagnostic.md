@@ -1,7 +1,7 @@
 # Diagnostic plugin
 
 The diagnostic plugin is a proof of concept for the
-[plugin API](../plugins.md), not a musical transformation. It observes input,
+[plugin API](../plugin_api.md), not a musical transformation. It observes input,
 counts scheduled recurrences and articulations, and can override input and
 effective output velocities. Counters and operation results are runtime-only.
 

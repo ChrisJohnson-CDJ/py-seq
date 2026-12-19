@@ -1,9 +1,8 @@
 # Recording
 
-Recording is a performance window, not a single note. Choose whether incoming
-material layers into the loop, replaces material, changes pitch, or removes
-material. The selected mode and the recording window are separate: being armed
-does not necessarily mean that capture has started.
+Choose a recording mode to layer notes, replace material, change pitches, or
+carve out silence. Arming starts a recording window immediately or waits for
+the configured trigger.
 
 Each completed recording window is one per-channel undoable edit, including
 overdub, overwrite, pitch replacement, and erasure. `undo` restores the material
@@ -89,29 +88,24 @@ next reference wrap after Enter; `stop beat` similarly waits for a beat.
   origin, then waits `N` full beats. Partial beats before alignment are excluded.
 - `stop beat` stops at the next eligible beat boundary. Numeric counts are not
   accepted with this command.
-- `stop after` takes a duration (for example `stop after 4+3/16` or
-  `stop after 1/8`). It is converted to exact 960-PPQN ticks and measured from
-  the actual recording start tick, without beat alignment. Its timer starts
-  only when recording begins, including with a synchronized start.
+- `stop after` measures a duration from the actual recording start, without
+  beat alignment. For example, `stop after 1/8` records for half a beat.
+  Durations use exact 960-PPQN ticks.
 - While stopped exactly on a not-yet-processed beat boundary, that boundary is
   eligible when transport starts. Beat counts pause with transport.
 
 ### Gesture triggers
 
-Gesture starts count incoming `VOICE_START` events. A gesture already in
-progress when recording is armed does not count as a start.
-
-Gesture stops count `VOICE_END` events after recording begins, including the
-end of a gesture that was already in progress. Start and stop counters are
-independent: the gesture that starts recording may also provide the first
-counted end. `VOICE_CHANGE` events do not affect either counter.
+Gesture starts count new incoming gestures; one already in progress when
+armed does not count. Gesture stops count ends after recording begins,
+including the end of a gesture already in progress. The gesture that starts
+recording can also provide the first counted end. Pitch changes within a
+held gesture do not affect either count.
 
 - `stop gesture 2`: a normal gesture stop disarms recording on its second end.
-- `stop gesture 2 cycle` (or `cyc`, `cy`): the second end completes the
-  recorded gesture, recording continues through the following silence, and the
-  next incoming gesture start commits the tape at its onset. That start is not
-  recorded; in modes with live audition it still passes through live MIDI
-  articulation.
+- `stop gesture 2 cycle` (or `cyc`, `cy`): after the second end, keep the
+  following silence and stop at the next gesture start. That start is not
+  recorded, though it still sounds in modes with live audition.
 - Changing the gesture stop or its count during recording starts a fresh count;
   the end of a gesture already in progress counts. Changing unrelated settings,
   or only the cycle option, preserves the current count.
@@ -139,8 +133,10 @@ stop gesture 1:                                  COMMIT
 stop gesture 1 cycle:                            reached -- silence -- COMMIT
 ```
 
-With the cycle option, recording continues through the silence after the
-counted end; the closing gesture start commits at its onset and is not recorded.
+The two examples below are independent: the first uses beat and duration
+triggers; the second compares gesture stops after recording has begun.
+
+![Beat-aligned start and duration stop, compared with normal and cyclic gesture stops](assets/recording-triggers.svg)
 
 ### MIDI transport triggers
 
@@ -178,13 +174,14 @@ Their timing, velocity, and gesture identity stay unchanged. It does not create
 notes or define an empty loop, but live input still sounds over silence.
 
 A held live note replaces every note it intersects. If several live pitches
-occur within a recorded note's half-open boundaries, the last one wins. If
-live input ends inside a replaced note, its sound continues to the recorded
-end. A voice change at or after that end does not change the note.
+occur within a recorded note, the last one wins. The note's start is included
+in its boundaries; its end is not. If live input ends inside a replaced note,
+its sound continues to the recorded end.
 
-Backslash cycles through pitch replace, punch (free-form erase), erase note,
-erase gesture, and overdub. Shift-backslash switches directly to overdub.
-Configured recording start and stop settings also apply to pitch replace.
+Outside command entry, press **H** to select pitch replace. Press **J**, then
+**J** for punch, **Z** for note erase, or **D** for gesture erase. Press **U**
+to select overdub. Configured recording start and stop settings also apply to
+pitch replace. See [keyboard controls](keyboard.md).
 
 Overwrite and pitch replace are mutually exclusive: enabling either switches
 off the other. Pressing its key again while armed returns to overdub without
@@ -192,18 +189,10 @@ disarming. The selected mode remains selected when recording is disarmed; its
 key re-arms recording in that mode. The channel's mode label is shown only
 while recording is armed.
 
-These modes differ in what happens to existing notes inside the incoming
-gesture's time window:
+This example uses the same four-beat recording window and live note in each
+mode. In overwrite, the quiet portions of the recording window are erased too.
 
-```text
-time →       0          1          2          3
-Existing:    |--- C4 ---|          |--- E4 ---|
-Live G4:          |----------------------|
-
-Overdub:       Replace overlapping portions only while live G4 is held.
-Overwrite:     Replace tape material across the recording window, including silence.
-Pitch replace: Keep note timing; change intersected notes to the live pitch.
-```
+![Overdub, overwrite and pitch replace compared on the same beat grid](assets/recording-modes.svg)
 
 ## Subtractive recording
 
@@ -219,6 +208,11 @@ In note or gesture erase mode, each nonzero-velocity `note_on` deletes the note
 or contiguous same-gesture material under the playhead. Pitch and velocity do
 not select the target; a trigger in a rest does nothing. Repeated note-ons
 trigger independently, while note-offs and zero-velocity note-ons do not erase.
+
+The same trigger can remove a note or its whole gesture; punch removes only the
+held span. All three preserve loop length.
+
+![Note erase, gesture erase, and punch applied to the same ten-beat tape](assets/erase-modes.svg)
 
 ### Punch
 
@@ -242,8 +236,9 @@ Dashed lines mark the input gate; colors and `G` labels distinguish gesture IDs.
 
 ## Gesture coalescing
 
-Coalescing is off by default. It applies to all channels and stays set when
-you change channels. When enabled, it affects gesture IDs during overdub:
+Coalescing can join overdubbed material to an existing gesture, so later
+gesture erasure can remove it together. It is off by default, applies to all
+channels, and stays set when you change channels. During overdub:
 
 - An incoming gesture can adopt the ID of an overlapped interval if part of
   that interval survives.

@@ -49,7 +49,7 @@
           <div class="command"><code>--bpm 120</code><span>startup tempo</span></div>
           <div class="command"><code>--length 16 16 8 32</code><span>one length per lane</span></div>
           <div class="command"><code>--midi-in 0</code><span>input port index</span></div>
-          <div class="command"><code>--midi-out 1 0 0 CASIO</code><span>lane, in-ch, out-ch, device</span></div>
+          <div class="command"><code>--midi-out 1 0 0 CASIO</code><span>channel, port index, MIDI channel, label</span></div>
         </section>
         <section>
           <h2>Essential keys</h2>
@@ -74,6 +74,7 @@
             <tr><td><kbd>Shift</kbd>+digits</td><td>Fast fractional duration denominators</td></tr>
             <tr><td><kbd>Backspace</kbd></td><td>Edit pending composition; otherwise toggle overwrite</td></tr>
             <tr><td><kbd>Del</kbd></td><td>Clear selected channel's tape</td></tr>
+            <tr><td><kbd>F1–F8</kbd></td><td>Invoke bound plugin actions</td></tr>
             <tr><td><code>skip</code></td><td>Text command; no dedicated keyboard mapping</td></tr>
             <tr><td><code>display beats|seconds</code></td><td>Text command; no dedicated keyboard mapping</td></tr>
           </table>
@@ -97,7 +98,7 @@
           <table>
             <tr><td>Overdub</td><td>Layer; incoming held notes replace overlapping tape portions</td></tr>
             <tr><td>Overwrite</td><td><kbd>Backspace</kbd>: erase silence and material throughout the window</td></tr>
-            <tr><td>Pitch replace</td><td><kbd>\</kbd> cycles modes: preserve timing and gesture; change intersected pitches</td></tr>
+            <tr><td>Pitch replace</td><td><kbd>H</kbd>: preserve timing and gesture; change intersected pitches</td></tr>
             <tr><td>Erase note</td><td><code>record erase note</code>: erase note under playhead</td></tr>
             <tr><td>Erase gesture</td><td><code>record erase gesture</code>: erase contiguous gesture</td></tr>
             <tr><td>Punch</td><td><code>record punch</code>: held note defines erase interval</td></tr>
@@ -148,7 +149,7 @@
         </section>
       </div>
     </div>
-    <footer>Four channels share transport; lanes keep independent lengths and phases · Playback does not use GUI redraws as its clock</footer>
+    <footer>Two or four channels share transport; lanes keep independent lengths and phases · Playback does not use GUI redraws as its clock</footer>
   </div>
 
   <div class="page">
@@ -162,7 +163,7 @@
           <div class="command"><code>extend =8</code><span>grow to 8 beats</span></div>
           <div class="command"><code>trim 2 [start|end]</code><span>remove 2 beats</span></div>
           <div class="command"><code>trim =4</code><span>retain 4 beats</span></div>
-          <div class="command"><code>trim 2n</code><span>remove / retain 2 notes</span></div>
+          <div class="command"><code>trim 2n / trim =2n</code><span>remove / retain 2 notes</span></div>
           <div class="command"><code>trim 1g start</code><span>remove first gesture</span></div>
           <div class="command"><code>copy 1</code><span>copy lane 1 into selected lane</span></div>
           <div class="hint"><code>retain</code> keeps the adjacent rest; <code>discard</code> removes it. Trimming preserves surviving spacing.</div>
@@ -171,13 +172,13 @@
           <h2>Pitch &amp; MIDI</h2>
           <div class="command"><code>+3</code> / <code>-3</code><span>relative transposition</span></div>
           <div class="command"><code>+0</code> / <code>-0</code><span>reset pitch to zero</span></div>
-          <div class="command"><code>midi in 0 DEVICE</code><span>input channel + device</span></div>
-          <div class="command"><code>midi out 1 0 CASIO</code><span>lane, channel, device</span></div>
+          <div class="command"><code>midi in 1 DEVICE</code><span>MIDI channel + input device</span></div>
+          <div class="command"><code>midi out 1 CASIO</code><span>MIDI channel + output device for selected lane</span></div>
           <div class="command"><code>midi label TEXT</code><span>up to 8 characters</span></div>
           <div class="command"><code>midi label clear</code><span>clear lane label</span></div>
           <div class="command"><code>tune C0 ... C4</code><span>audition tuned pitch</span></div>
           <div class="command"><code>scale vertical fixed|auto</code><span>display scaling</span></div>
-          <div class="hint">Numeric transposition is cumulative. MIDI hotkey selection uses pitch class only; C = zero.</div>
+          <div class="hint">Numeric transposition is cumulative. Press N, then play a note to select a positive pitch-class offset; C = zero.</div>
         </section>
         <section>
           <h2>Transport &amp; mute</h2>

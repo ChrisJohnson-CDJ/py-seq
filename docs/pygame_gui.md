@@ -1,9 +1,7 @@
 # Pygame interface
 
-The Pygame interface shows two or four MIDI loop lanes on a shared transport. The
-session and host worker own timing and recording state; the GUI submits
-commands and renders snapshots. The display is not the playback clock, and
-GUI redraws do not control transport or recording.
+The interface shows two or four loop lanes on a shared transport. The display
+does not drive the playback clock.
 
 Start with `--channels 2` or `--channels 4`; without the option, the last-used
 mode is restored (four channels on first use). Two-channel mode has only two
@@ -17,6 +15,24 @@ replacing the current session. Stop transport and recording before switching
 or loading. `profile load NAME` applies configuration while preserving
 compatible musical state. Save commands also work without switching; see
 [profile and session persistence](session_persistence.md).
+
+## Reading the display
+
+This capture shows a four-channel session; values and controls vary by session.
+
+![Four-channel interface showing transport, loop lanes, playheads and footer](assets/phase-01-before.png)
+
+Read from top to bottom:
+
+1. The header shows transport, tempo, and MIDI status.
+2. Each lane shows its channel, route, loop length, phase, and position. The
+   outlined lane is selected. Note blocks show pitch and duration; the vertical
+   white line is the playhead. Red lines mark source loop boundaries.
+3. The footer shows beat position, recording and trigger status, and feedback or
+   command entry.
+
+See [recording and display](#recording-and-display) for other markers, including
+the gold phase-origin line.
 
 ## Keys
 
@@ -44,9 +60,7 @@ compatible musical state. Save commands also work without switching; see
 
 ## Compositional keyboard
 
-Compose commands from the physical keys in the table above. Operation keys
-establish context; quantities are entered before their musical unit. Beat,
-gesture, note, rest, and transport keys act as contextual units or modifiers.
+Outside command entry, combine operation keys with quantities and musical units.
 For example:
 
 ```text
@@ -58,20 +72,18 @@ J J           Select punch mode
 Q 120 Enter   Set tempo to 120 BPM
 ```
 
-Shift+numeric keys terminate fractional durations: Shift+8 is 1/8, Shift+9
-is 1/16, and `1 - 3 Shift+9` is one beat plus 3/16. Musical units and
-fraction denominators commit complete commands immediately. Enter commits
-tempo commands; it never supplies a missing unit. An incomplete or invalid
-composition is rejected without applying an operation.
+Shift+numeric keys finish fractional durations: Shift+8 is 1/8, Shift+9 is
+1/16, and `1 - 3 Shift+9` is one beat plus 3/16. Complete commands usually
+execute when their unit is pressed; tempo commands require Enter. Enter does
+not supply a missing unit. See [keyboard controls](keyboard.md) for all
+sequences and denominator keys.
 
 Escape cancels a pending composition. Tab and Page Up/Down cancel it before
 changing channels. Space, reset, and Delete cancel it before performing their
 usual direct action. Enter commits only a complete pending command; an
 incomplete or invalid command is rejected without changing recording state.
-When no command is pending, Enter arms recording using the selected mode and
-configured start condition, cancels a waiting start, or stops an active
-recording. The feedback distinguishes armed, started, cancelled, and stopped
-states. The Enter keycap concept is **Commit / Record** (`ENT`).
+When no command is pending, Enter arms recording, cancels a waiting start, or
+applies the configured stop condition. Feedback shows the result.
 
 Mute is tracked per channel. Muting immediately sends a note-off for any
 sounding note on that channel; playback and recording continue silently.
@@ -88,7 +100,8 @@ their channel bar, alongside `MUTED` when applicable.
 ## Commands
 
 Press **Esc**, type a command, and press **Enter**. Enter `q` or `quit` to shut
-down from the keyboard; `q` alone outside command entry does nothing.
+down from the keyboard. Outside command entry, **Q** starts a global keyboard
+composition; it is not a quit shortcut.
 After Enter, command entry stays open with an empty prompt for the next command.
 Esc clears a nonempty prompt; press Esc on an empty prompt to leave command entry.
 
@@ -227,6 +240,5 @@ stored phase offset is nonzero, gold lines mark the offset origin in each loop;
 these remain visible over the playhead. See [timing](timing.md) for phase,
 beat-origin, and reset behavior.
 
-For MIDI device selection and command-line options, run
-`python -m py_seq.pygame_gui --help` or see the launch example in
-[`readme.md`](../readme.md).
+For MIDI device selection and launch instructions, see the
+[quickstart](quickstart.md) or run `python -m py_seq.pygame_gui --help`.

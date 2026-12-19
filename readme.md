@@ -1,21 +1,19 @@
 # py-seq
 
-A four-channel MIDI looper for capturing phrases, reshaping them, and letting
-independent loops move against one another. Each channel has a monophonic
-circular tape; all four share a transport while keeping their own loop lengths
-and phases.
+A two- or four-channel MIDI looper for capturing phrases, reshaping them, and
+letting independent loops move against one another. Each channel has a
+monophonic circular tape; the channels share a transport while keeping their
+own loop lengths and phases.
 
-Overdub, overwrite, and pitch replacement develop recorded material; note or
-gesture erasure and time-relative punching make silence performable. Copying,
-trimming, transposition, phase navigation, and resets provide further ways to
-vary a phrase. The Pygame interface displays the loops without driving their
-playback clock.
+Layer or replace notes, carve out silence, and change pitch or phase as the
+loops play. Independent loop lengths let phrases drift apart and meet again.
 
 <img width="1025" height="630" alt="Four Py-SEQ loop channels" src="./docs/assets/screenshot.jpg" />
 
 ## Documentation
 
-Start with the [quickstart](docs/quickstart.md), then explore:
+Start at the [documentation index](docs/index.md) or go directly to the
+[quickstart](docs/quickstart.md), then explore:
 
 - [Concepts](docs/concepts.md) — tapes, gestures, playheads, and origins.
 - [Recording](docs/recording.md) — lifecycle, synchronization, modes, and erasure.
@@ -23,33 +21,20 @@ Start with the [quickstart](docs/quickstart.md), then explore:
 - [Timing](docs/timing.md) — notation, phase, tempo, and resets.
 - [Musical workflows](docs/musical_workflows.md) — ways to combine operations.
 - [Pygame interface](docs/pygame_gui.md) and [command reference](docs/commands.md).
+- [Keyboard controls](docs/keyboard.md) — physical keys and composition.
 - [MIDI](docs/midi.md) — routing, configuration, transport, and clock.
 - [Profiles and sessions](docs/session_persistence.md) — save and restore performances.
 - [Cheatsheet](docs/py-seq-cheatsheet.html)
 
 For developers: [playback](docs/playback.md), the
-[recording pipeline](docs/recording_pipeline_api.md), and the
-[plugin architecture](docs/plugins.md), plus the
-[session persistence API](docs/session_persistence.md).
+[recording pipeline](docs/recording_pipeline_api.md),
+[plugin API](docs/plugin_api.md), and
+[persistence API](docs/persistence_api.md).
 
 ## Development
 
-Tests use fake clocks and MIDI ports, so no MIDI hardware is needed. Some
-worker and GUI integration tests use bounded real-time waits or polling. In
-the project virtual environment, install the GUI and development extras:
-
-```bash
-python -m pip install -e ".[gui,dev]"
-python -m pyright --pythonpath .venv/bin/python
-python -m pytest -q
-```
-
-On Windows, use `.venv\Scripts\python.exe` in the Pyright command. Pyright
-uses Node.js; install it locally or allow the Python wrapper to provision it.
-
-The session owns transport and note handling; the GUI is a presentation and
-control adapter. The playback and recording developer guides linked above
-describe the corresponding module boundaries.
+See [Testing](#testing) for local checks and [Code boundaries](#code-boundaries)
+for the main modules.
 
 ### Documentation assets
 
@@ -61,14 +46,10 @@ python -m pip install -e ".[docs]"
 python -m tools.generate_doc_assets
 ```
 
-The script uses fixed-tick sessions and in-memory MIDI sinks; it needs no MIDI
-hardware or desktop. The shared scenarios are also exercised by tests without
-generating assets. Concept diagrams remain Mermaid in the guides. SVG metadata
-and IDs are stabilized, but exact output across platforms is not guaranteed:
-Pygame's system font lookup and rendering libraries can differ. The screenshot
-generator uses the current private GUI draw and snapshot helpers, so changes
-to those helpers may require updating it. The proof-of-concept tape plot does
-not yet render notes crossing the circular seam.
+The script regenerates the punch diagram and three phase screenshots from
+fixed-tick sessions. It needs no MIDI hardware or desktop. The other SVG
+diagrams are maintained separately. Rendering can vary by platform; the
+generated tape plot does not yet show notes crossing the circular seam.
 
 ## Testing
 
@@ -91,7 +72,7 @@ allow its Python wrapper to provision it.
 
 ## Code boundaries
 
-- `py_seq/four_channel_session.py` — four-channel loops, recording, and transport state
+- `py_seq/four_channel_session.py` — two- or four-channel loops, recording, and transport state
 - `py_seq/gui_runtime.py` and `py_seq/pygame_gui.py` — host worker, UI, and controls
 - `playback_scheduler/`, `playback_coordinator/`, `articulator/`, `midi_output/` — playback path
 - `pre_processor/`, `recorder/`, `interval_resolver/`, `tape/` — recording path

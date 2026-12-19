@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 490" role="img" aria-labelledby="title description">
+  <title id="title">Trim by note count and rest policy</title>
+  <desc id="description">First, a ten-beat tape has one-beat notes at beats one, three and six. Trim 1n removes the last note; trim equals 2n keeps the first two. Retain leaves six beats and discard leaves four. Second, a different ten-beat tape has C4 at one and a two-note gesture with D4 at five and E4 at six. Trim 1n retains C4 and D4 in six beats; trim 1g retains only C4 in five beats. Blank tape is rest.</desc>
+  <rect width="840" height="490" fill="#fff"/>
+  <g font-family="sans-serif" fill="#172333">
+    <text x="20" y="27" font-size="19" font-weight="bold">Remove one note or keep two</text>
+    <text x="20" y="49" font-size="14">Each row starts from the same original; end-edge trims are shown.</text>
+    <g stroke="#c5ced8"><path d="M225 75 V225 M335 75 V225 M445 75 V225 M555 75 V225 M665 75 V225 M775 75 V225"/></g>
+    <g font-size="14" text-anchor="middle">
+      <text x="225" y="71">0</text><text x="335" y="71">2</text><text x="445" y="71">4</text><text x="555" y="71">6</text><text x="665" y="71">8</text><text x="775" y="71">10</text>
+    </g>
+    <g font-size="14" font-weight="bold">
+      <text x="20" y="105">Original: 10 beats</text>
+      <text x="20" y="155">trim 1n / trim =2n</text>
+      <text x="20" y="173" font-weight="normal">retain: 6 beats</text>
+      <text x="20" y="205">trim 1n / trim =2n</text>
+      <text x="20" y="223" font-weight="normal">discard: 4 beats</text>
+    </g>
+    <g fill="#f3f5f7" stroke="#526372" stroke-width="2">
+      <rect x="225" y="84" width="550" height="28"/>
+      <rect x="225" y="134" width="330" height="28"/>
+      <rect x="225" y="184" width="220" height="28"/>
+    </g>
+    <g fill="#e2edf6" stroke="#165a91" stroke-width="2">
+      <rect x="280" y="84" width="55" height="28"/><rect x="390" y="84" width="55" height="28"/><rect x="555" y="84" width="55" height="28"/>
+      <rect x="280" y="134" width="55" height="28"/><rect x="390" y="134" width="55" height="28"/>
+      <rect x="280" y="184" width="55" height="28"/><rect x="390" y="184" width="55" height="28"/>
+    </g>
+    <g font-size="14" text-anchor="middle">
+      <text x="307" y="103">C4</text><text x="417" y="103">D4</text><text x="582" y="103">E4</text>
+      <text x="307" y="153">C4</text><text x="417" y="153">D4</text>
+      <text x="307" y="203">C4</text><text x="417" y="203">D4</text>
+    </g>
+    <text x="225" y="252" font-size="14">Retain keeps the adjacent rest; discard removes it.</text>
+    <text x="20" y="291" font-size="16" font-weight="bold">A different tape: the last gesture contains two notes</text>
+    <g stroke="#c5ced8"><path d="M225 319 V458 M335 319 V458 M445 319 V458 M555 319 V458 M665 319 V458 M775 319 V458"/></g>
+    <g font-size="14" text-anchor="middle">
+      <text x="225" y="315">0</text><text x="335" y="315">2</text><text x="445" y="315">4</text><text x="555" y="315">6</text><text x="665" y="315">8</text><text x="775" y="315">10</text>
+    </g>
+    <g font-size="14" font-weight="bold">
+      <text x="20" y="348">Original: 10 beats</text>
+      <text x="20" y="393">trim 1n: 6 beats</text>
+      <text x="20" y="438">trim 1g: 5 beats</text>
+    </g>
+    <g fill="#f3f5f7" stroke="#526372" stroke-width="2">
+      <rect x="225" y="327" width="550" height="28"/><rect x="225" y="372" width="330" height="28"/><rect x="225" y="417" width="275" height="28"/>
+    </g>
+    <g fill="#e2edf6" stroke="#165a91" stroke-width="2">
+      <rect x="280" y="327" width="55" height="28"/><rect x="280" y="372" width="55" height="28"/><rect x="280" y="417" width="55" height="28"/>
+    </g>
+    <g fill="#f1e7f5" stroke="#6c3e80" stroke-width="2">
+      <rect x="500" y="327" width="55" height="28"/><rect x="555" y="327" width="55" height="28"/><rect x="500" y="372" width="55" height="28"/>
+    </g>
+    <g font-size="13" text-anchor="middle">
+      <text x="307" y="346">C4 A</text><text x="527" y="346">D4 B</text><text x="582" y="346">E4 B</text>
+      <text x="307" y="391">C4 A</text><text x="527" y="391">D4 B</text><text x="307" y="436">C4 A</text>
+    </g>
+    <text x="225" y="480" font-size="14">A and B label gestures; both trims use the default retain policy.</text>
+  </g>
+</svg>

@@ -1,9 +1,9 @@
 # Timing, phase, and resets
 
-The shared transport advances the four playheads in musical ticks. Loop
-lengths determine repetition, while phase offsets let a performer choose
-where each loop returns on reset. The global beat grid is independent of
-individual loop origins; see [concepts](concepts.md#playheads-and-origins).
+Loop lengths determine repetition; phase offsets choose where loops return on
+reset. This lets you rephrase or realign loops without changing their notes.
+The shared beat grid is independent of individual loop origins; see
+[concepts](concepts.md#playheads-and-origins).
 
 ```mermaid
 flowchart TD
@@ -69,10 +69,14 @@ notes continue, and the next reset uses the new origin. Add `immediate` to
 move the playhead by the phase change and release sounding playback notes.
 This works while running or stopped, including when muted.
 
+Here, `position 1` sets the next reset target without interrupting playback.
+
+![A deferred phase change followed by a normal reset on an unlocked loop](assets/phase-reset.svg)
+
 Navigation is rejected for undefined loop lengths, unavailable material, or
-active or pending recording involving the channel. Normal resets and copying
-preserve the offset; `reset hard` clears unlocked offsets. The
-[persistence API](session_persistence.md) also saves and restores offsets.
+active or pending recording involving the channel. A normal reset preserves the
+offset; copying transfers the source offset, and `reset hard` clears unlocked
+offsets. [Session saves](session_persistence.md) include offsets.
 
 These actual interface captures show the same populated session before a phase
 change, after setting channel A's phase to one beat without moving playback,
@@ -119,12 +123,10 @@ recording align to it, regardless of earlier loop or recording offsets.
 
 Beat reset intervals use the same notation as `length`, for example
 `reset beat 1/8` or `reset beat 1+1/16` (1.25 beats). `reset beat` and
-`reset beat 1` both mean every beat. Reset also accepts other power-of-two
-denominators when the result is exactly representable at 960 PPQN.
-Reset events fall on positive multiples of the interval from the current beat
-origin. Changing the interval selects the next future multiple and does not
-reset immediately. A manual reset establishes a new beat origin and restarts
-this schedule from that origin.
+`reset beat 1` both mean every beat. The usual duration denominator rule
+applies. Resets fall on positive interval multiples from the beat origin.
+Changing the interval selects the next future multiple; a manual reset sets a
+new origin and restarts the schedule.
 
 An automatic beat reset repeats after its configured interval from each reset.
 A loop reset follows the next actual reference-loop wrap after each reset.

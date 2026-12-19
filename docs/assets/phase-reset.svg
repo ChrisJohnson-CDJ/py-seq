@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 290" role="img" aria-labelledby="title description">
+  <title id="title">Deferred phase change and normal reset</title>
+  <desc id="description">On an unlocked four-beat loop, the source origin stays at zero. Initially the reset target is zero and the playhead is at three. Position one moves the stored reset target to one without moving the playhead. A normal reset moves the playhead to the target at one; the tape and source origin do not move.</desc>
+  <rect width="860" height="290" fill="#fff"/>
+  <g font-family="sans-serif" fill="#172333">
+    <text x="20" y="27" font-size="19" font-weight="bold">A deferred phase change, then reset</text>
+    <text x="20" y="49" font-size="14">Unlocked channel; all positions are measured on the same four-beat tape.</text>
+    <g stroke="#c5ced8"><path d="M245 76 V241 M365 76 V241 M485 76 V241 M605 76 V241 M725 76 V241"/></g>
+    <g font-size="14" text-anchor="middle">
+      <text x="245" y="72">0</text><text x="365" y="72">1</text><text x="485" y="72">2</text><text x="605" y="72">3</text><text x="725" y="72">4 / seam</text>
+    </g>
+    <g font-size="15" font-weight="bold">
+      <text x="20" y="115">Before</text><text x="20" y="171">position 1</text><text x="20" y="227">reset</text>
+    </g>
+    <g fill="#f3f5f7" stroke="#526372" stroke-width="2">
+      <rect x="245" y="96" width="480" height="24"/><rect x="245" y="152" width="480" height="24"/><rect x="245" y="208" width="480" height="24"/>
+    </g>
+    <g fill="#e2edf6" stroke="#165a91">
+      <rect x="245" y="96" width="120" height="24"/><rect x="365" y="96" width="120" height="24"/><rect x="485" y="96" width="120" height="24"/>
+      <rect x="245" y="152" width="120" height="24"/><rect x="365" y="152" width="120" height="24"/><rect x="485" y="152" width="120" height="24"/>
+      <rect x="245" y="208" width="120" height="24"/><rect x="365" y="208" width="120" height="24"/><rect x="485" y="208" width="120" height="24"/>
+    </g>
+    <g font-size="13" text-anchor="middle">
+      <text x="305" y="113">C4</text><text x="425" y="113">E4</text><text x="545" y="113">G4</text>
+      <text x="305" y="169">C4</text><text x="425" y="169">E4</text><text x="545" y="169">G4</text>
+      <text x="305" y="225">C4</text><text x="425" y="225">E4</text><text x="545" y="225">G4</text>
+    </g>
+    <g stroke="#8d2727" stroke-width="3"><path d="M245 90 V126 M245 146 V182 M245 202 V238"/></g>
+    <g fill="#ad6700"><path d="M245 85 l-6 -9 h12 z M365 141 l-6 -9 h12 z M365 197 l-6 -9 h12 z"/></g>
+    <g fill="#172333"><path d="M605 124 l-6 9 h12 z M605 180 l-6 9 h12 z M365 236 l-6 9 h12 z"/></g>
+    <text x="20" y="270" font-size="14">Red line: source origin</text><text x="260" y="270" font-size="14">Orange upper triangle: reset target</text><text x="570" y="270" font-size="14">Dark lower triangle: playhead</text>
+  </g>
+</svg>

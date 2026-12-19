@@ -56,7 +56,7 @@ to send All Notes Off and clear that state after successful recovery.
 ## Session and host runtime
 
 [`py_seq/four_channel_session.py`](../py_seq/four_channel_session.py) owns
-four tapes, MIDI routes, recording coordination, loop phases, and transport
+two or four tapes, MIDI routes, recording coordination, loop phases, and transport
 controls. It also handles live MIDI input, program changes, manual and
 automatic phase resets, and orderly shutdown.
 

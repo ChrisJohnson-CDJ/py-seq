@@ -1,19 +1,16 @@
 # Loop operations
 
-Shape a phrase by changing its extent, copying it to another channel, or
-shifting its pitch. These are distinct from [recording](recording.md): resizing
-changes tape length, while [phase navigation](timing.md#phase) changes a reset
-target without moving the recorded material.
+Add space, shorten a phrase, copy it, or shift its pitch. Unlike resizing,
+[phase navigation](timing.md#phase) changes the reset target without moving notes.
 
 ## Loop length
 
-`length` sets an empty channel's initial loop length, using
-[beat and loop-length notation](timing.md#beat-and-loop-length-notation) (for example
-`length 4`, `length 1/64`, or `length 3+3/16`, which is 3.75 beats).
-It requires stopped transport, an empty selected channel, and no active or
-pending recording on that channel. It keeps that channel's phase origin and does
-not reset musical position or change other channels. Resizing a loop that
-contains notes is not supported.
+`length` sets an empty channel's loop length, for example `length 4` or
+`length 1/64`. Stop transport first; the selected channel cannot be armed or
+have a pending or active recording. The command preserves its phase origin
+and leaves other channels and musical position unchanged. To resize a loop
+containing notes, use `trim` or `extend` instead. See
+[duration notation](timing.md#beat-and-loop-length-notation).
 
 ## Extend and trim loop
 
@@ -32,6 +29,10 @@ resulting length:
 
 An absolute target is rejected if it would require the opposite operation.
 
+Here, trimming removes a beat of rest; extending gives the phrase room to breathe.
+
+![A four-beat tape trimmed to three beats or extended to six](assets/trim-extend.svg)
+
 ### Trim by note or gesture count
 
 The `n` and `g` suffixes count notes and gestures:
@@ -45,6 +46,11 @@ These counts select a time boundary; they do not selectively delete events.
 the boundary and the nearest surviving material. Start-edge trims mirror this
 behavior. An absolute count greater than the available material is rejected.
 
+The first example compares rest policies; the second contrasts removing a
+single note with removing a two-note gesture.
+
+![Note-count rest policies and a comparison with trimming a two-note gesture](assets/trim-count.svg)
+
 ### Trim empty space
 
 `trim start`, `trim end`, and `trim both` instead remove all unoccupied space
@@ -52,6 +58,10 @@ before the first stored note onset, after the last note end, or at both sequence
 boundaries. They preserve note durations, internal rests, and gesture IDs.
 `trim both` computes both boundaries from the same original tape. The resulting
 length is not quantized.
+
+Trimming the start moves the remaining notes to a new tape origin:
+
+![The same tape after trim start, trim end, and trim both](assets/trim-empty-space.svg)
 
 An empty tape or a boundary with no unoccupied space is unchanged. A trim is
 rejected if it would make the loop shorter than one of its notes.
@@ -74,13 +84,15 @@ that reaches zero length empties the loop.
 
 ## Copy loop
 
-`copy {1-4}` run on a focused channel overwrites that channel's loop with the
-source channel's length and notes. The destination adopts the source's phase
-origin and transpose offset, and new gesture IDs are assigned to the copied
-notes. It works while transport is running or stopped. Copying is rejected when
-the source or destination channel is armed or has a pending or active recording,
-and when the source equals the destination. Copying from an empty channel clears
-the destination. The copy is not undoable.
+Select channel B and enter `copy 1` to copy channel A into B.
+**This replaces B's tape, phase and transpose settings.** Undo restores the
+previous tape, but not the previous phase or transpose settings.
+
+`copy {1-4}` copies the source's length, notes, phase origin and transpose to
+the selected destination; copied notes receive new gesture IDs. It works while
+transport is running or stopped, but neither channel can be armed or involved
+in pending or active recording. Source and destination must differ. Copying an
+empty channel clears the destination.
 
 If transport is running and the source is in the middle of a note, the
 destination stays silent until the next note start in the copied timeline.
@@ -95,7 +107,7 @@ Each channel has a signed semitone offset, starting at zero. Notes sent after
 a change use the new offset. Notes already sounding keep their pitch until their
 note-off. Transposed pitches outside MIDI 0–127 are suppressed, not clamped.
 
-#### Numeric commands
+### Numeric commands
 
 - `+N` / `-N` changes the offset relative to its current value. Any integer is accepted.
 - `+0` or `-0` resets the offset to zero.
@@ -109,33 +121,28 @@ Examples on a channel at `+0`:
 -0      → +0
 ```
 
-#### MIDI-assisted selection
+### MIDI-assisted selection
 
-1. Press the **`+`** or **`-`** hotkey (keyboard or keypad) for the selected channel. The channel shows `TRANSPOSE +?` or `TRANSPOSE -?`.
+1. Outside command entry, press **N**. The selected channel shows `TRANSPOSE +?`.
 2. Play a MIDI note. Only its pitch class (`note % 12`) is used; octave and velocity are ignored.
-3. The offset becomes that interval, with the chosen direction, replacing the previous offset. The selection is then complete.
+3. The offset becomes that positive interval, replacing the previous offset.
 
-Playing C always sets the offset to zero, in either direction. Selection notes
-are consumed: they do not reach playback, recording, or gesture processing.
-Their NoteOff is consumed too, and other MIDI messages continue normally.
+Playing C sets the offset to zero. The selection note and its release are
+consumed rather than played or recorded; other MIDI messages continue normally.
 
-| Hotkey, then note | Resulting offset |
+| Press N, then play | Resulting offset |
 | --- | --- |
-| `+`, then E | +4 |
-| `+`, then G | +7 |
-| `-`, then D | -2 |
-| `-`, then B | -11 |
-| `+` or `-`, then C | 0 |
+| E | +4 |
+| G | +7 |
+| C | 0 |
 
 While selection is pending:
 
 - **Esc** cancels without opening the command prompt.
 - Changing channels cancels.
-- Pressing `+` or `-` again changes the pending direction.
 - Playback and recording continue normally.
 
-Hotkeys are the only way to arm selection. Typing `+` or `-` alone at the command
-prompt is rejected. Use `+N` or `-N` for numeric changes.
-
-MIDI-assisted selection covers only -11 to +11 semitones. Numeric commands are
-not limited to that range.
+Typing `+` or `-` alone at the command prompt is rejected. Despite the
+resulting prompt mentioning `+` and `-` keys, the current performance keyboard
+maps **N** to positive MIDI-assisted selection. For negative offsets, enter a
+numeric command such as `-2`. Numeric commands are not limited to 11 semitones.

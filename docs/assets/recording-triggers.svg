@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 400" role="img" aria-labelledby="title description">
+  <title id="title">Beat and gesture recording triggers</title>
+  <desc id="description">In the beat example, recording is armed between beats two and three. Start beat two aligns at beat three, waits two full beats, and starts at five. Stop after one eighth stops half a beat later at five and a half. In the separate gesture example, stop gesture one commits at the first gesture end; stop gesture one cycle continues through the following rest and commits at the next gesture start, which is not recorded.</desc>
+  <rect width="900" height="400" fill="#fff"/>
+  <g font-family="sans-serif" fill="#172333">
+    <text x="20" y="27" font-size="19" font-weight="bold">Two ways to time a recording</text>
+    <text x="20" y="54" font-size="16" font-weight="bold">Beat: start beat 2, stop after 1/8</text>
+    <g stroke="#c5ced8"><path d="M180 83 V159 M300 83 V159 M420 83 V159 M540 83 V159 M600 83 V159 M660 83 V159"/></g>
+    <g font-size="13" text-anchor="middle">
+      <text x="180" y="78">2</text><text x="300" y="78">3</text><text x="420" y="78">4</text><text x="540" y="78">5</text><text x="600" y="78">5.5</text><text x="660" y="78">6 beats</text>
+    </g>
+    <text x="20" y="116" font-size="14">Recording</text>
+    <rect x="230" y="95" width="310" height="30" fill="#f3f5f7" stroke="#526372" stroke-width="2"/>
+    <rect x="540" y="95" width="60" height="30" fill="#e2edf6" stroke="#165a91" stroke-width="2"/>
+    <g font-size="13" text-anchor="middle">
+      <text x="385" y="115">waiting</text><text x="570" y="115">active</text>
+      <text x="230" y="146">arm</text><text x="300" y="146">align</text><text x="540" y="146">start</text><text x="600" y="146">stop</text>
+    </g>
+    <text x="20" y="184" font-size="14">After alignment, wait two full beats. The stop duration starts at the actual recording start.</text>
+    <text x="20" y="221" font-size="16" font-weight="bold">Gesture: normal stop versus cycle stop (already recording)</text>
+    <g font-size="14">
+      <text x="20" y="263">Input</text><text x="20" y="309">stop gesture 1</text><text x="20" y="354">stop gesture 1 cycle</text>
+    </g>
+    <path d="M260 257 H790 M260 303 H790 M260 348 H790" stroke="#526372" stroke-width="2"/>
+    <rect x="330" y="240" width="150" height="25" fill="#e2edf6" stroke="#165a91" stroke-width="2"/>
+    <rect x="660" y="240" width="100" height="25" fill="#e2edf6" stroke="#165a91" stroke-width="2"/>
+    <g font-size="13" text-anchor="middle">
+      <text x="405" y="257">gesture 1</text><text x="710" y="257">next gesture</text>
+      <text x="330" y="284">start</text><text x="480" y="284">end</text><text x="660" y="284">next start</text>
+    </g>
+    <g stroke="#8d2727" stroke-width="2" stroke-dasharray="5 4"><path d="M480 267 V316 M660 267 V362"/></g>
+    <circle cx="480" cy="303" r="5" fill="#8d2727"/><circle cx="660" cy="348" r="5" fill="#8d2727"/>
+    <text x="497" y="296" font-size="13">commit</text><text x="677" y="341" font-size="13">commit</text>
+    <text x="260" y="386" font-size="14">Cycle includes the following silence; the closing gesture start is not recorded.</text>
+  </g>
+</svg>

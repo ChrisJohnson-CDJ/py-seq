@@ -1,15 +1,14 @@
 # MIDI routing and timing
 
-MIDI connects input gestures and control events to the selected channel, and
-routes each channel's output to a device and MIDI channel. The internal
-transport owns playback timing; incoming MIDI Clock is measured for display,
-not used as a clock source.
+Play the selected loop from a MIDI input and route each loop to an output
+device and MIDI channel. Py-SEQ's internal transport controls playback timing;
+incoming MIDI Clock is measured for display, not used as a clock source.
 
 ```mermaid
 flowchart LR
     Input["MIDI input"] --> Notes["Notes on configured MIDI channel"]
     Notes --> Selected["Selected channel and recording"]
-    Selected --> Tapes["Four channel tapes"]
+    Selected --> Tapes["Two or four channel tapes"]
     Selected -->|"Live audition in non-subtractive modes"| Outputs["Per-channel MIDI outputs"]
     Tapes --> Outputs
     Input --> Realtime["Channel-independent MIDI realtime"]

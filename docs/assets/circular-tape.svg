@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 280" role="img" aria-labelledby="title description">
+  <title id="title">A four-beat circular tape</title>
+  <desc id="description">Clockwise from the seam at beat zero: C4 lasts one beat, one beat is silent, E4 lasts one beat, then one beat is silent. The tape returns to zero at beat four.</desc>
+  <rect width="720" height="280" fill="#fff"/>
+  <g font-family="sans-serif" fill="#172333">
+    <text x="20" y="28" font-size="19" font-weight="bold">One loop, repeated</text>
+    <circle cx="170" cy="145" r="95" fill="none" stroke="#d4dce4" stroke-width="24"/>
+    <path d="M170 50 A95 95 0 0 1 265 145" fill="none" stroke="#165a91" stroke-width="24"/>
+    <path d="M170 240 A95 95 0 0 1 75 145" fill="none" stroke="#6c3e80" stroke-width="24"/>
+    <path d="M162 51 L178 51" stroke="#172333" stroke-width="3"/>
+    <text x="170" y="22" text-anchor="middle" font-size="14">0 / 4: seam</text>
+    <text x="288" y="150" font-size="14">1</text>
+    <text x="170" y="274" text-anchor="middle" font-size="14">2</text>
+    <text x="43" y="150" font-size="14">3</text>
+    <text x="170" y="141" text-anchor="middle" font-size="16">playhead</text>
+    <text x="170" y="162" text-anchor="middle" font-size="16">moves ↻</text>
+    <rect x="355" y="64" width="24" height="16" fill="#165a91"/>
+    <text x="390" y="77" font-size="16">C4: beat 0 to 1</text>
+    <rect x="355" y="103" width="24" height="16" fill="#6c3e80"/>
+    <text x="390" y="116" font-size="16">E4: beat 2 to 3</text>
+    <rect x="355" y="142" width="24" height="16" fill="#d4dce4"/>
+    <text x="390" y="155" font-size="16">Rests: beats 1–2 and 3–4</text>
+    <text x="355" y="206" font-size="15">After beat 4, playback wraps to 0.</text>
+    <text x="355" y="231" font-size="15">Another channel can have a different length.</text>
+  </g>
+</svg>

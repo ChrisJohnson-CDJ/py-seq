@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 870 320" role="img" aria-labelledby="title description">
+  <title id="title">Polymeter and small loop-length drift</title>
+  <desc id="description">Initially aligned four-beat and three-beat loops next wrap together at beat twelve, after three and four repetitions respectively. In a separate example, trimming one of two aligned four-beat loops by one sixty-fourth of a whole note produces a three and fifteen-sixteenths beat loop. At its first three wraps it leads the unchanged loop by one, two and three sixteenths of a beat, respectively. Both examples assume no resets or further edits.</desc>
+  <rect width="870" height="320" fill="#fff"/>
+  <g font-family="sans-serif" fill="#172333">
+    <text x="20" y="27" font-size="19" font-weight="bold">Different lengths, shared transport</text>
+    <text x="20" y="51" font-size="14">Aligned at beat 0; no resets or edits.</text>
+    <g stroke="#c5ced8"><path d="M180 78 V173 M300 78 V173 M340 78 V173 M420 78 V173 M500 78 V173 M540 78 V173 M660 78 V173"/></g>
+    <g font-size="14" text-anchor="middle">
+      <text x="180" y="74">0</text><text x="300" y="74">3</text><text x="340" y="74">4</text><text x="420" y="74">6</text><text x="500" y="74">8</text><text x="540" y="74">9</text><text x="660" y="74">12</text>
+    </g>
+    <g font-size="15" font-weight="bold"><text x="20" y="108">4-beat loop</text><text x="20" y="155">3-beat loop</text></g>
+    <g fill="#e2edf6" stroke="#165a91" stroke-width="2">
+      <rect x="180" y="87" width="160" height="29"/><rect x="340" y="87" width="160" height="29"/><rect x="500" y="87" width="160" height="29"/>
+    </g>
+    <g fill="#f1e7f5" stroke="#6c3e80" stroke-width="2">
+      <rect x="180" y="134" width="120" height="29"/><rect x="300" y="134" width="120" height="29"/><rect x="420" y="134" width="120" height="29"/><rect x="540" y="134" width="120" height="29"/>
+    </g>
+    <g font-size="14" text-anchor="middle">
+      <text x="260" y="107">1</text><text x="420" y="107">2</text><text x="580" y="107">3</text>
+      <text x="240" y="154">1</text><text x="360" y="154">2</text><text x="480" y="154">3</text><text x="600" y="154">4</text>
+    </g>
+    <path d="M660 80 V170" stroke="#8d2727" stroke-width="3"/>
+    <text x="680" y="129" font-size="14">Meet again</text><text x="680" y="148" font-size="14">at beat 12</text>
+    <text x="20" y="203" font-size="17" font-weight="bold">A smaller drift: trim one aligned 4-beat loop by 1/64</text>
+    <text x="20" y="224" font-size="14">1/64 of a whole note = 1/16 beat. Edited length: 3.9375 beats.</text>
+    <g font-size="14">
+      <text x="20" y="252" font-weight="bold">Wrap number</text><text x="245" y="252">1</text><text x="410" y="252">2</text><text x="575" y="252">3</text>
+      <text x="20" y="274">Unchanged / edited</text><text x="245" y="274">4 / 3.9375</text><text x="410" y="274">8 / 7.875</text><text x="575" y="274">12 / 11.8125</text>
+      <text x="20" y="296">Edited loop leads by</text><text x="245" y="296">1/16 beat</text><text x="410" y="296">2/16 beat</text><text x="575" y="296">3/16 beat</text>
+    </g>
+  </g>
+</svg>

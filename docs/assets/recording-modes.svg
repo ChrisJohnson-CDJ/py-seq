@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 330" role="img" aria-labelledby="title description">
+  <title id="title">Same input in three recording modes</title>
+  <desc id="description">A four-beat recording window starts with C4 from zero to one and E4 from two to three. Live G4 is held from one-half to two and one-half. Overdub leaves C4 from zero to one-half, G4 until two and one-half, and E4 until three. Overwrite leaves only G4. Pitch replace preserves the two original note timings but changes both pitches to G4.</desc>
+  <rect width="780" height="330" fill="#fff"/>
+  <g font-family="sans-serif" font-size="15" fill="#172333">
+    <text x="20" y="25" font-size="19" font-weight="bold">Recording window: 0 to 4 beats</text>
+    <g stroke="#c5ced8" stroke-width="1">
+      <path d="M190 48 V300 M310 48 V300 M430 48 V300 M550 48 V300 M670 48 V300"/>
+    </g>
+    <g text-anchor="middle" font-size="14">
+      <text x="190" y="45">0</text><text x="310" y="45">1</text><text x="430" y="45">2</text><text x="550" y="45">3</text><text x="670" y="45">4</text>
+    </g>
+    <g font-weight="bold"><text x="20" y="85">Existing</text><text x="20" y="130">Live input</text><text x="20" y="190">Overdub</text><text x="20" y="235">Overwrite</text><text x="20" y="280">Pitch replace</text></g>
+    <g fill="#e2edf6" stroke="#165a91" stroke-width="2">
+      <rect x="190" y="65" width="120" height="28"/><rect x="430" y="65" width="120" height="28"/>
+      <rect x="190" y="170" width="60" height="28"/><rect x="490" y="170" width="60" height="28"/>
+    </g>
+    <g fill="#ecf4e5" stroke="#3d6c29" stroke-width="2">
+      <rect x="250" y="110" width="240" height="28"/>
+      <rect x="250" y="170" width="240" height="28"/>
+      <rect x="250" y="215" width="240" height="28"/>
+      <rect x="190" y="260" width="120" height="28"/><rect x="430" y="260" width="120" height="28"/>
+    </g>
+    <g text-anchor="middle" font-size="14">
+      <text x="250" y="84">C4</text><text x="490" y="84">E4</text>
+      <text x="370" y="129">G4 held</text>
+      <text x="220" y="189">C4</text><text x="370" y="189">G4</text><text x="520" y="189">E4</text>
+      <text x="370" y="234">G4</text>
+      <text x="250" y="279">G4</text><text x="490" y="279">G4</text>
+    </g>
+    <text x="190" y="320" font-size="14">Blank space is rest. All rows use the same beat scale.</text>
+  </g>
+</svg>

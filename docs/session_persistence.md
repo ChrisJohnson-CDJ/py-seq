@@ -23,9 +23,16 @@ session associations are independent.
 Existing files require overwrite confirmation. If you decline, the application
 suggests the next numbered name; you can edit it. Escape cancels the prompt.
 
-Stop transport and recording before loading. A profile load applies
-configuration while preserving compatible musical state. A session load
-replaces musical state; when loading a profile, it creates empty loops instead.
+Stop transport and recording before loading. The **command**, not the file
+suffix, determines how the file is applied:
+
+| Load command | Profile file | Session file |
+| --- | --- | --- |
+| `profile load` | Apply configuration; preserve compatible musical state | Apply configuration; preserve compatible musical state |
+| `session load` | Apply configuration and create empty loops | Replace configuration and musical state |
+
+If a profile load changes the channel count or saved loop lengths, only
+compatible musical state is preserved.
 The application validates and stages a load before replacing the active
 configuration and plugin.
 
@@ -52,25 +59,18 @@ transition. The application manages MIDI device configuration separately.
 Loading restores the output modes while transport is stopped. Transport `on`
 sends a MIDI Start message; `off` and `auto` send Stop. If a MIDI output fails,
 the load remains applied and a warning reports that external devices may not
-have received the message.
+have received the message. Device selection is managed separately from the
+logical routes and output modes in a profile or session.
+
+### Plugin changes
+
 Plugin add and remove commands change only the active configuration. Save
 explicitly to persist those changes.
 
 ## Python API
 
-`save_profile`, `save_session_save`, `load_profile`, and `load_session_save`
-in `py_seq.session_persistence` use the unified format. They accept explicit
-`pathlib.Path` paths, and load helpers require a matching channel count.
-The GUI prepares a matching session when necessary and restores the MIDI
-output modes; the session-level load helpers do not own MIDI realtime output.
-
-Saves are atomic and accept an `overwrite` keyword. Pass `overwrite=False` to
-require exclusive creation. The lower-level helpers default to overwriting, so
-interactive callers must obtain confirmation themselves.
-
-The older `save_session` and `load_session` helpers use a separate legacy
-format; they do not implement unified profile/session semantics. Older files
-are not automatically migrated or restored by the GUI.
+See the [persistence API](persistence_api.md) for programmatic use and legacy
+format details.
 
 ## Notes
 

@@ -1,7 +1,7 @@
 # Musical workflows
 
-These are examples of how to combine existing operations, not additional
-features or automatic arrangements. Use any MIDI input and output.
+Combine these operations to develop a performance. They are suggestions, not
+automatic arrangements.
 
 ```mermaid
 flowchart LR
@@ -30,11 +30,9 @@ or transpose the channel for a non-destructive pitch shift. See
 
 ## Sculpt rhythm with silence
 
-On an existing loop, arm note erase and trigger at a note to remove it; gesture
-erase removes the contiguous gesture under the playhead. Punch instead holds a
-gate over the time to remove, making rests that can cut through notes and
-gestures. These operations preserve the loop length. Work in a rest with an
-erase trigger and nothing is removed.
+On an existing loop, use note erase to remove a note, gesture erase to remove
+a contiguous gesture, or punch to carve out a span of time. These operations
+preserve the loop length; a note or gesture erase trigger in a rest does nothing.
 
 For example, punch the middle of a sustained note to create two attacks
 separated by silence. The surviving suffix sounds at punch-out. See
@@ -55,11 +53,17 @@ choose `immediate` when the playhead should move now. See
 
 ## Polymeter and coordinated change
 
-Give two channels different loop lengths and let them repeat against the shared
-transport. Their boundaries diverge and later meet according to those lengths.
-Set phase offsets, lock a channel to keep its playhead through a reset, and reset
-the others to their stored phase origins. A hard reset clears only unlocked
-offsets. See [resets](timing.md#resets).
+Different loop lengths let phrases fall out of alignment and meet again.
+For example, aligned three- and four-beat loops meet at beat 12.
+For a gradual shift, trim one of two aligned four-beat loops by `1/64`:
+its wraps move 1/16 beat earlier per cycle. Both examples assume no resets
+or further edits.
+
+![Four- and three-beat loops realign at beat 12; a separate example shows gradual drift](assets/polymeter-drift.svg)
+
+Use phase lock to keep one channel's playhead through a reset while the others
+return to their stored origins. A hard reset clears only unlocked offsets.
+See [resets](timing.md#resets).
 
 Between recording passes, use a timed tempo transition to change the pace of
 the arrangement without changing recorded note offsets or loop lengths.
