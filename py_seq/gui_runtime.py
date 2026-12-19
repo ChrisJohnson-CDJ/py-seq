@@ -1936,6 +1936,7 @@ class FourChannelGuiRuntime:
         )
         with self._input_overflow_lock:
             input_overflow_count = self._midi_input_overflow_count
+        plugin_ui = self.plugin_host.ui_state(self._profile_name)
         return GuiSnapshot(
             revision=self._revision,
             transport=transport,
@@ -1996,7 +1997,7 @@ class FourChannelGuiRuntime:
                 )
                 for descriptor, state, fault in self.plugin_host.statuses()
             ),
-            plugin_ui=self.plugin_host.ui_state(self._profile_name),
+            plugin_ui=plugin_ui,
         )
 
     def _channel_snapshot(self, index: int) -> GuiChannelSnapshot:

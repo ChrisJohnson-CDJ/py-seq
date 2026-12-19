@@ -18,6 +18,7 @@ from py_seq.plugin_api import (
     PluginDefinition,
     PluginDescriptor,
     PluginError,
+    PluginFeedbackItem,
     PluginHost,
     PluginOperationResult,
     PluginOperationStatus,
@@ -380,6 +381,58 @@ def test_ui_snapshot_exposes_only_configured_plugin_controls():
     assert [control.key for control in state.controls] == ["F1", "F2"]
     assert state.controls[0].enabled and state.controls[0].active
     assert state.controls[1].enabled
+
+
+def test_diagnostic_feedback_is_structured_and_disabled_plugins_are_not_polled():
+    from plugins.diagnostic import DIAGNOSTIC_DEFINITION
+
+    registry = PluginRegistry()
+    registry.register(DIAGNOSTIC_DEFINITION)
+    host = PluginHost(registry)
+    host.configure((PluginConfiguration("diagnostic", True),))
+    state = host.ui_state()
+    assert [entry.plugin_id for entry in state.feedback] == ["diagnostic"]
+    items = state.feedback[0].items
+    assert items[0] == PluginFeedbackItem("Input velocity", "100", "OFF", 100 / 127)
+    assert items[2] == PluginFeedbackItem("Input events", "0")
+    host.disable("diagnostic")
+    assert host.ui_state().feedback == ()
+
+
+def test_invalid_feedback_faults_producer():
+    class InvalidFeedback(ProbePlugin):
+        def feedback(self):
+            return ["not immutable"]
+
+    host = enabled_host(InvalidFeedback)
+    assert host.ui_state().feedback == ()
+    assert host.statuses()[0][1] is PluginState.FAULTED
+    fault = host.statuses()[0][2]
+    assert fault is not None and "feedback must return" in fault
+
+
+def test_control_fault_removes_feedback_from_same_snapshot():
+    class FaultingControl(ProbePlugin):
+        def feedback(self):
+            return (PluginFeedbackItem("State", "Ready"),)
+
+        def control_state(self, action_id):
+            raise RuntimeError("control failed")
+
+    host = PluginHost(build_registry(FaultingControl))
+    host.apply_configuration(
+        (PluginConfiguration("probe", True),),
+        (PluginBinding("F1", "probe", "change"),),
+    )
+    state = host.ui_state()
+    assert state.feedback == ()
+    assert state.controls[0].faulted
+
+
+@pytest.mark.parametrize("progress", [-0.1, 1.1, float("nan"), True])
+def test_feedback_rejects_invalid_progress(progress):
+    with pytest.raises(ValueError):
+        PluginFeedbackItem("Level", "bad", progress=progress)
 
 
 def test_ui_controls_distinguish_faults_from_disabled_plugins():

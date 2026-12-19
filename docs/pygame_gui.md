@@ -7,8 +7,8 @@ GUI redraws do not control transport or recording.
 
 Start with `--channels 2` or `--channels 4`; without the option, the last-used
 mode is restored (four channels on first use). Two-channel mode has only two
-session channels and reserves the remaining display space for future plugin
-feedback. It does not play or hide additional channels.
+session channels and uses the remaining display space for plugin feedback.
+It does not play or hide additional channels.
 
 Use `channels 2` or `channels 4` in command entry to start an empty session,
 or `session load NAME` to load a saved session and switch to its channel count.
@@ -172,6 +172,19 @@ windows truncate the line. Rounding is display-only; the internal tick position
 stays exact. The second line shows
 status messages or the active command prompt. During keyboard composition,
 the keycaps and prompt share this line with the current status message.
+The composer displays the entered sequence and a context prompt such as
+`Awaiting trigger condition`; it does not display suggested continuation keys.
+
+The interface supports displays of at least 800 × 600 pixels. Smaller windows
+use a deterministic clipped fallback and may not show all status details.
+Regions are recalculated when the window size or displayed controls change.
+In two-channel sessions the plugin panel presents available structured
+feedback; the function-key controls remain below it.
+
+To export synthetic full-view and channel/plugin component specimens without
+MIDI hardware, install the GUI extra and run
+`python -m tools.render_ui_specimens OUTPUT_DIRECTORY`. The exporter defaults
+to SDL's headless video and audio drivers and uses Pygame's bundled font.
 
 Each channel's label line shows its letter identifier, name, transposition
 offset (a signed value such as `+0`, `+7`, or `-12`), MIDI channel,

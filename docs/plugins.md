@@ -191,7 +191,13 @@ profile label and status in the header, and configured function-key controls
 below the channels. Buttons distinguish available, active, disabled and
 faulted states; long labels may be shortened to fit. The control row is hidden
 when no keys are bound, and buttons appear disabled during command entry.
-Plugins provide no custom drawing or dedicated panel.
+In a two-channel session the host also displays structured feedback in the
+plugin panel. An enabled plugin may implement `feedback()` to return a tuple of
+immutable `PluginFeedbackItem` values (label, value, optional state, and
+optional progress between 0 and 1). The callback runs on the runtime worker,
+not during rendering; disabled and faulted plugins are not polled. Feedback
+callback failures or invalid return values fault the producing plugin under the
+normal plugin failure policy. Plugins provide no custom drawing or surfaces.
 In two-channel mode, the interface reserves an area for future plugin feedback;
 the current control/status model does not expose a general feedback toolkit.
 

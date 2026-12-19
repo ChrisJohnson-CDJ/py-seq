@@ -17,6 +17,7 @@ from py_seq.plugin_api import (
     PluginDefinition,
     PluginDescriptor,
     PluginError,
+    PluginFeedbackItem,
     PluginOperationResult,
     PluginOperationStatus,
 )
@@ -140,6 +141,24 @@ class DiagnosticPlugin(PluginBase):
         if action_id == "test_mutation":
             return "ACTION", None
         return None, None
+
+    def feedback(self) -> tuple[PluginFeedbackItem, ...]:
+        input_velocity = self.config["input_velocity"]
+        output_velocity = self.config["output_velocity"]
+        if type(input_velocity) is not int or type(output_velocity) is not int:
+            raise PluginError("diagnostic velocities must be integers")
+        return (
+            PluginFeedbackItem(
+                "Input velocity", str(input_velocity),
+                "ON" if self.config["input_override"] else "OFF", input_velocity / 127,
+            ),
+            PluginFeedbackItem(
+                "Output velocity", str(output_velocity),
+                "ON" if self.config["output_override"] else "OFF", output_velocity / 127,
+            ),
+            PluginFeedbackItem("Input events", str(self.input_events)),
+            PluginFeedbackItem("Notes created", str(self.notes_created)),
+        )
 
     def on_musical_change(
         self,

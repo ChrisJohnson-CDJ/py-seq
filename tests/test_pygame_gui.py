@@ -78,6 +78,13 @@ from py_seq.recording_commands import (
 from tape import VoiceInterval
 
 
+def test_composition_feedback_keeps_suggested_context_string():
+    composer = KeyboardComposer(parse_keyboard_command)
+    result = composer.press("E", shifted=False, selected_channel_id="channel-1")
+    assert result.feedback is not None
+    assert result.feedback.message == "Awaiting trigger condition"
+
+
 def test_gui_parser_accepts_midi_routes_and_beat_lengths():
     args = build_parser().parse_args(
         [
@@ -1638,6 +1645,7 @@ def test_session_switch_offers_save_and_waits_for_success(monkeypatch, save_succ
 def test_compact_layout_keeps_buttons_and_feedback_inside_screen(size, monkeypatch):
     pygame = pytest.importorskip("pygame")
     from py_seq import pygame_gui as gui
+    from py_seq.ui import renderer
 
     pygame.font.init()
     font = pygame.font.SysFont("dejavusansmono", 12, bold=True)
@@ -1674,7 +1682,7 @@ def test_compact_layout_keeps_buttons_and_feedback_inside_screen(size, monkeypat
     )
     rectangles = []
     texts = []
-    draw_text = gui._draw_text
+    draw_text = renderer._draw_text
 
     def capture_text(surface, text, text_font, color, position):
         texts.append((text, text_font, position))
@@ -1688,8 +1696,8 @@ def test_compact_layout_keeps_buttons_and_feedback_inside_screen(size, monkeypat
         Rect=pygame.Rect,
         draw=SimpleNamespace(rect=capture_rect, line=pygame.draw.line),
     )
-    monkeypatch.setattr(gui, "_draw_text", capture_text)
-    monkeypatch.setattr(gui, "_draw_note_lane", lambda *args: None)
+    monkeypatch.setattr(renderer, "_draw_text", capture_text)
+    monkeypatch.setattr(renderer, "_draw_note_lane", lambda *args: None)
     gui._draw_ui(
         fake_pygame, screen, fonts, snapshot, 0, False, False, "", "Ready", set(),
         composition_feedback=feedback,
@@ -1801,6 +1809,8 @@ def test_changed_occurrences_are_recorded_from_host_cycle_indices():
 
 
 def test_uninitialized_pygame_lane_draws_grid_without_loop_arithmetic():
+    real_pygame = pytest.importorskip("pygame")
+
     class Draw:
         def __init__(self):
             self.lines = []
@@ -1809,13 +1819,15 @@ def test_uninitialized_pygame_lane_draws_grid_without_loop_arithmetic():
             self.lines.append(args)
 
     class FakePygame:
+        Rect = real_pygame.Rect
+
         def __init__(self):
             self.draw = Draw()
 
     class Surface:
         def __init__(self):
             self.clips = []
-            self.clip = "parent"
+            self.clip = real_pygame.Rect(10, 0, 50, 20)
 
         def get_clip(self):
             return self.clip
@@ -1857,8 +1869,8 @@ def test_uninitialized_pygame_lane_draws_grid_without_loop_arithmetic():
         None,
     )
 
-    assert surface.clips == [timeline, "parent"]
-    assert surface.get_clip() == "parent"
+    assert surface.clips == [real_pygame.Rect(10, 0, 50, 20)] * 2
+    assert surface.get_clip() == real_pygame.Rect(10, 0, 50, 20)
     assert any(line[1] == PLAYHEAD and line[4] == 2 for line in pygame.draw.lines)
     assert not any(line[1] == LOOP_BOUNDARY for line in pygame.draw.lines)
 

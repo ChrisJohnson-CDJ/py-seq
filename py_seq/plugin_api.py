@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import Enum
+from math import isfinite
 from typing import Protocol
 
 from pre_processor import MidiInputEvent, MidiInputEventType
@@ -125,10 +126,41 @@ class PluginControlState:
 
 
 @dataclass(frozen=True, slots=True)
+class PluginFeedbackItem:
+    label: str
+    value: str
+    state: str | None = None
+    progress: float | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.label, str) or not self.label:
+            raise ValueError("feedback label must be a non-empty string")
+        if not isinstance(self.value, str):
+            raise TypeError("feedback value must be a string")
+        if self.state is not None and not isinstance(self.state, str):
+            raise TypeError("feedback state must be a string or None")
+        if self.progress is not None and (
+            isinstance(self.progress, bool)
+            or not isinstance(self.progress, (int, float))
+            or not isfinite(self.progress)
+            or not 0 <= self.progress <= 1
+        ):
+            raise ValueError("feedback progress must be between 0 and 1")
+
+
+@dataclass(frozen=True, slots=True)
+class PluginFeedback:
+    plugin_id: str
+    name: str
+    items: tuple[PluginFeedbackItem, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class PluginUIState:
     label: str = ""
     status: str | None = None
     controls: tuple[PluginControlState, ...] = ()
+    feedback: tuple[PluginFeedback, ...] = ()
 
 
 class PluginOperation(Protocol):
@@ -244,6 +276,10 @@ class PluginBase:
     ) -> tuple[str | None, bool | None]:
         del action_id
         return None, None
+
+    def feedback(self) -> tuple[PluginFeedbackItem, ...]:
+        """Return observational, immutable feedback on the runtime worker."""
+        return ()
 
     def on_operation_result(self, result: PluginOperationResult) -> None:
         pass
@@ -396,6 +432,21 @@ class PluginHost:
         return tuple(configurations)
 
     def ui_state(self, profile_name: str | None = None) -> PluginUIState:
+        feedback: list[PluginFeedback] = []
+        for plugin_id in self._order:
+            instance = self._instances[plugin_id]
+            if instance.state is not PluginState.ENABLED:
+                continue
+            items = self._invoke(instance, "feedback", "ui")
+            if instance.state is PluginState.FAULTED:
+                continue
+            if not isinstance(items, tuple) or not all(
+                isinstance(item, PluginFeedbackItem) for item in items
+            ):
+                self._fault(instance, "feedback must return a tuple of PluginFeedbackItem values")
+                continue
+            if items:
+                feedback.append(PluginFeedback(plugin_id, instance.definition.descriptor.name, items))
         controls: list[PluginControlState] = []
         for binding in self._bindings:
             instance = self._instances[binding.plugin_id]
@@ -454,7 +505,11 @@ class PluginHost:
             if self._order
             else None
         )
-        return PluginUIState(label, status, tuple(controls))
+        healthy_feedback = tuple(
+            item for item in feedback
+            if self._instances[item.plugin_id].state is PluginState.ENABLED
+        )
+        return PluginUIState(label, status, tuple(controls), healthy_feedback)
 
     def statuses(self) -> tuple[tuple[PluginDescriptor, PluginState, str | None], ...]:
         return tuple(
