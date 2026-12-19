@@ -24,13 +24,13 @@ Start with the [quickstart](docs/quickstart.md), then explore:
 - [Musical workflows](docs/musical_workflows.md) — ways to combine operations.
 - [Pygame interface](docs/pygame_gui.md) and [command reference](docs/commands.md).
 - [MIDI](docs/midi.md) — routing, configuration, transport, and clock.
+- [Profiles and sessions](docs/session_persistence.md) — save and restore performances.
 - [Cheatsheet](docs/py-seq-cheatsheet.html)
 
 For developers: [playback](docs/playback.md), the
 [recording pipeline](docs/recording_pipeline_api.md), and the
 [plugin architecture](docs/plugins.md), plus the
-[session persistence API](docs/session_persistence.md). The latter is not
-currently exposed through the Pygame command prompt.
+[session persistence API](docs/session_persistence.md).
 
 ## Development
 
@@ -95,7 +95,7 @@ allow its Python wrapper to provision it.
 - `py_seq/gui_runtime.py` and `py_seq/pygame_gui.py` — host worker, UI, and controls
 - `playback_scheduler/`, `playback_coordinator/`, `articulator/`, `midi_output/` — playback path
 - `pre_processor/`, `recorder/`, `interval_resolver/`, `tape/` — recording path
-- `plugins/` — explicitly registered plugin implementations
+- `plugins/` — discovered plugin implementations
 - `tests/` — pytest suite
 
 The session owns transport and note handling; the GUI is a presentation and

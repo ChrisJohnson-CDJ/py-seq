@@ -26,8 +26,9 @@ flowchart LR
 - A **rest** is a span of tape not occupied by a note. An undefined loop has
   length zero; a defined empty loop has a length but contains only rest.
 - An input **gesture** begins with the first held note and ends when the last
-  held note is released. Held-note changes can produce successive notes in the
-  same gesture. Stored gesture IDs represent this provenance; a *contiguous
+  held note is released. Changes between held notes can produce successive
+  notes in the same gesture.
+- A **gesture ID** records which gesture produced material. A *contiguous
   gesture* is adjacent material with the same ID. The same ID can also occur
   in disconnected material.
 
@@ -40,10 +41,10 @@ effect of recording modes on this material, see [Recording](recording.md).
   the shared transport runs; each channel's loop length determines when it wraps.
 - The **source origin** is position zero of the recorded tape material.
   Recorded notes are addressed relative to it.
-- The **phase offset** is a stored position relative to source zero. The
-  **phase origin** is that offset position used as the reset target. It can
-  differ from the current playhead position: a non-immediate phase change
-  changes the next reset target without moving playback now.
+- The **phase offset** is a stored position relative to source zero.
+- The **phase origin** is that offset position used as a reset target. It can
+  differ from the playhead: a non-immediate phase change updates the next
+  reset target without moving playback now.
 - The **beat origin** is global. Beat-synchronized recording and the beat grid
   use it; a reset establishes a new beat origin.
 - A **reference channel** supplies its loop wrap for loop-synchronized

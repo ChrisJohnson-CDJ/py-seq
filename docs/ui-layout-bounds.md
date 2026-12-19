@@ -8,18 +8,19 @@ rendered elements. See [layout.py](../py_seq/ui/layout.py),
 
 ## Conventions and assumptions
 
-- Boxes are `(x, y, width, height)` in pixels, relative to the top-left of
-  the Pygame surface. Right and bottom edges are exclusive, as in
-  `pygame.Rect`. A box `(10, 50, 1004, 114)` spans x=10..1013 and y=50..163.
+- Boxes are `(x, y, width, height)` in pixels, relative to the surface's
+  top-left. Right and bottom edges are exclusive, as in `pygame.Rect`.
+  For example, `(10, 50, 1004, 114)` spans x=10..1013 and y=50..163.
 - The main example is **1024 x 600**, the default initial window size, with
   plugin controls present. Tables also cover no controls and a 1920 x 1080
   display. The documented minimum size is 800 x 600; smaller windows are a
   clipped fallback.
 - Region rectangles are fixed for the stated size and control count. Text,
-  notes, meters and controls have content-dependent bounds. A text box is the
-  top-left blit position plus `font.size(rendered_text)`; it is not necessarily
-  filled with ink. Text and shapes are clipped to their component and the
-  surface's prior clip. A text blit may start outside a timeline.
+  notes, meters, and controls have content-dependent bounds.
+- A text box is the top-left blit position plus `font.size(rendered_text)`;
+  it is not necessarily filled with ink. Text and shapes are clipped to their
+  component and the surface's prior clip. A text blit may start outside a
+  timeline.
 - Runtime fonts are `SysFont("dejavusansmono", 22, bold=True)` for the title
   and 12-point DejaVu Sans Mono for other text (bold for labels, keycaps and
   notes). The numeric text examples below were measured with those fonts on
@@ -101,15 +102,18 @@ channel and plugin-panel widths are 780 instead of 1004.
 
 ### 1.4 How the top-level boxes change
 
-At supported sizes the header is 50 px high, the footer is 51 px high,
-the optional control row is 27 px high, horizontal inset is 10 px, and the
-usual vertical gap is 5 px. The footer starts at `H - 51`, and the control
-row, when present, starts at `H - 78`. Channel and panel width is `W - 20`.
-The space available to channels and the two-channel plugin panel ends 5 px
-above the controls or footer. In four-channel sessions all of that space is
-shared by the four channels; in two-channel sessions approximately half is
-shared by the two channels and the rest is the plugin panel. The resolver
-distributes remainder pixels to earlier channels.
+At supported sizes, the main dimensions are:
+
+- Header: 50 px high.
+- Footer: 51 px high, starting at `H - 51`.
+- Optional control row: 27 px high, starting at `H - 78`.
+- Horizontal inset: 10 px; channel and panel width is `W - 20`.
+- Usual vertical gap: 5 px.
+
+The space for channels and the two-channel plugin panel ends 5 px above the
+controls or footer. In a four-channel session, the channels share all of it.
+In a two-channel session, the channels share approximately half and the panel
+gets the rest. The resolver gives remainder pixels to earlier channels.
 
 At smaller-than-supported sizes the resolver shrinks the footer, header,
 controls and gaps as necessary and may assign zero-height regions. It reserves

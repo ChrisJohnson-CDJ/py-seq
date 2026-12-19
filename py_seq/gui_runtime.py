@@ -39,6 +39,7 @@ from .recording_commands import (
     RecordingSyncCommand,
     ResetCommand,
     SessionCommand,
+    ProfileCommand,
     TapeExtentCommand,
     PhaseNavigationCommand,
     TransposeCommand,
@@ -53,9 +54,10 @@ from .recording_commands import (
     parse_recording_sync_command,
     parse_reset_command,
     parse_session_command,
+    parse_profile_command,
     parse_transpose_command,
 )
-from plugins.diagnostic import DIAGNOSTIC_DEFINITION
+from .plugin_discovery import discover_plugins
 from .plugin_api import (
     DeleteNoteOperation,
     PluginConfiguration,
@@ -66,22 +68,37 @@ from .plugin_api import (
     PluginRegistry,
     PluginUIState,
 )
-from .plugin_profile import (
-    PerformanceProfile,
-    load_performance_profile,
-    save_performance_profile,
-)
 from .session_persistence import (
-    load_session,
-    read_session_snapshot,
-    save_session,
-    session_file_path,
+    load_profile,
+    load_session_save,
+    save_profile,
+    save_session_save,
+    saves_dir,
+    save_file_path,
+    save_base_name,
+    read_save_snapshot,
+    load_save_path,
+    _stage_plugin_snapshot,
 )
 from tape import IntervalNotFoundError, VoiceInterval
 
 logger = logging.getLogger(__name__)
 
 _CHANNEL_IDS = tuple(f"channel-{index + 1}" for index in range(CHANNEL_COUNT))
+
+
+@dataclass(frozen=True, slots=True)
+class SaveRequest:
+    name: str
+    overwrite: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("save filename is required")
+        if not isinstance(self.overwrite, bool):
+            raise TypeError("overwrite must be a bool")
+
+
 GuiIntentValue = (
     bool
     | int
@@ -92,6 +109,8 @@ GuiIntentValue = (
     | RecordingSyncCommand
     | ResetCommand
     | SessionCommand
+    | ProfileCommand
+    | SaveRequest
     | TapeExtentCommand
     | ContentTrimCommand
     | PhaseNavigationCommand
@@ -198,8 +217,12 @@ class GuiIntentKind(Enum):
     MIDI_CONFIG = auto()
     SESSION_SAVE = auto()
     SESSION_LOAD = auto()
+    PROFILE_SAVE = auto()
+    PROFILE_LOAD = auto()
     CHANNEL_MODE = auto()
     PLUGIN_ACTION = auto()
+    PLUGIN_ADD = auto()
+    PLUGIN_REMOVE = auto()
     PLUGIN_PROFILE_LOAD = auto()
     PLUGIN_PROFILE_SAVE = auto()
     PLUGIN_STATUS = auto()
@@ -352,6 +375,8 @@ class GuiSnapshot:
     coalesce: bool = False
     plugin_status: tuple[tuple[str, str, str | None], ...] = ()
     plugin_ui: PluginUIState = PluginUIState()
+    profile_base_name: str | None = None
+    session_base_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -434,8 +459,12 @@ class FourChannelGuiRuntime:
 
         self.session = session
         if plugin_registry is None:
-            plugin_registry = PluginRegistry()
-            plugin_registry.register(DIAGNOSTIC_DEFINITION)
+            plugin_registry, self._plugin_filenames = discover_plugins()
+        else:
+            self._plugin_filenames = {
+                definition.descriptor.plugin_id: definition.descriptor.plugin_id
+                for definition in plugin_registry.definitions()
+            }
         self.plugin_host = PluginHost(plugin_registry)
         self.plugin_host.set_error_handler(self._on_plugin_fault)
         if not isinstance(plugin_configurations, tuple) or not all(
@@ -444,12 +473,16 @@ class FourChannelGuiRuntime:
         ):
             raise TypeError("plugin_configurations must be a tuple of PluginConfiguration")
         self._plugin_configurations = plugin_configurations
+        if len(plugin_configurations) > 1:
+            raise ValueError("only one plugin may be loaded")
         if performance_profile_path is not None and not isinstance(
             performance_profile_path, Path
         ):
             raise TypeError("performance_profile_path must be a Path or None")
         self._performance_profile_path = performance_profile_path
         self._profile_name: str | None = None
+        self._profile_base_name: str | None = None
+        self._session_base_name: str | None = None
         self.session.coordinator.set_plugin_callbacks(
             natural_onset_observer=self._observe_plugin_onset,
             articulation_transform=self._transform_plugin_velocity,
@@ -568,6 +601,22 @@ class FourChannelGuiRuntime:
     def _report_midi_problem(self, message: str) -> None:
         logger.warning("%s", message)
         self._notify(GuiNotification(None, "midi_config_error", message, "warning"))
+
+    def _restore_midi_output_modes(self, midi: dict[str, str], now_ns: int) -> None:
+        self._midi_realtime.set_clock_mode(
+            MidiOutputMode(midi["clock"].lower()),
+            now_ns=now_ns,
+            transport_running=False,
+            current_tick=self.session.current_tick,
+        )
+        try:
+            self._midi_realtime.set_transport_mode(
+                MidiOutputMode(midi["transport"].lower()),
+                now_ns=now_ns,
+                transport_running=False,
+            )
+        except RuntimeError as error:
+            self._report_midi_problem(f"Loaded MIDI output modes, but {error}")
 
     def save_midi_config(self) -> None:
         if (
@@ -711,6 +760,9 @@ class FourChannelGuiRuntime:
 
     def get_snapshot(self) -> GuiSnapshot:
         return self._snapshot
+
+    def available_plugin_filenames(self) -> tuple[str, ...]:
+        return tuple(sorted(self._plugin_filenames.values(), key=str.casefold))
 
     def drain_notifications(self, limit: int = 64) -> tuple[GuiNotification, ...]:
         if limit <= 0:
@@ -1016,7 +1068,14 @@ class FourChannelGuiRuntime:
         index = self.session.active_channel
         self.session.set_mute(index, not self.session.is_muted(index))
 
-    def _change_session(self, count: int, now_ns: int, path: Path | None = None) -> None:
+    def _change_session(
+        self,
+        count: int,
+        now_ns: int,
+        path: Path | None = None,
+        *,
+        profile_load: bool = False,
+    ) -> None:
         if count not in (2, 4):
             raise ValueError("channel count must be 2 or 4")
         if self.session.transport_running or self.session.recording_state is not RecordingState.IDLE:
@@ -1030,24 +1089,50 @@ class FourChannelGuiRuntime:
                 setting = self.midi_config.outputs[index]
                 routes.append(MidiRoute(setting.label, setting.channel - 1, UnassignedMidiSink()))
         candidate = FourChannelSession((0,) * count, self.session.bpm, tuple(routes))
+        staged_plugins = None
         try:
+            if profile_load:
+                candidate.advance(self.session.current_tick)
+                for index in range(min(count, self.session.channel_count)):
+                    candidate.tape(index).restore(self.session.tape(index).snapshot())
+                    candidate.restore_phase_offset(index, self.session.phase_offset_tick(index))
+                    candidate.set_transpose_offset(index, self.session.transpose_offset(index))
+                    candidate.set_mute(index, self.session.is_muted(index))
             if path is not None:
-                load_session(candidate, path)
+                snapshot = read_save_snapshot(path)
+                if profile_load:
+                    load_profile(candidate, path)
+                else:
+                    load_session_save(candidate, path)
+                staged_plugins = _stage_plugin_snapshot(snapshot, self.plugin_host)
             candidate.coordinator.set_plugin_callbacks(
                 natural_onset_observer=self._observe_plugin_onset,
                 articulation_transform=self._transform_plugin_velocity,
             )
         except Exception:
+            if staged_plugins is not None:
+                self.plugin_host._discard_configuration(staged_plugins)
             candidate.close()
             raise
         try:
             self._stop_tuning()
+        except Exception as error:
+            if path is None:
+                candidate.close()
+                raise
+            self._report_midi_problem(f"Could not stop tuning notes: {error}")
+            self._tuning_channels.clear()
+        try:
             self.session.close()
-        except Exception:
-            candidate.close()
-            raise
+        except Exception as error:
+            if path is None:
+                candidate.close()
+                raise
+            self._report_midi_problem(f"Could not release previous session: {error}")
         previous_intervals = self._intervals
         self.session = candidate
+        if staged_plugins is not None:
+            self.plugin_host._commit_configuration(staged_plugins)
         self._skipped_channels.clear()
         self._tape_revisions = [tape.revision for tape in candidate.tapes]
         self._intervals = tuple(tape.intervals() for tape in candidate.tapes)
@@ -1065,16 +1150,26 @@ class FourChannelGuiRuntime:
         self._pending_transpose_note_on_pitch = None
         self._tempo_transition = None
         self._clock_origin_ns = now_ns
-        self._tick_origin = 0.0
+        self._tick_origin = float(candidate.current_tick)
         self._tempo_bpm = candidate.bpm
         self._midi_realtime.set_tempo(now_ns, candidate.bpm)
         self._midi_realtime.reset(transport_running=False)
         self._transport_epoch += 1
         if self.midi_config is not None:
             for index in range(count):
-                self._replace_output(index)
+                try:
+                    self._replace_output(index)
+                except Exception as error:
+                    if path is None:
+                        raise
+                    self._report_midi_problem(f"Could not configure MIDI output: {error}")
             self.midi_config.last_channel_count = count
-            self.save_midi_config()
+            try:
+                self.save_midi_config()
+            except Exception as error:
+                if path is None:
+                    raise
+                self._report_midi_problem(f"Could not save MIDI configuration: {error}")
         else:
             sinks = {id(route.sink): route.sink for route in candidate.routes if route.port_index is not None}
             self._midi_realtime.set_sinks(tuple(sinks.values()))
@@ -1140,31 +1235,50 @@ class FourChannelGuiRuntime:
                 raise TypeError("PLUGIN_ACTION requires a plugin ID and action ID")
             self.plugin_host.dispatch_action(intent.channel_id, intent.value)
             return
+        if intent.kind is GuiIntentKind.PLUGIN_ADD:
+            if not isinstance(intent.value, str) or not intent.value.strip():
+                raise ValueError("plugin add requires a name")
+            name = intent.value.strip().casefold()
+            matches = [
+                definition
+                for definition in self.plugin_host.registry.definitions()
+                if name in (
+                    definition.descriptor.plugin_id.casefold(),
+                    definition.descriptor.name.casefold(),
+                    self._plugin_filenames[definition.descriptor.plugin_id].casefold(),
+                )
+            ]
+            if not matches:
+                matches = [
+                    definition
+                    for definition in self.plugin_host.registry.definitions()
+                    if any(
+                        candidate.casefold().startswith(name)
+                        for candidate in (
+                            definition.descriptor.plugin_id,
+                            definition.descriptor.name,
+                            self._plugin_filenames[definition.descriptor.plugin_id],
+                        )
+                    )
+                ]
+            if len(matches) != 1:
+                raise ValueError(f"unknown or ambiguous plugin: {intent.value}")
+            definition = matches[0]
+            self.plugin_host.configure((
+                PluginConfiguration(
+                    definition.descriptor.plugin_id,
+                    True,
+                    definition.descriptor.default_config,
+                ),
+            ))
+            return
+        if intent.kind is GuiIntentKind.PLUGIN_REMOVE:
+            if not self.plugin_host.order:
+                raise ValueError("no plugin loaded")
+            self.plugin_host.configure(())
+            return
         if intent.kind is GuiIntentKind.SHUTDOWN:
             self._stop_requested.set()
-            return
-        if intent.kind in (
-            GuiIntentKind.PLUGIN_PROFILE_LOAD,
-            GuiIntentKind.PLUGIN_PROFILE_SAVE,
-        ):
-            if self.session.transport_running:
-                raise ValueError("plugin profiles can only change while transport is stopped")
-            if not isinstance(intent.value, str) or not intent.value.strip():
-                raise TypeError("plugin profile command requires a file path")
-            path = Path(intent.value)
-            if intent.kind is GuiIntentKind.PLUGIN_PROFILE_LOAD:
-                profile = load_performance_profile(path, self.plugin_host.registry)
-                self.plugin_host.apply_configuration(
-                    profile.plugins, profile.bindings
-                )
-                self._profile_name = profile.name
-            else:
-                profile = PerformanceProfile(
-                    self._profile_name,
-                    self.plugin_host.configurations(),
-                    self.plugin_host.bindings,
-                )
-                save_performance_profile(path, profile)
             return
         if intent.kind is GuiIntentKind.PLUGIN_STATUS:
             return
@@ -1388,8 +1502,85 @@ class FourChannelGuiRuntime:
                 self._channel_index(intent.channel_id),
             )
             return
-        if intent.kind is GuiIntentKind.SESSION_SAVE:
+        if intent.kind is GuiIntentKind.PROFILE_SAVE:
+            overwrite = False
+            if isinstance(intent.value, SaveRequest):
+                command = ProfileCommand("save", intent.value.name)
+                overwrite = intent.value.overwrite
+            elif isinstance(intent.value, str):
+                command = parse_profile_command(f"profile save {intent.value}")
+            elif isinstance(intent.value, ProfileCommand):
+                command = intent.value
+            else:
+                raise TypeError("profile save command must be text or a parsed command")
+            if command.operation != "save":
+                raise ValueError("PROFILE_SAVE intent must specify save operation")
+            name = command.name or self._profile_base_name
+            if not name:
+                raise ValueError("profile save requires a filename")
+            file_path = save_file_path(name, "profile")
+            if file_path.exists() and not overwrite:
+                raise FileExistsError(f"{file_path.name} exists; overwrite confirmation required")
+            save_profile(
+                self.session,
+                file_path,
+                plugin_host=self.plugin_host,
+                midi_clock_mode=self._midi_realtime.clock_mode.name,
+                midi_transport_mode=self._midi_realtime.transport_mode.name,
+                skipped_channels=frozenset(self._skipped_channels),
+                overwrite=overwrite,
+            )
+            self._profile_base_name = save_base_name(file_path.name)
+            self._notify(GuiNotification(
+                request_id=intent.request_id,
+                kind="profile_saved",
+                message=f"Profile '{command.name}' saved successfully",
+            ))
+            return
+        if intent.kind is GuiIntentKind.PROFILE_LOAD:
             if isinstance(intent.value, str):
+                command = parse_profile_command(f"profile load {intent.value}")
+            elif isinstance(intent.value, ProfileCommand):
+                command = intent.value
+            else:
+                raise TypeError("profile load command must be text or a parsed command")
+            if command.operation != "load":
+                raise ValueError("PROFILE_LOAD intent must specify load operation")
+            file_path = load_save_path(command.name or "")
+            snapshot = read_save_snapshot(file_path)
+            assert snapshot.configuration is not None
+            assert snapshot.midi is not None
+            if snapshot.channel_count != self.session.channel_count:
+                self._change_session(
+                    snapshot.channel_count,
+                    intent.submitted_at_ns,
+                    file_path,
+                    profile_load=True,
+                )
+            else:
+                load_profile(self.session, file_path, self.plugin_host)
+            self._skipped_channels = set(snapshot.configuration["skip"])
+            self._tempo_transition = None
+            self._clock_origin_ns = intent.submitted_at_ns
+            self._tick_origin = float(self.session.current_tick)
+            self._tempo_bpm = self.session.bpm
+            self._midi_realtime.set_tempo(intent.submitted_at_ns, self.session.bpm)
+            sinks = {id(route.sink): route.sink for route in self.session.routes if route.port_index is not None}
+            self._midi_realtime.set_sinks(tuple(sinks.values()))
+            self._restore_midi_output_modes(snapshot.midi, intent.submitted_at_ns)
+            self._profile_base_name = save_base_name(file_path.name)
+            self._notify(GuiNotification(
+                request_id=intent.request_id,
+                kind="profile_loaded",
+                message=f"Profile '{command.name}' loaded successfully",
+            ))
+            return
+        if intent.kind is GuiIntentKind.SESSION_SAVE:
+            overwrite = False
+            if isinstance(intent.value, SaveRequest):
+                command = SessionCommand("save", intent.value.name)
+                overwrite = intent.value.overwrite
+            elif isinstance(intent.value, str):
                 command = parse_session_command(f"session save {intent.value}")
             elif isinstance(intent.value, SessionCommand):
                 command = intent.value
@@ -1398,8 +1589,23 @@ class FourChannelGuiRuntime:
             if command.operation != "save":
                 raise ValueError("SESSION_SAVE intent must specify save operation")
             try:
-                file_path = session_file_path(command.name)
-                save_session(self.session, file_path)
+                name = command.name or self._session_base_name
+                if not name:
+                    raise ValueError("session save requires a filename")
+                file_path = save_file_path(name, "session")
+                if file_path.exists() and not overwrite:
+                    raise FileExistsError(f"{file_path.name} exists; overwrite confirmation required")
+                saves_dir().mkdir(parents=True, exist_ok=True)
+                save_session_save(
+                    self.session,
+                    file_path,
+                    plugin_host=self.plugin_host,
+                    midi_clock_mode=self._midi_realtime.clock_mode.name,
+                    midi_transport_mode=self._midi_realtime.transport_mode.name,
+                    skipped_channels=frozenset(self._skipped_channels),
+                    overwrite=overwrite,
+                )
+                self._session_base_name = save_base_name(file_path.name)
                 self._notify(GuiNotification(
                     request_id=intent.request_id,
                     kind="session_saved",
@@ -1424,11 +1630,17 @@ class FourChannelGuiRuntime:
             if command.operation != "load":
                 raise ValueError("SESSION_LOAD intent must specify load operation")
             try:
-                file_path = session_file_path(command.name)
-                snapshot = read_session_snapshot(file_path)
-                self._change_session(len(snapshot.channels), intent.submitted_at_ns, file_path)
+                file_path = load_save_path(command.name or "")
+                snapshot = read_save_snapshot(file_path)
+                assert snapshot.configuration is not None
+                assert snapshot.midi is not None
+                count = snapshot.channel_count
+                self._change_session(count, intent.submitted_at_ns, file_path)
+                self._skipped_channels = set(snapshot.configuration["skip"])
+                self._session_base_name = save_base_name(file_path.name)
                 self._tempo_transition = None
                 self._update_tempo(intent.submitted_at_ns)
+                self._restore_midi_output_modes(snapshot.midi, intent.submitted_at_ns)
                 self._notify(GuiNotification(
                     request_id=intent.request_id,
                     kind="session_loaded",
@@ -1639,19 +1851,7 @@ class FourChannelGuiRuntime:
 
     def _initialize_plugins(self) -> None:
         try:
-            if (
-                self._performance_profile_path is not None
-                and self._performance_profile_path.exists()
-            ):
-                profile = load_performance_profile(
-                    self._performance_profile_path, self.plugin_host.registry
-                )
-                self.plugin_host.apply_configuration(
-                    profile.plugins, profile.bindings
-                )
-                self._profile_name = profile.name
-            else:
-                self.plugin_host.configure(self._plugin_configurations)
+            self.plugin_host.configure(self._plugin_configurations)
         except Exception as error:
             logger.exception("plugin startup configuration failed")
             self.plugin_host.configure(())
@@ -1998,6 +2198,8 @@ class FourChannelGuiRuntime:
                 for descriptor, state, fault in self.plugin_host.statuses()
             ),
             plugin_ui=plugin_ui,
+            profile_base_name=self._profile_base_name,
+            session_base_name=self._session_base_name,
         )
 
     def _channel_snapshot(self, index: int) -> GuiChannelSnapshot:
@@ -2104,6 +2306,10 @@ class FourChannelGuiRuntime:
             return f"New {self.session.channel_count}-channel session"
         if intent.kind is GuiIntentKind.SESSION_SAVE:
             return "Session saved"
+        if intent.kind is GuiIntentKind.PROFILE_SAVE:
+            return "Profile saved"
+        if intent.kind is GuiIntentKind.PROFILE_LOAD:
+            return "Profile loaded"
         if intent.kind is GuiIntentKind.SESSION_LOAD:
             return f"Loaded {self.session.channel_count}-channel session"
         if intent.kind in (GuiIntentKind.TRANSPORT, GuiIntentKind.TRANSPORT_TOGGLE):
@@ -2272,6 +2478,10 @@ class FourChannelGuiRuntime:
             return f"Undo requested for {intent.channel_id}"
         if intent.kind is GuiIntentKind.PLUGIN_ACTION:
             return "Plugin action applied"
+        if intent.kind is GuiIntentKind.PLUGIN_ADD:
+            return f"Plugin {self.plugin_host.order[0]} loaded"
+        if intent.kind is GuiIntentKind.PLUGIN_REMOVE:
+            return "Plugin removed"
         if intent.kind is GuiIntentKind.PLUGIN_PROFILE_LOAD:
             return f"Loaded performance profile {intent.value}"
         if intent.kind is GuiIntentKind.PLUGIN_PROFILE_SAVE:

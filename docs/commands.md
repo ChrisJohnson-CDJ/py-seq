@@ -85,8 +85,10 @@ See [timing](timing.md) for the effect on playback, recording, and phase lock.
 | `skip none` | Include all channels in navigation again |
 | `scale vertical fixed\|auto` | Select vertical note-display scaling |
 | `channels 2\|4` | Start a new session with two or four channels, after a save prompt |
-| `session save NAME` | Save the current session |
-| `session load NAME` | Load a session and its channel mode, after a save prompt |
+| `profile save [NAME]` | Save performance configuration |
+| `profile load NAME` | Load configuration while preserving compatible musical state |
+| `session save [NAME]` | Save configuration and musical state |
+| `session load NAME` | Replace the session, after a save prompt |
 | `tune C0` through `tune C4` | Hold a tuning note on configured outputs |
 | `q` / `quit` | Shut down from command entry |
 
@@ -97,10 +99,11 @@ mute, overwrite, and pitch replace also have [keyboard controls](pygame_gui.md#k
 
 | Command | Action |
 | --- | --- |
+| `plugin add NAME` | Load a plugin with defaults, replacing any loaded plugin |
+| `plugin remove` | Unload the current plugin and remove its bindings |
 | `plugin status` | Inspect loaded plugin health and callback errors |
-| `plugin profile load PATH` | Validate and activate a performance profile |
-| `plugin profile save PATH` | Save the current declarative plugin settings and bindings |
 
-Quote a path containing spaces. Profile activation requires stopped transport.
-See the [plugin architecture](plugins.md) for the provisional API, profile
-schema, lifecycle, operation boundary, and failure contracts.
+Plugin commands do not save changes automatically. See
+[profile and session persistence](session_persistence.md) for filenames,
+overwrite prompts, and cross-type loading, and the [plugin guide](plugins.md)
+for configuration and bindings.

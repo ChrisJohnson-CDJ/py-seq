@@ -368,6 +368,13 @@ class _PluginInstance:
         )
 
 
+@dataclass(slots=True)
+class _StagedPluginConfiguration:
+    instances: dict[str, _PluginInstance]
+    order: tuple[str, ...]
+    bindings: tuple[PluginBinding, ...]
+
+
 class PluginHost:
     """Deterministic plugin lifecycle, callback dispatch, and operation queue."""
 
@@ -531,6 +538,13 @@ class PluginHost:
         bindings: tuple[PluginBinding, ...],
     ) -> None:
         """Stage plugins and bindings, then replace the active stack atomically."""
+        self._commit_configuration(self._stage_configuration(configuration, bindings))
+
+    def _stage_configuration(
+        self,
+        configuration: tuple[PluginConfiguration, ...],
+        bindings: tuple[PluginBinding, ...],
+    ) -> _StagedPluginConfiguration:
         if not isinstance(configuration, tuple) or not all(
             isinstance(item, PluginConfiguration) for item in configuration
         ):
@@ -589,16 +603,23 @@ class PluginHost:
                 )
             raise
 
+        return _StagedPluginConfiguration(staged, plugin_ids, bindings)
+
+    def _commit_configuration(self, staged: _StagedPluginConfiguration) -> None:
         previous = self._instances
-        self._instances = staged
-        self._order = plugin_ids
-        self._bindings = bindings
+        self._instances = staged.instances
+        self._order = staged.order
+        self._bindings = staged.bindings
         self._operations.clear()
         for instance in previous.values():
             if instance.configured_enabled and instance.fault is None:
                 self._shutdown_staged(instance, disable=True)
             else:
                 self._shutdown_staged(instance)
+
+    def _discard_configuration(self, staged: _StagedPluginConfiguration) -> None:
+        for instance in reversed(tuple(staged.instances.values())):
+            self._shutdown_staged(instance, disable=instance.configured_enabled)
 
     def enable(self, plugin_id: str) -> None:
         instance = self._require_instance(plugin_id)

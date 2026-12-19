@@ -2,7 +2,10 @@
 
 ## Install
 
-Python 3.12 is required (`.python-version` pins 3.12.3). Create a project virtual environment, then install the project in editable mode. This installs the application dependencies Mido and python-rtmidi; testing and development tools are optional.
+Python 3.12 is required (`.python-version` pins 3.12.3). Create a virtual
+environment, then install the project in editable mode. This installs the
+application dependencies, Mido and python-rtmidi. Testing and development
+tools are optional.
 
 ### Windows PowerShell
 
@@ -22,7 +25,8 @@ commands.
 
 ### Linux
 
-Use an installed Python 3.12 interpreter. On Debian/Ubuntu, the `venv` package may need to be installed for that Python version first.
+Use an installed Python 3.12 interpreter. On Debian/Ubuntu, you may first need
+to install its `venv` package.
 
 ```bash
 python3.12 --version
@@ -32,7 +36,12 @@ python -m pip install --upgrade pip
 python -m pip install -e .
 ```
 
-If `python-rtmidi` cannot install a compatible wheel and pip attempts a source build, install a C/C++ compiler and the system ALSA development headers first. For Debian/Ubuntu these are commonly provided by `build-essential` and `libasound2-dev`; package names vary by distribution. MIDI hardware is not needed to install the project or run its tests.
+If `python-rtmidi` cannot find a compatible wheel, pip may attempt a source
+build. Install a C/C++ compiler and the system ALSA development headers first.
+On Debian/Ubuntu these are commonly provided by `build-essential` and
+`libasound2-dev`; package names vary by distribution.
+
+MIDI hardware is not needed to install the project or run its tests.
 
 After installation on either OS, verify the application setup with:
 
@@ -62,11 +71,10 @@ python -m py_seq.pygame_gui \
   --fps 15
 ```
 
-All of these options are optional. Running `python -m py_seq.pygame_gui` with
-no arguments starts the GUI with empty loops and 10 BPM. With no saved settings,
-MIDI routes are unassigned.
-MIDI settings saved from earlier sessions are restored, and loop lengths, tempo,
-and MIDI routing can also be set from command mode in the GUI.
+All of these options are optional. Without arguments, the GUI starts with
+empty loops and 10 BPM. MIDI settings from earlier sessions are restored; if
+there are none, routes are unassigned. You can also set loop lengths, tempo,
+and MIDI routing in GUI command mode.
 
 The GUI defaults to 15 FPS. Its host worker advances playback independently of
 redraws; MIDI timing does not use GUI-interpolated position. GUI quit requests
@@ -88,5 +96,6 @@ orderly looper shutdown, MIDI panic/release, and port cleanup. See
 
 For a predictable first pass, enter `bpm 120` in command mode; without a
 startup override the default is 10 BPM. See [recording](recording.md) for
-synchronized starts, stops, and other modes. The GUI does not currently expose
-session save/load commands, so do not assume loops will survive quitting.
+synchronized starts, stops, and other modes. Use `session save NAME` to save
+loops and `session load NAME` to restore them; they are not saved automatically.
+See [profile and session persistence](session_persistence.md) for details.

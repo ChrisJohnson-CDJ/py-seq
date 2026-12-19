@@ -11,10 +11,14 @@ Mido message
   -> Tape (atomic storage)
 ```
 
-The modules are independently testable. The preprocessor handles note
-selection, the Recorder converts voice activity into timed segments, the
-resolver plans circular edits, and Tape stores intervals. This page documents
-the implemented behavior.
+Each module has one part of the job and can be tested independently:
+
+1. The preprocessor chooses the input voice.
+2. The Recorder converts voice activity into timed segments.
+3. The resolver plans edits on the circular tape.
+4. Tape validates and stores the resulting intervals.
+
+This page describes the implemented behavior.
 
 ## MIDI voice preprocessing
 
@@ -49,12 +53,15 @@ circular, monophonic timeline. An interval occupies the half-open range
 intervals remain single stored values. Stored intervals cannot overlap;
 adjacent intervals are allowed.
 
-`Tape.intervals()` and `Tape.snapshot()` return deterministic immutable views.
-`at()`, `overlaps()`, and `by_gesture()` query occupancy and provenance.
-`insert()`, `remove()`, `replace()`, and `clear()` mutate storage. A
-`TapeEdit` is applied atomically: Tape validates the resulting contents before
-committing, assigns IDs to new intervals, and can preserve removed IDs for
-surviving fragments. Failed edits do not partially change the tape.
+Tape provides three groups of operations:
+
+- `intervals()` and `snapshot()` return deterministic immutable views.
+- `at()`, `overlaps()`, and `by_gesture()` query occupancy and provenance.
+- `insert()`, `remove()`, `replace()`, and `clear()` change storage.
+
+A `TapeEdit` is atomic. Tape validates the resulting contents before committing,
+assigns IDs to new intervals, and can preserve removed IDs for surviving
+fragments. Failed edits do not partially change the tape.
 
 A tape may start at length zero while its first loop is being defined by
 `FourChannelSession`. During that pass the session grows the provisional
@@ -71,17 +78,24 @@ transport is running, and a voice is selected. Segment duration is capped to
 one tape loop; natural loop wrap is not a segment boundary. `seek()` handles
 transport discontinuities explicitly.
 
-`OVERDUB`, `OVERWRITE`, `REPLACE_PITCH`, `ERASE_NOTE`, `ERASE_GESTURE`, and
-`PUNCH` are the implemented `RecordMode` values. In overwrite mode, elapsed
-silence is erased and a completed voice segment replaces its covered region.
-Pitch replace changes the pitch of
-intersected intervals without creating new ones and is handled by the Recorder
-rather than the resolver. For overdub and overwrite, the Recorder sends edits through
-[`interval_resolver/core.py`](../interval_resolver/core.py); the resolver
-returns a `TapeEdit` and never mutates Tape itself. It preserves surviving
-fragments of intersected intervals, omits old fragments at or below the
-configured threshold, and does not suppress incoming intervals. An
-`EraseRegion` represents overwrite silence.
+### Recording modes and the resolver
+
+The implemented `RecordMode` values are `OVERDUB`, `OVERWRITE`,
+`REPLACE_PITCH`, `ERASE_NOTE`, `ERASE_GESTURE`, and `PUNCH`.
+
+- Overwrite erases elapsed silence, then replaces covered regions with
+  completed voice segments.
+- Pitch replace changes intersected pitches without creating intervals. The
+  Recorder handles it without the resolver.
+- For overdub and overwrite, the Recorder sends edits through
+  [`interval_resolver/core.py`](../interval_resolver/core.py).
+
+The resolver returns a `TapeEdit`; it does not mutate Tape. It preserves
+surviving fragments, omits old fragments at or below the configured threshold,
+and does not suppress incoming intervals. An `EraseRegion` represents overwrite
+silence.
+
+### Subtractive modes
 
 Subtractive modes consume raw note events as silent controls. Note and gesture
 erase remove the occupied note or contiguous gesture at each note-on; punch
@@ -90,6 +104,8 @@ recorder reuses `EraseRegion` with a zero fragment threshold and assigns fresh
 gesture IDs to trailing disconnected fragments. The session owns input gate
 and recording-window boundaries, while the coordinator silences and resumes
 the affected playback articulation.
+
+### Gesture coalescing
 
 `IntervalResolver.resolve(..., coalesce=False)` optionally coalesces overdub
 insertions; overwrite never coalesces. It counts distinct overlapped intervals
@@ -108,12 +124,16 @@ intervals share a gesture ID:
 Only fragments of the affected intervals are reassigned; other intervals retain
 their IDs. `Recorder.set_coalesce()` sets the option for subsequent segments.
 
-`FourChannelSession` supplies the application-level recording window: immediate,
-beat, reference-loop, gesture, or incoming MIDI transport start; and immediate,
-beat, duration, reference-loop, gesture, or incoming MIDI transport stop.
+### Application recording window
+
+`FourChannelSession` owns the recording window. A start can be immediate or
+triggered by a beat, reference loop, gesture, or incoming MIDI transport.
+A stop supports those triggers and an additional duration option.
+
 Waiting for a synchronized start does not capture notes. MIDI transport
 messages only trigger recording; they do not control playback or timing.
-The Pygame guide describes those controls and the reference-channel rules.
+The [Pygame guide](pygame_gui.md) describes the controls and reference-channel
+rules.
 
 See [`tests/test_pre_processor.py`](../tests/test_pre_processor.py),
 [`tests/test_recorder.py`](../tests/test_recorder.py),

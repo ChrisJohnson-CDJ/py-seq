@@ -33,14 +33,14 @@ def test_profile_round_trip_preserves_order_bindings_and_declarative_settings(
         "Show",
         (
             PluginConfiguration(
-                "diagnostic",
+                "DIAGNOSTIC",
                 True,
                 {"input_override": True, "input_velocity": 83},
             ),
         ),
         (
-            PluginBinding("F1", "diagnostic", "toggle_enabled"),
-            PluginBinding("F2", "diagnostic", "toggle_input_override"),
+            PluginBinding("F1", "DIAGNOSTIC", "toggle_enabled"),
+            PluginBinding("F2", "DIAGNOSTIC", "toggle_input_override"),
         ),
     )
     path = tmp_path / "performance.json"
@@ -50,7 +50,7 @@ def test_profile_round_trip_preserves_order_bindings_and_declarative_settings(
     loaded = load_performance_profile(path, registry())
     assert loaded.name == profile.name
     assert loaded.bindings == profile.bindings
-    assert loaded.plugins[0].plugin_id == "diagnostic"
+    assert loaded.plugins[0].plugin_id == "DIAGNOSTIC"
     assert loaded.plugins[0].enabled
     assert loaded.plugins[0].config["input_override"] is True
     assert loaded.plugins[0].config["input_velocity"] == 83
@@ -64,9 +64,9 @@ def test_profile_rejects_invalid_binding_without_partial_result(tmp_path):
             {
                 "version": 1,
                 "name": None,
-                "plugins": [{"id": "diagnostic", "enabled": True, "config": {}}],
+                "plugins": [{"id": "DIAGNOSTIC", "enabled": True, "config": {}}],
                 "bindings": [
-                    {"key": "F1", "plugin_id": "diagnostic", "action_id": 7}
+                    {"key": "F1", "plugin_id": "DIAGNOSTIC", "action_id": 7}
                 ],
             }
         ),
@@ -80,13 +80,13 @@ def test_profile_rejects_invalid_binding_without_partial_result(tmp_path):
 def test_runtime_toggles_are_saved_but_diagnostic_counters_are_not(tmp_path):
     host = PluginHost(registry())
     host.apply_configuration(
-        (PluginConfiguration("diagnostic", True),),
-        (PluginBinding("F2", "diagnostic", "toggle_input_override"),),
+        (PluginConfiguration("DIAGNOSTIC", True),),
+        (PluginBinding("F2", "DIAGNOSTIC", "toggle_input_override"),),
     )
-    host.dispatch_action("diagnostic", "toggle_input_override")
-    plugin = cast(DiagnosticPlugin, host._instances["diagnostic"].plugin)
+    host.dispatch_action("DIAGNOSTIC", "toggle_input_override")
+    plugin = cast(DiagnosticPlugin, host._instances["DIAGNOSTIC"].plugin)
     plugin.input_events = 99
-    host._instances["diagnostic"].fault = "callback failed"
+    host._instances["DIAGNOSTIC"].fault = "callback failed"
     profile = PerformanceProfile(None, host.configurations(), host.bindings)
     path = tmp_path / "performance.json"
 

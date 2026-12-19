@@ -17,36 +17,51 @@ contains notes is not supported.
 
 ## Extend and trim loop
 
-`extend [=]duration [start|end]` adds empty tape; `trim
+`extend [=]duration [start|end]` adds empty tape. `trim
 [=](duration|Nn|Ng) [start|end] [retain|discard]` removes tape.
-The default edge is `end`, and the default rest policy is `retain`. A duration
-without `=` is a relative change; with `=`, it is the desired resulting loop
-length. `extend 2` appends two beats, `extend 1/8 start` prepends half a beat,
-and `extend =8` grows the loop to eight beats. Absolute targets that would need
-the opposite operation are rejected with an error.
+Both default to the `end` edge. Trim defaults to the `retain` rest policy.
 
-`trim 2` removes two beats from the end, while `trim =4` shortens the loop to
-four beats. Count suffixes select notes (`n`) or gestures (`g`): `trim 2n`
-removes the last two notes, `trim =4n` retains the first four, `trim 1g start`
-removes the first gesture, and `trim =3g start` retains the last three gestures.
-Material-relative trimming resolves a temporal boundary; it does not selectively
-delete events. `retain` keeps the adjacent rest. `discard` also removes the rest
-between the trim boundary and the nearest surviving material. This is mirrored
-for start-edge trims. An absolute note or gesture target greater than the
-available material count is rejected rather than adding material.
+A duration without `=` is a relative change; with `=`, it is the desired
+resulting length:
+
+- `extend 2` appends two beats.
+- `extend 1/8 start` prepends half a beat.
+- `extend =8` grows the loop to eight beats.
+- `trim 2` removes two beats from the end.
+- `trim =4` shortens the loop to four beats.
+
+An absolute target is rejected if it would require the opposite operation.
+
+### Trim by note or gesture count
+
+The `n` and `g` suffixes count notes and gestures:
+
+- `trim 2n` removes the last two notes; `trim =4n` retains the first four.
+- `trim 1g start` removes the first gesture; `trim =3g start` retains the last
+  three gestures.
+
+These counts select a time boundary; they do not selectively delete events.
+`retain` keeps the adjacent rest, while `discard` also removes the rest between
+the boundary and the nearest surviving material. Start-edge trims mirror this
+behavior. An absolute count greater than the available material is rejected.
+
+### Trim empty space
 
 `trim start`, `trim end`, and `trim both` instead remove all unoccupied space
 before the first stored note onset, after the last note end, or at both sequence
-boundaries. These content-relative operations preserve note durations, internal
-rests, and gesture IDs; `trim both` computes both boundaries from the same
-original tape. They do not quantize the resulting length. An empty tape or a
-boundary with no unoccupied space is unchanged. If a trim would make the loop
-shorter than one of its notes, it is rejected rather than shortening that note.
+boundaries. They preserve note durations, internal rests, and gesture IDs.
+`trim both` computes both boundaries from the same original tape. The resulting
+length is not quantized.
+
+An empty tape or a boundary with no unoccupied space is unchanged. A trim is
+rejected if it would make the loop shorter than one of its notes.
 A note crossing the existing loop end leaves no trailing space for `trim end`;
 `trim both` still uses the stored note end and onset to compute its resulting
 extent. Boundary detection uses stored tape positions, not the phase offset or
 current playhead. During playback, the existing loop-edit reconciliation keeps
 a surviving sounding note active and maps the playhead onto the rebased sequence.
+
+### Effects and restrictions
 
 Duration/count trimming and extension preserve the time spacing of surviving
 material rather than scaling it. Notes cut by a duration/count trim boundary
@@ -73,8 +88,8 @@ destination stays silent until the next note start in the copied timeline.
 ## Transposition
 
 Transposition shifts the pitch of live and playback notes on one channel. It is
-non-destructive: recordings, loop lengths, and timing are unchanged, and
-offsets are session-local (not saved).
+non-destructive: recordings, loop lengths, and timing are unchanged. Session
+saves include transposition offsets; profile loads preserve compatible offsets.
 
 Each channel has a signed semitone offset, starting at zero. Notes sent after
 a change use the new offset. Notes already sounding keep their pitch until their

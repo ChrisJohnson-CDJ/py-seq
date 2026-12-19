@@ -25,7 +25,7 @@ from py_seq.plugin_api import (
 
 class DiagnosticPlugin(PluginBase):
     descriptor = PluginDescriptor(
-        plugin_id="diagnostic",
+        plugin_id="DIAGNOSTIC",
         name="Diagnostic",
         description="Exercises the Py-SEQ plugin extension points.",
         version="1.0",
@@ -189,3 +189,5 @@ DIAGNOSTIC_DEFINITION = PluginDefinition(
     DiagnosticPlugin.descriptor,
     DiagnosticPlugin,
 )
+
+PLUGIN_DEFINITION = DIAGNOSTIC_DEFINITION

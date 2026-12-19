@@ -6,10 +6,9 @@ The playback path is:
 Tape -> PlaybackScheduler -> Articulator -> MidiOutputAdapter -> MIDI sink
 ```
 
-`FourChannelSession` builds four independent paths and coordinates them on one
-transport. Each channel has its own tape length and phase. The internal clock
-uses 960 ticks per beat. Playback scheduling is tick-driven; it does not depend
-on the Pygame redraw rate.
+`FourChannelSession` coordinates independent channel paths on one transport.
+Each channel has its own tape length and phase. The internal clock uses 960
+ticks per beat. Playback follows ticks, not the Pygame redraw rate.
 
 ## Scheduling
 
@@ -36,15 +35,17 @@ because the loop wrapped.
 
 ## Articulation and MIDI output
 
-[`articulator/core.py`](../articulator/core.py) turns scheduler events and
-optional live input into semantic note actions. Playback sounds at genuine
-onsets; entering an already-active interval does not start a note. A new
-playback onset releases any previous note before retriggering. Live input takes
-priority on the focused channel. When live input ends, playback does not
-resume in the middle of an interval; it waits for a later onset.
-Subtractive modes use silent control input instead of live audition. Punch-out
-is a specific exception to the usual mid-interval rule: a surviving suffix can
-sound immediately. See [subtractive recording](recording.md#subtractive-recording).
+[`articulator/core.py`](../articulator/core.py) turns scheduler events and live
+input into note actions.
+
+- Playback sounds at genuine onsets. Entering an already-active interval does
+  not start a note.
+- A new playback onset releases the previous note before retriggering.
+- Live input takes priority on the focused channel. When it ends, playback
+  waits for a later onset rather than resuming mid-interval.
+- Subtractive modes use silent control input instead of live audition.
+  Punch-out is an exception to the mid-interval rule: a surviving suffix can
+  sound immediately. See [subtractive recording](recording.md#subtractive-recording).
 
 [`midi_output/core.py`](../midi_output/core.py) maps note actions to Mido
 messages on a configured MIDI channel. `CollectingMidiSink` supports tests
@@ -62,12 +63,11 @@ automatic phase resets, and orderly shutdown.
 [`playback_coordinator/core.py`](../playback_coordinator/core.py) coordinates
 each channel's recorder, scheduler, articulator, and output. It accepts a
 non-empty tuple of channels whose recorders all start at the same tick.
-The optional
-[`py_seq/gui_runtime.py`](../py_seq/gui_runtime.py) advances the session on a
-host worker and hands immutable snapshots to the UI. Each snapshot identifies
-the latest processed command, allowing the UI to retire optimistic state
-after the corresponding authoritative state is published. Its clock and
-playback work are independent of GUI rendering.
+The optional [`py_seq/gui_runtime.py`](../py_seq/gui_runtime.py) advances the
+session on a host worker and hands immutable snapshots to the UI. Each snapshot
+identifies the latest processed command. The UI can use that marker to retire
+optimistic state once the authoritative state has arrived. Clock and playback
+work remain independent of rendering.
 
 See [`pygame_gui.md`](./pygame_gui.md) for user controls and command syntax.
 Relevant tests are in

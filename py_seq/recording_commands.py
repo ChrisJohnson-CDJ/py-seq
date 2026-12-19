@@ -92,7 +92,7 @@ class MidiOutputCommand(NamedTuple):
 
 class SessionCommand(NamedTuple):
     operation: str
-    name: str
+    name: str | None
 
 
 @dataclass(frozen=True)
@@ -554,16 +554,46 @@ def parse_session_command(command: str) -> SessionCommand:
     if not isinstance(command, str):
         raise TypeError("command must be a string")
     parts = command.strip().lower().split(maxsplit=2)
-    if len(parts) < 3:
-        raise ValueError("use 'session save {name}' or 'session load {name}'")
+    if len(parts) < 2:
+        raise ValueError("use 'session save [name]' or 'session load [name]'")
     resolve_keyword(parts[0], ("session",))
     operation = resolve_keyword(parts[1], ("save", "load"))
+    if len(parts) == 2:
+        if operation == "load":
+            raise ValueError("session load requires a filename")
+        return SessionCommand(operation, None)
     name = command.strip().split(maxsplit=2)[2].strip()
     if not name:
         raise ValueError("session name cannot be empty")
     if len(name) > 255:
         raise ValueError("session name must be at most 255 characters")
     return SessionCommand(operation, name)
+
+
+class ProfileCommand(NamedTuple):
+    operation: str
+    name: str | None
+
+
+def parse_profile_command(command: str) -> ProfileCommand:
+    """Parse profile save/load commands, allowing save without a filename."""
+    if not isinstance(command, str):
+        raise TypeError("command must be a string")
+    parts = command.strip().lower().split(maxsplit=2)
+    if len(parts) < 2:
+        raise ValueError("use 'profile save [name]' or 'profile load [name]'")
+    resolve_keyword(parts[0], ("profile",))
+    operation = resolve_keyword(parts[1], ("save", "load"))
+    if len(parts) == 2:
+        if operation == "load":
+            raise ValueError("profile load requires a filename")
+        return ProfileCommand(operation, None)
+    name = command.strip().split(maxsplit=2)[2].strip()
+    if not name:
+        raise ValueError("profile name cannot be empty")
+    if len(name) > 255:
+        raise ValueError("profile name must be at most 255 characters")
+    return ProfileCommand(operation, name)
 
 
 @dataclass(frozen=True)
@@ -654,11 +684,13 @@ __all__ = [
     "MidiConfigCommand",
     "MidiOutputCommand",
     "SessionCommand",
+    "ProfileCommand",
     "MuteCommand",
     "TransposeCommand",
     "parse_recording_sync_command",
     "parse_reset_command",
     "parse_session_command",
+    "parse_profile_command",
     "parse_mute_command",
     "parse_coalesce_command",
     "parse_transpose_command",

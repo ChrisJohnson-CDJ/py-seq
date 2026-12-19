@@ -36,6 +36,8 @@ from .recording_commands import (
     RESET_MODES,
     MidiConfigCommand,
     MidiOutputCommand,
+    ProfileCommand,
+    SessionCommand,
     parse_bpm_command,
     parse_extend_command,
     parse_length_command,
@@ -43,6 +45,7 @@ from .recording_commands import (
     parse_phase_navigation_command,
     parse_copy_command,
     parse_session_command,
+    parse_profile_command,
     parse_midi_output_command,
     parse_midi_config_command,
     parse_recording_sync_command,
@@ -53,7 +56,12 @@ from .recording_commands import (
     resolve_keyword,
 )
 from .midi_config import MidiConfig, UnassignedMidiSink, config_path, load_config
-from .plugin_profile import default_profile_path
+from .session_persistence import (
+    list_save_files,
+    save_base_name,
+    save_file_path,
+    suggest_numbered_base,
+)
 from .gui_runtime import (
     FourChannelGuiRuntime,
     GuiCommandQueueFull,
@@ -62,6 +70,7 @@ from .gui_runtime import (
     GuiIntentValue,
     GuiNotification,
     GuiSnapshot,
+    SaveRequest,
     occurrence_end_tick,
 )
 from .keyboard_composition import (
@@ -128,6 +137,7 @@ _GUI_COMMAND_KEYWORDS = (
     "tune",
     "undo",
     "session",
+    "profile",
     "channels",
 )
 logger = logging.getLogger(__name__)
@@ -154,6 +164,13 @@ class ParsedGuiCommand:
     channel_id: str | None = None
     value: GuiIntentValue = None
     bank_msb: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingSave:
+    kind: GuiIntentKind
+    phase: Literal["name", "overwrite"]
+    name: str | None = None
 
 
 class CommandHistory:
@@ -213,11 +230,12 @@ class CommandHistory:
 
 
 class CommandCompletion:
-    def __init__(self) -> None:
+    def __init__(self, plugin_names: Callable[[], tuple[str, ...]] | None = None) -> None:
         self._base: str | None = None
         self._candidates: list[str] = []
         self._index = -1
         self.preview: str | None = None
+        self._plugin_names = plugin_names or (lambda: ())
 
     def cancel(self) -> None:
         self._base = None
@@ -244,8 +262,7 @@ class CommandCompletion:
         self.preview = self._candidates[self._index]
         return self.preview, None
 
-    @staticmethod
-    def _find_candidates(text: str) -> tuple[list[str], str | None]:
+    def _find_candidates(self, text: str) -> tuple[list[str], str | None]:
         if not text.strip():
             return [], None
 
@@ -284,6 +301,14 @@ class CommandCompletion:
         prefix = text[:match.start()] if match else text
         token = match.group().lower() if match else ""
         context = prefix.split()
+        if len(context) == 2 and context[0].lower() == "plugin" and context[1].lower() == "add":
+            return [
+                f"{prefix}{name}" for name in self._plugin_names()
+                if name.casefold().startswith(token)
+            ], None
+        if len(context) == 2 and context[0].lower() in ("session", "profile") and context[1].lower() == "load":
+            names = list_save_files(token)
+            return [f"{prefix}{name}" for name in names], None
         if not context:
             keywords = (*_GUI_COMMAND_KEYWORDS, "quit")
         else:
@@ -291,7 +316,7 @@ class CommandCompletion:
                 command = resolve_keyword(context[0].lower(), _GUI_COMMAND_KEYWORDS)
                 if len(context) == 1:
                     keywords = {
-                        "plugin": ("status", "profile"),
+                        "plugin": ("add", "remove", "status"),
                         "midi": MIDI_CONFIG_TARGETS,
                         "reset": (*RESET_MODES, "hard"),
                         "start": RECORDING_START_MODES,
@@ -305,11 +330,9 @@ class CommandCompletion:
                         "display": ("beats", "seconds"),
                         "record": ("erase", "punch", "overdub"),
                         "session": ("save", "load"),
+                        "profile": ("save", "load"),
                         "channels": ("2", "4"),
                     }.get(command, ())
-                elif len(context) == 2 and command == "plugin":
-                    subcommand = resolve_keyword(context[1].lower(), ("status", "profile"))
-                    keywords = ("load", "save") if subcommand == "profile" else ()
                 elif len(context) == 2 and command == "midi":
                     target = resolve_keyword(context[1].lower(), MIDI_CONFIG_TARGETS)
                     keywords = (MIDI_LABEL_CLEAR,) if target == "label" else ()
@@ -387,31 +410,26 @@ def parse_gui_command(
         except ValueError as error:
             raise GuiCommandError(f"Invalid plugin command: {error}") from error
         try:
-            subcommand = (
-                resolve_keyword(parts[1].lower(), ("status", "profile"))
-                if len(parts) >= 2
-                else ""
-            )
+            subcommand = resolve_keyword(parts[1].lower(), ("add", "remove", "status")) if len(parts) >= 2 else ""
             if subcommand == "status" and len(parts) == 2:
                 return ParsedGuiCommand(GuiIntentKind.PLUGIN_STATUS)
-            if subcommand == "profile" and len(parts) == 4:
-                operation = resolve_keyword(parts[2].lower(), ("load", "save"))
-                kind = (
-                    GuiIntentKind.PLUGIN_PROFILE_LOAD
-                    if operation == "load"
-                    else GuiIntentKind.PLUGIN_PROFILE_SAVE
-                )
-                return ParsedGuiCommand(kind, value=parts[3])
+            if subcommand == "remove" and len(parts) == 2:
+                return ParsedGuiCommand(GuiIntentKind.PLUGIN_REMOVE)
+            if subcommand == "add" and len(parts) == 3:
+                return ParsedGuiCommand(GuiIntentKind.PLUGIN_ADD, value=parts[2])
         except ValueError as error:
             raise GuiCommandError(f"Invalid plugin command: {error}") from error
         raise GuiCommandError(
-            "use 'plugin status', 'plugin profile load PATH', "
-            "or 'plugin profile save PATH'"
+            "use 'plugin add NAME', 'plugin remove', or 'plugin status'"
         )
 
     if command_word == "session":
         parsed = parse_session_command(command_stripped)
         kind = GuiIntentKind.SESSION_SAVE if parsed.operation == "save" else GuiIntentKind.SESSION_LOAD
+        return ParsedGuiCommand(kind, value=parsed)
+    if command_word == "profile":
+        parsed = parse_profile_command(command_stripped)
+        kind = GuiIntentKind.PROFILE_SAVE if parsed.operation == "save" else GuiIntentKind.PROFILE_LOAD
         return ParsedGuiCommand(kind, value=parsed)
     if command_word == "channels":
         parts = command_stripped.lower().split()
@@ -825,7 +843,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
         command_mode = False
         command_text = ""
         command_history = CommandHistory()
-        completion = CommandCompletion()
+        completion = CommandCompletion(lambda: runtime.available_plugin_filenames())
         tuning_pitch: int | None = None
         show_seconds = False
         vertical_scale: VerticalScaleMode = "auto"
@@ -840,6 +858,32 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
         keyboard_feedback_until = 0.0
         pending_session_change: ParsedGuiCommand | None = None
         pending_save_request: int | None = None
+        pending_save: _PendingSave | None = None
+
+        def begin_save(kind: GuiIntentKind, name: str | None, *, overwrite: bool = False) -> None:
+            nonlocal pending_save, pending_save_request
+            nonlocal status_text, status_until, status_severity
+            save_type = "profile" if kind is GuiIntentKind.PROFILE_SAVE else "session"
+            if not name:
+                name = (
+                    snapshot.profile_base_name
+                    if kind is GuiIntentKind.PROFILE_SAVE
+                    else snapshot.session_base_name
+                )
+            if not name:
+                pending_save = _PendingSave(kind, "name")
+                status_text, status_until, status_severity = "Ready", 0.0, "info"
+                return
+            path = save_file_path(name, save_type)
+            if path.exists() and not overwrite:
+                pending_save = _PendingSave(kind, "overwrite", name)
+                status_text, status_until, status_severity = "Ready", 0.0, "info"
+                return
+            request_id = runtime.submit(kind, value=SaveRequest(name, overwrite))
+            command_history.submitted(request_id, f"{save_type} save {name}")
+            pending_save = None
+            if pending_session_change is not None:
+                pending_save_request = request_id
 
         def dispatch_composition(result) -> None:
             nonlocal status_text, status_until, status_severity, closing
@@ -1004,7 +1048,9 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                 command_text = preview + " "
                         if event.key == pygame.K_ESCAPE:
                             completion.cancel()
-                            if pending_session_change is not None:
+                            if pending_save is not None:
+                                pending_save = None
+                            elif pending_session_change is not None:
                                 if pending_save_request is None:
                                     pending_session_change = None
                             elif not command_text.strip():
@@ -1054,6 +1100,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                             if preview is not None:
                                 command_text = preview + " "
                         elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                            next_command_text = ""
                             if completion.preview is not None and (
                                 _tuning_pitch(completion.preview) is not None
                                 or _is_complete_command(
@@ -1062,7 +1109,35 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                             ):
                                 command_text = completion.preview
                             completion.cancel()
-                            if pending_session_change is not None:
+                            if pending_save is not None:
+                                try:
+                                    pending = pending_save
+                                    if pending.phase == "overwrite":
+                                        choice = command_text.strip().lower()
+                                        if choice in ("y", "yes"):
+                                            begin_save(pending.kind, pending.name, overwrite=True)
+                                        elif choice in ("n", "no"):
+                                            assert pending.name is not None
+                                            save_type = (
+                                                "profile" if pending.kind is GuiIntentKind.PROFILE_SAVE
+                                                else "session"
+                                            )
+                                            next_command_text = suggest_numbered_base(
+                                                save_base_name(pending.name), save_type
+                                            )
+                                            pending_save = _PendingSave(pending.kind, "name")
+                                        else:
+                                            raise GuiCommandError("Enter Y or N, or Esc to cancel")
+                                    else:
+                                        name = command_text.strip()
+                                        if not name:
+                                            raise GuiCommandError("Enter a filename, or Esc to cancel")
+                                        begin_save(pending.kind, name)
+                                except (GuiCommandError, GuiCommandQueueFull, GuiHostUnavailable, ValueError, OSError) as error:
+                                    status_text = str(error)
+                                    status_until = time.monotonic() + 5
+                                    status_severity = "error"
+                            elif pending_session_change is not None:
                                 try:
                                     if pending_save_request is not None:
                                         raise GuiCommandError("Waiting for session save")
@@ -1084,7 +1159,8 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                         )
                                         if save.kind is not GuiIntentKind.SESSION_SAVE:
                                             raise GuiCommandError("Use 'session save NAME', 'no', or 'cancel'")
-                                        pending_save_request = runtime.submit(save.kind, value=save.value)
+                                        assert isinstance(save.value, SessionCommand)
+                                        begin_save(save.kind, save.value.name)
                                 except (GuiCommandError, GuiCommandQueueFull, GuiHostUnavailable, TypeError, ValueError) as error:
                                     status_text = str(error)
                                     status_until = time.monotonic() + 5
@@ -1105,6 +1181,9 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                     )
                                     if command.kind in (GuiIntentKind.CHANNEL_MODE, GuiIntentKind.SESSION_LOAD):
                                         pending_session_change = command
+                                    elif command.kind in (GuiIntentKind.PROFILE_SAVE, GuiIntentKind.SESSION_SAVE):
+                                        assert isinstance(command.value, (ProfileCommand, SessionCommand))
+                                        begin_save(command.kind, command.value.name)
                                     elif command.kind is LocalGuiIntentKind.VERTICAL_SCALE:
                                         if command.value == "fixed":
                                             vertical_scale = "fixed"
@@ -1144,7 +1223,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                                 except GuiHostUnavailable as error:
                                     status_text = str(error)
                                     closing = True
-                            command_text = ""
+                            command_text = next_command_text
                             command_history.reset_navigation()
                         else:
                             character = getattr(event, "unicode", "")
@@ -1368,6 +1447,12 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                 (
                     status_text
                     if status_severity == "error"
+                    else (
+                        f"Overwrite {save_file_path(pending_save.name or '', 'profile' if pending_save.kind is GuiIntentKind.PROFILE_SAVE else 'session').name}? [Y/N]"
+                        if pending_save.phase == "overwrite"
+                        else "Save as:"
+                    )
+                    if pending_save is not None
                     else "Saving session..."
                     if pending_save_request is not None
                     else "Save current session: 'session save NAME', 'no' to discard, or 'cancel'"
@@ -1447,7 +1532,6 @@ def main(argv: list[str] | None = None) -> int:
             session,
             midi_config=config,
             midi_config_path=path,
-            performance_profile_path=default_profile_path(),
         )
         runtime.connect_configured_midi()
         if args.midi_in is not None or args.midi_out or config.last_channel_count != channel_count:

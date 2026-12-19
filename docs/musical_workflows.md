@@ -13,12 +13,15 @@ flowchart LR
 
 ## Capture and develop a motif
 
-Record a short gesture into an undefined loop, then stop recording to establish
-its length. Add material with overdub, or enable coalescing before overdubbing
-to influence how the incoming gesture joins surviving material. To create a
-related phrase, stop recording, select another channel, and copy from the
-original. Copying is destructive to the destination and requires both channels
-to be free of active or pending recording.
+1. Record a short gesture into an undefined loop, then stop recording to
+   establish its length.
+2. Add material with overdub. Optionally enable coalescing first to influence
+   how the incoming gesture joins surviving material.
+3. To create a related phrase, stop recording, select another channel, and copy
+   from the original.
+
+Copying overwrites the destination. Neither channel can have active or pending
+recording.
 
 Use pitch replace to retain the copied rhythm while performing different notes,
 or transpose the channel for a non-destructive pitch shift. See

@@ -1,157 +1,82 @@
-# Session persistence API
+# Profile and session persistence
 
-The Python API and Pygame command entry can save and load session state.
-Use `session save NAME` or `session load NAME` in command entry. Loading offers
-to save the current session and switches to the saved channel mode.
+Profiles and sessions use a common versioned JSON format in `./saves`.
+Profile files end in `.profile.json` and session files in `.session.json`.
+Either load command can load either kind of file.
+Both file types appear in load completion. If a name is given without a suffix
+and both files exist, the profile is selected; specify the full suffix to
+choose the session.
 
-## What is saved
+## Saving and loading
 
-A session file contains:
+| Command | Purpose |
+| --- | --- |
+| `profile save [NAME]` | Save configuration |
+| `session save [NAME]` | Save configuration and musical state |
+| `profile load NAME` | Apply configuration and preserve compatible musical state |
+| `session load NAME` | Replace musical state and configuration |
 
-- **Loop lengths** (in ticks) for each of the two or four channels
-- **Normalized phase offsets** (in ticks) for each channel
-- **Recorded note data** for each loop:
-  - Pitch (0–127)
-  - Velocity (1–127)
-  - Start time (relative to loop origin, in ticks)
-  - Duration (in ticks)
-  - Gesture ID (preserved exactly, including shared IDs across notes)
-- **Global tempo** (BPM)
-- **Format version** (for compatibility)
+When saving without a name, the application reuses the most recent name for
+that command type. If there is no associated name, it asks for one. Profile and
+session associations are independent.
 
-## What is NOT saved
+Existing files require overwrite confirmation. If you decline, the application
+suggests the next numbered name; you can edit it. Escape cancels the prompt.
 
-- Playback position (global tick)
-- Transport state (running or stopped)
-- Recording state (armed, idle, or recording)
-- Pending recording operations
-- MIDI device configuration (managed separately)
-- Per-channel MIDI program or bank settings
-- Transposition, mute, recording mode, and synchronization settings
-- Articulator/voice state
-- An in-progress tempo transition (only its current stepped BPM is saved)
+Stop transport and recording before loading. A profile load applies
+configuration while preserving compatible musical state. A session load
+replaces musical state; when loading a profile, it creates empty loops instead.
+The application validates and stages a load before replacing the active
+configuration and plugin.
+
+## Saved data
+
+Both file types include:
+
+- Channel count, tempo, loop lengths, and phase-lock settings.
+- Logical MIDI routes and MIDI clock and transport output modes.
+- Recording and reset configuration, and skipped channels.
+- Plugin configuration and function-key bindings.
+
+Sessions also contain loop notes, phase offsets, transposition, and mute state.
+Plugin configuration includes effective default values. You can edit a saved
+file and reload it to change plugin settings or bindings; invalid edits are
+rejected.
+
+Neither file type stores active transport or recording state, playback
+position, pending operations, articulator voices, or an in-progress tempo
+transition. The application manages MIDI device configuration separately.
+
+### MIDI output on load
+
+Loading restores the output modes while transport is stopped. Transport `on`
+sends a MIDI Start message; `off` and `auto` send Stop. If a MIDI output fails,
+the load remains applied and a warning reports that external devices may not
+have received the message.
+Plugin add and remove commands change only the active configuration. Save
+explicitly to persist those changes.
 
 ## Python API
 
-Use an existing `FourChannelSession` and a `pathlib.Path`. For this example,
-stop transport and recording before loading. The helper `session_file_path`
-constructs a path in the standard session directory:
+`save_profile`, `save_session_save`, `load_profile`, and `load_session_save`
+in `py_seq.session_persistence` use the unified format. They accept explicit
+`pathlib.Path` paths, and load helpers require a matching channel count.
+The GUI prepares a matching session when necessary and restores the MIDI
+output modes; the session-level load helpers do not own MIDI realtime output.
 
-```python
-from py_seq.session_persistence import load_session, save_session, session_file_path
+Saves are atomic and accept an `overwrite` keyword. Pass `overwrite=False` to
+require exclusive creation. The lower-level helpers default to overwriting, so
+interactive callers must obtain confirmation themselves.
 
-path = session_file_path("my_session")
-save_session(session, path)
-load_session(session, path)
-```
+The older `save_session` and `load_session` helpers use a separate legacy
+format; they do not implement unified profile/session semantics. Older files
+are not automatically migrated or restored by the GUI.
 
-`save_session` does not require the transport to be stopped or recording to be
-idle. It snapshots committed tape contents and the current BPM, not pending
-recording operations. A file is written atomically using a temporary file and
-rename. Save and load propagate errors to the caller.
-Saving refuses to overwrite a session file with a different channel count.
-The Python `load_session` target must have the same count as the file; the GUI
-prepares a matching session when loading a different mode.
+## Notes
 
-`load_session` replaces the current loops and tempo and requires stopped
-transport and recording state `IDLE`. Playback position is not restored; the
-saved phase offset is placed at the current tick. **A failed load is not
-guaranteed to leave the session unchanged.** For example, overlapping notes in
-an otherwise valid file can fail during insertion after tempo or tape contents
-have already been changed. Keep a separate backup before loading.
+- Session notes retain pitch, velocity, timing, and gesture IDs; runtime tape
+  IDs are reassigned on loading.
+- Empty and zero-length loops are supported.
+- There is no autosave, MIDI file import/export, or undo for a load.
 
-## Session storage location
-
-`sessions_dir()` uses `$XDG_DATA_HOME/py-seq/sessions` if `XDG_DATA_HOME` is
-absolute, otherwise `~/.local/share/py-seq/sessions`, on all platforms.
-`session_file_path(name)` adds `.json`; names cannot be empty, start with a
-dot, or contain `/` or `\`. The save and load functions also accept other
-explicit paths.
-
-## Session file format
-
-Session files are JSON with the following structure:
-
-```jsonc
-{
-  "version": 3,
-  "bpm": 120.0,
-  "ticks_per_beat": 960,
-  "channels": [
-    {
-      "length_ticks": 3840,
-      "phase_offset_ticks": 240,
-      "notes": [
-        {
-          "start": 0,
-          "duration": 480,
-          "pitch": 60,
-          "velocity": 90,
-          "gesture_id": 1
-        }
-      ]
-    },
-    // ... three more channels
-  ]
-}
-```
-
-The format is versioned. Version 4 stores two-channel sessions; versions 2 and
-3 store four-channel sessions. Versions 3 and 4 save phase offsets; version 2 remains
-readable and defaults each offset to zero. All require a `gesture_id` for
-every note.
-
-## Implementation details
-
-### Round-trip fidelity
-
-Saving and loading a session preserves:
-
-- Note pitch, velocity, start time, and duration exactly
-- Gesture IDs, including gesture associations shared across notes or channels
-- Loop lengths (down to individual ticks)
-- Global tempo (floating-point BPM)
-- Note timings that cross loop boundaries (not split or retriggered)
-
-Fractional-beat note positions are preserved exactly.
-
-### Phase behavior
-
-Loading places each saved phase position at the load tick; source zero is
-correspondingly offset by the saved amount. Global playback position is not
-restored. Older version 2 sessions load with zero offsets.
-
-### Atomic writes
-
-Session files are written atomically using a temporary file and rename operation. This ensures that a failed save does not corrupt an existing session file.
-
-### Compatibility
-
-Sessions saved with py-seq format version 2, 3 or 4 require:
-
-- The same `ticks_per_beat` resolution (currently fixed at 960)
-- Compatible BPM range (greater than 0 and at most 300)
-- Valid MIDI note data (pitch 0–127, velocity 1–127)
-
-An incompatible version or invalid data raises an error; see the partial-load
-warning above.
-
-## Notes on musical content
-
-- **Silence** (zero-length loops) is preserved and can be loaded.
-- **Empty loops** (nonzero length, no notes) are supported.
-- **Polyphonic content** is not supported; each loop is monophonic and stores individual note events.
-- **Note IDs** (tape storage IDs) are not preserved; each load assigns new IDs
-  from the tape's allocation sequence. Gesture IDs are distinct and are preserved.
-
-## Limitations
-
-- **Autosave** is not implemented; callers must save explicitly.
-- **MIDI file import/export** is not supported; sessions use the native JSON format.
-- **Individual channel import/export** is not supported; sessions are all-or-nothing.
-- **Session metadata** (creation date, author, tags) is not stored.
-- **Undo/versioning** is not built in; save and load are discrete operations.
-
----
-
-For command syntax and GUI controls, see [docs/pygame_gui.md](pygame_gui.md).
+For command syntax and GUI controls, see [pygame_gui.md](pygame_gui.md).

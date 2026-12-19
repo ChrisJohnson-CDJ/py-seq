@@ -104,23 +104,23 @@ def test_queued_channel_switch_publishes_two_channel_snapshot():
 
 
 def test_load_switches_channel_mode_and_failed_load_preserves_session(tmp_path, monkeypatch):
-    from py_seq.session_persistence import save_session
+    from py_seq.session_persistence import save_session_save
 
     session, _ = make_session()
     runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
-    four_path = tmp_path / "four.json"
-    save_session(session, four_path)
+    monkeypatch.chdir(tmp_path)
+    four_path = tmp_path / "saves" / "four.session.json"
+    save_session_save(session, four_path)
     two = FourChannelSession((960, 1920), 90, session.routes[:2])
     two.tape(0).insert(IntervalInsert(10, 10, 60, 90, 8))
-    path = tmp_path / "two.json"
-    save_session(two, path)
-    monkeypatch.setattr("py_seq.gui_runtime.session_file_path", lambda name: tmp_path / f"{name}.json")
+    path = tmp_path / "saves" / "two.session.json"
+    save_session_save(two, path)
     runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.SESSION_LOAD, value="two"), 0)
     assert runtime.session.channel_count == 2
     assert runtime.session.bpm == 90
     assert runtime.session.tape(0).intervals()[0].pitch == 60
     current = runtime.session
-    bad = tmp_path / "bad.json"
+    bad = tmp_path / "saves" / "bad.session.json"
     bad.write_text('{"version": 4, "channels": []}', encoding="utf-8")
     with pytest.raises(ValueError):
         runtime._apply_intent(GuiIntent(2, 0, GuiIntentKind.SESSION_LOAD, value="bad"), 0)
@@ -172,7 +172,7 @@ def test_partial_plugin_deletion_failure_stops_transport_and_reports_failure(
     runtime.plugin_host.configure(
         (
             PluginConfiguration(
-                "diagnostic",
+                "DIAGNOSTIC",
                 True,
                 {
                     "mutation_enabled": True,
@@ -189,14 +189,14 @@ def test_partial_plugin_deletion_failure_stops_transport_and_reports_failure(
         raise RuntimeError("reconciliation failed")
 
     monkeypatch.setattr(session.coordinator, "delete_interval", delete_then_fail)
-    runtime.plugin_host.dispatch_action("diagnostic", "test_mutation")
+    runtime.plugin_host.dispatch_action("DIAGNOSTIC", "test_mutation")
     runtime._drain_plugin_operations(0)
 
     assert session.tape(0).intervals() == ()
     assert not session.transport_running
     diagnostic = cast(
         DiagnosticPlugin,
-        runtime.plugin_host._instances["diagnostic"].plugin,
+        runtime.plugin_host._instances["DIAGNOSTIC"].plugin,
     )
     assert diagnostic.last_operation_result is not None
     assert "failed after changing musical state" in diagnostic.last_operation_result
@@ -214,7 +214,7 @@ def test_core_operation_failure_without_tape_change_still_recovers_transport(
     runtime.plugin_host.configure(
         (
             PluginConfiguration(
-                "diagnostic",
+                "DIAGNOSTIC",
                 True,
                 {
                     "mutation_enabled": True,
@@ -231,12 +231,12 @@ def test_core_operation_failure_without_tape_change_still_recovers_transport(
     monkeypatch.setattr(
         session.coordinator, "delete_interval", fail_before_mutation
     )
-    runtime.plugin_host.dispatch_action("diagnostic", "test_mutation")
+    runtime.plugin_host.dispatch_action("DIAGNOSTIC", "test_mutation")
     runtime._drain_plugin_operations(0)
 
     diagnostic = cast(
         DiagnosticPlugin,
-        runtime.plugin_host._instances["diagnostic"].plugin,
+        runtime.plugin_host._instances["DIAGNOSTIC"].plugin,
     )
     assert session.tape(0).intervals() == (interval,)
     assert not session.transport_running
@@ -253,30 +253,17 @@ def test_failed_plugin_action_reports_rejection_not_success():
             "Queues a pending operation",
             "1.0",
             1,
-            actions=(PluginAction("queue", "Queue"),),
+            actions=(PluginAction("queue", "Queue"), PluginAction("fail", "Fail")),
         )
 
         def on_action(self, action_id):
-            del action_id
-            self.context.request_operation(DeleteNoteOperation(0, 1))
-
-    class FailingAction(PluginBase):
-        descriptor = PluginDescriptor(
-            "failing",
-            "Failing",
-            "Action failure test",
-            "1.0",
-            1,
-            actions=(PluginAction("fail", "Fail"),),
-        )
-
-        def on_action(self, action_id):
-            del action_id
-            raise RuntimeError("action failed")
+            if action_id == "queue":
+                self.context.request_operation(DeleteNoteOperation(0, 1))
+            else:
+                raise RuntimeError("action failed")
 
     registry = PluginRegistry()
     registry.register(PluginDefinition(QueueOperation.descriptor, QueueOperation))
-    registry.register(PluginDefinition(FailingAction.descriptor, FailingAction))
     session, _ = make_session()
     interval = session.tape(0).insert(IntervalInsert(10, 100, 60, 90, 1))
     runtime = FourChannelGuiRuntime(
@@ -285,13 +272,12 @@ def test_failed_plugin_action_reports_rejection_not_success():
         plugin_registry=registry,
         plugin_configurations=(
             PluginConfiguration("operation", True),
-            PluginConfiguration("failing", True),
         ),
     )
     runtime._initialize_plugins()
     runtime.plugin_host.dispatch_action("operation", "queue")
     runtime._commands.put_nowait(
-        GuiIntent(1, 0, GuiIntentKind.PLUGIN_ACTION, "failing", "fail")
+        GuiIntent(1, 0, GuiIntentKind.PLUGIN_ACTION, "operation", "fail")
     )
 
     runtime._process_pending()
@@ -300,8 +286,6 @@ def test_failed_plugin_action_reports_rejection_not_success():
     assert any(item.kind == "plugin_fault" for item in notifications)
     assert any(item.kind == "command_rejected" for item in notifications)
     assert not any(item.kind == "command_applied" for item in notifications)
-    assert session.tape(0).intervals() == ()
-    session.undo(0)
     assert session.tape(0).intervals() == (interval,)
     runtime.close()
 
@@ -314,7 +298,7 @@ def test_diagnostic_delete_uses_manual_undo_and_releases_active_note():
     runtime.plugin_host.configure(
         (
             PluginConfiguration(
-                "diagnostic",
+                "DIAGNOSTIC",
                 True,
                 {
                     "mutation_enabled": True,
@@ -325,7 +309,7 @@ def test_diagnostic_delete_uses_manual_undo_and_releases_active_note():
         )
     )
 
-    runtime.plugin_host.dispatch_action("diagnostic", "test_mutation")
+    runtime.plugin_host.dispatch_action("DIAGNOSTIC", "test_mutation")
     runtime._drain_plugin_operations(0)
 
     assert session.tape(0).intervals() == ()
@@ -343,7 +327,7 @@ def test_rejected_diagnostic_delete_preserves_existing_undo_checkpoint():
     runtime.plugin_host.configure(
         (
             PluginConfiguration(
-                "diagnostic",
+                "DIAGNOSTIC",
                 True,
                 {
                     "mutation_enabled": True,
@@ -354,7 +338,7 @@ def test_rejected_diagnostic_delete_preserves_existing_undo_checkpoint():
         )
     )
 
-    runtime.plugin_host.dispatch_action("diagnostic", "test_mutation")
+    runtime.plugin_host.dispatch_action("DIAGNOSTIC", "test_mutation")
     runtime._drain_plugin_operations(0)
 
     session.undo(0)
@@ -362,9 +346,7 @@ def test_rejected_diagnostic_delete_preserves_existing_undo_checkpoint():
     runtime.close()
 
 
-def test_optional_missing_profile_is_silent_and_invalid_load_keeps_active_stack(
-    tmp_path,
-):
+def test_plugin_startup_does_not_restore_independent_profile(tmp_path):
     session, _ = make_session()
     missing_startup_profile = tmp_path / "missing.json"
     runtime = FourChannelGuiRuntime(
@@ -374,21 +356,6 @@ def test_optional_missing_profile_is_silent_and_invalid_load_keeps_active_stack(
     assert runtime.plugin_host.order == ()
     assert runtime.drain_notifications() == ()
 
-    runtime.plugin_host.configure((PluginConfiguration("diagnostic", True),))
-    invalid_profile = tmp_path / "invalid.json"
-    invalid_profile.write_text(
-        '{"version": 1, "plugins": [{"id": "missing"}]}',
-        encoding="utf-8",
-    )
-    intent = GuiIntent(
-        1,
-        0,
-        GuiIntentKind.PLUGIN_PROFILE_LOAD,
-        value=str(invalid_profile),
-    )
-    with pytest.raises(PluginError, match="not registered"):
-        runtime._apply_intent(intent, 0)
-    assert runtime.plugin_host.order == ("diagnostic",)
     runtime.close()
 
 
@@ -2923,8 +2890,8 @@ def test_plugin_function_keys_ignore_command_mode_and_key_repeat(monkeypatch):
     session, _ = make_session()
     real_runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
     real_runtime.plugin_host.apply_configuration(
-        (PluginConfiguration("diagnostic", True),),
-        (PluginBinding("F1", "diagnostic", "toggle_enabled"),),
+        (PluginConfiguration("DIAGNOSTIC", True),),
+        (PluginBinding("F1", "DIAGNOSTIC", "toggle_enabled"),),
     )
     submitted = []
 
@@ -2995,7 +2962,7 @@ def test_plugin_function_keys_ignore_command_mode_and_key_repeat(monkeypatch):
     actions = [item for item in submitted if item[0] is GuiIntentKind.PLUGIN_ACTION]
     assert len(actions) == 2
     assert all(
-        kwargs == {"channel_id": "diagnostic", "value": "toggle_enabled"}
+        kwargs == {"channel_id": "DIAGNOSTIC", "value": "toggle_enabled"}
         for _, kwargs in actions
     )
     assert submitted[-1][0] is GuiIntentKind.SHUTDOWN

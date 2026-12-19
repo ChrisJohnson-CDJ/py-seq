@@ -407,27 +407,13 @@ def test_gui_command_parser_maps_text_to_typed_intents():
         parse_gui_command("st beat", selected_channel_id=selected_channel)
 
 
-def test_plugin_profile_commands_parse_quoted_paths_and_reject_bad_syntax():
+def test_plugin_commands_and_removed_profile_syntax():
     status = parse_gui_command("plugin status", selected_channel_id="channel-1")
     assert status.kind is GuiIntentKind.PLUGIN_STATUS
-
-    load = parse_gui_command(
-        'plugin profile load "my profiles/live set.json"',
-        selected_channel_id="channel-1",
-    )
-    assert load.kind is GuiIntentKind.PLUGIN_PROFILE_LOAD
-    assert load.value == "my profiles/live set.json"
-
-    save = parse_gui_command(
-        "plugin profile save live.json", selected_channel_id="channel-1"
-    )
-    assert save.kind is GuiIntentKind.PLUGIN_PROFILE_SAVE
-    assert save.value == "live.json"
     assert parse_gui_command(
         "plu sta", selected_channel_id="channel-1"
     ).kind is GuiIntentKind.PLUGIN_STATUS
-
-    with pytest.raises(GuiCommandError, match="use 'plugin status'"):
+    with pytest.raises(GuiCommandError, match="Invalid plugin command"):
         parse_gui_command("plugin profile load", selected_channel_id="channel-1")
 
 

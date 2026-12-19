@@ -389,13 +389,13 @@ def test_diagnostic_feedback_is_structured_and_disabled_plugins_are_not_polled()
     registry = PluginRegistry()
     registry.register(DIAGNOSTIC_DEFINITION)
     host = PluginHost(registry)
-    host.configure((PluginConfiguration("diagnostic", True),))
+    host.configure((PluginConfiguration("DIAGNOSTIC", True),))
     state = host.ui_state()
-    assert [entry.plugin_id for entry in state.feedback] == ["diagnostic"]
+    assert [entry.plugin_id for entry in state.feedback] == ["DIAGNOSTIC"]
     items = state.feedback[0].items
     assert items[0] == PluginFeedbackItem("Input velocity", "100", "OFF", 100 / 127)
     assert items[2] == PluginFeedbackItem("Input events", "0")
-    host.disable("diagnostic")
+    host.disable("DIAGNOSTIC")
     assert host.ui_state().feedback == ()
 
 

@@ -13,14 +13,18 @@ the previous checkpoint. Undo is rejected while that channel is recording.
 ## Recording lifecycle and synchronization
 
 An armed session may be waiting to start, actively recording, or waiting to
-stop. An undefined channel's first recording window establishes its loop
-length; time before a synchronized start is excluded. Subtractive modes and
-pitch replace do not define an empty loop.
+stop. For an undefined channel, the first recording window establishes its
+loop length. Time spent waiting for a synchronized start is not included.
+Subtractive modes and pitch replace do not define an empty loop.
 
-When no keyboard command is pending, Enter arms recording from `IDLE`, cancels
-a `WAITING_START`, and applies the existing manual-stop behavior while
-recording. When a keyboard command is pending, Enter is reserved for committing
-that command; Escape cancels the command before Enter can act on recording.
+When no keyboard command is pending, Enter does one of three things:
+
+- From `IDLE`, it arms recording.
+- From `WAITING_START`, it cancels the waiting start.
+- While recording, it applies the configured manual-stop behavior.
+
+When a keyboard command is pending, Enter commits that command instead.
+Escape cancels it before Enter can control recording.
 
 Press C to set start and stop to immediate and turn automatic reset off. A
 waiting start becomes active immediately (capture still requires the transport);
@@ -48,12 +52,17 @@ but commits immediately while waiting for the gesture-cycle closing start.
 The transport must run for capture to advance, even if the status is
 `RECORDING`; synchronized boundaries pause with the stopped transport.
 
-When changing channels, the old recording window is committed and an armed
-request moves to the new channel, applying the configured start condition
-again. A pending stop is canceled. Overwrite switches to overdub; the other
-recording modes remain selected. An active punch ends at the switch. If the
-new channel would reference itself for a loop-synchronized recording, the
-switch is rejected. Changing channels does not arm a disarmed session.
+### Changing channels
+
+Changing channels commits the old recording window. If recording is armed,
+the request moves to the new channel and applies the configured start condition
+again. Changing channels does not arm a disarmed session.
+
+At the switch, a pending stop is canceled and an active punch ends. Overwrite
+changes to overdub; other modes remain selected. The switch is rejected if the
+new channel would reference itself for a loop-synchronized recording.
+
+### Choosing start and stop conditions
 
 Start and stop modes default to immediate. Configure a reference channel before
 using loop-synchronized recording. A recording channel cannot reference
@@ -87,12 +96,15 @@ next reference wrap after Enter; `stop beat` similarly waits for a beat.
 - While stopped exactly on a not-yet-processed beat boundary, that boundary is
   eligible when transport starts. Beat counts pause with transport.
 
+### Gesture triggers
+
 Gesture starts count incoming `VOICE_START` events. A gesture already in
-progress when recording is armed does not count toward a gesture-synchronized
-start. Gesture stops count incoming `VOICE_END` events after recording starts,
-including ends from gestures already in progress. The start and stop counters
-are independent, so the gesture that triggers a start may also produce the
-first counted end. `VOICE_CHANGE` events never affect either counter.
+progress when recording is armed does not count as a start.
+
+Gesture stops count `VOICE_END` events after recording begins, including the
+end of a gesture that was already in progress. Start and stop counters are
+independent: the gesture that starts recording may also provide the first
+counted end. `VOICE_CHANGE` events do not affect either counter.
 
 - `stop gesture 2`: a normal gesture stop disarms recording on its second end.
 - `stop gesture 2 cycle` (or `cyc`, `cy`): the second end completes the
@@ -130,6 +142,8 @@ stop gesture 1 cycle:                            reached -- silence -- COMMIT
 With the cycle option, recording continues through the silence after the
 counted end; the closing gesture start commits at its onset and is not recorded.
 
+### MIDI transport triggers
+
 Transport start and stop triggers are configured independently. MIDI Start
 begins an armed, waiting recording. MIDI Stop commits an active recording.
 Enter cancels a waiting start or immediately commits a recording waiting for
@@ -157,16 +171,20 @@ flowchart TD
     Control --> Punch["Punch"]
 ```
 
-Pitch replace changes only the pitch of existing notes intersected by live input;
-their timing, velocity and gesture identity are unchanged. It does not create
-notes or define an empty loop. Live input still sounds over silence. A held live
-note replaces every note it intersects, and the last live pitch within each
-recorded note's half-open boundaries wins. If live input ends inside a replaced
-note, its sound continues until the recorded note ends. A voice change at or
-after the recorded end does not alter that note. Backslash cycles through pitch
-replace, punch (free-form erase), erase note, erase gesture, and overdub.
-Shift-backslash switches directly to overdub. Recording start and stop settings
-also apply to pitch replace.
+### Pitch replace
+
+Pitch replace changes the pitch of existing notes that intersect live input.
+Their timing, velocity, and gesture identity stay unchanged. It does not create
+notes or define an empty loop, but live input still sounds over silence.
+
+A held live note replaces every note it intersects. If several live pitches
+occur within a recorded note's half-open boundaries, the last one wins. If
+live input ends inside a replaced note, its sound continues to the recorded
+end. A voice change at or after that end does not change the note.
+
+Backslash cycles through pitch replace, punch (free-form erase), erase note,
+erase gesture, and overdub. Shift-backslash switches directly to overdub.
+Configured recording start and stop settings also apply to pitch replace.
 
 Overwrite and pitch replace are mutually exclusive: enabling either switches
 off the other. Pressing its key again while armed returns to overdub without
@@ -202,16 +220,20 @@ or contiguous same-gesture material under the playhead. Pitch and velocity do
 not select the target; a trigger in a rest does nothing. Repeated note-ons
 trigger independently, while note-offs and zero-velocity note-ons do not erase.
 
-In punch mode, the first held input note starts erasing at the playhead; the
-last corresponding note-off ends the punch. Repeated note-ons of the same
-pitch each require a corresponding note-off. The erased interval may cross the
-loop boundary or span multiple loops. Stopping recording closes an active punch
-at the stop position. The sounding note stops at punch-in; a surviving suffix
-sounds at punch-out. Erasures preserve loop length and all material outside the
-erased region. A split contiguous gesture keeps its original ID on the leading
-fragment and assigns new IDs to trailing fragments.
-For a gesture occupying the entire circular loop, a single hole leaves one
-connected fragment around the origin, which keeps its ID.
+### Punch
+
+The first held input note starts erasing at the playhead. The last corresponding
+note-off ends the punch. Repeated note-ons of the same pitch each need a
+corresponding note-off. Stopping recording also closes an active punch.
+
+The erased interval can cross a loop boundary or span multiple loops. The
+sounding note stops at punch-in; a surviving suffix sounds at punch-out.
+Loop length and material outside the erased region are preserved.
+
+When a contiguous gesture is split, its leading fragment keeps the original ID
+and trailing fragments receive new IDs. If a gesture fills the entire circular
+loop, one hole leaves one connected fragment around the origin; that fragment
+keeps its ID.
 
 ![A punch removes part of a gesture, leaving two independently identified fragments](assets/punch-before-after.svg)
 
@@ -220,14 +242,17 @@ Dashed lines mark the input gate; colors and `G` labels distinguish gesture IDs.
 
 ## Gesture coalescing
 
-Coalescing is off by default and applies to all channels; changing the selected
-channel does not reset it. When enabled, an overdub can adopt the gesture ID of
-an overlapped interval if some of that interval survives the edit. If the
-incoming gesture starts in empty space and crosses an interval's beginning,
-the surviving trailing fragment instead adopts the incoming ID. Fully covered
-intervals do not supply an ID. The status bar shows a red `COALESCE` label while
-the setting is on, including in overwrite and pitch replace modes, where it has
-no effect.
+Coalescing is off by default. It applies to all channels and stays set when
+you change channels. When enabled, it affects gesture IDs during overdub:
+
+- An incoming gesture can adopt the ID of an overlapped interval if part of
+  that interval survives.
+- If the incoming gesture starts in empty space and crosses an interval's
+  beginning, the surviving trailing fragment instead adopts the incoming ID.
+- A fully covered interval does not supply an ID.
+
+The status bar shows a red `COALESCE` label while the setting is on. The label
+also appears in overwrite and pitch replace modes, where coalescing has no effect.
 
 Turning coalescing off affects subsequent overdubs; it does not undo earlier
 gesture ID changes. Changing the setting during a held overdub closes the current

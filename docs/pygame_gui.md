@@ -14,7 +14,9 @@ Use `channels 2` or `channels 4` in command entry to start an empty session,
 or `session load NAME` to load a saved session and switch to its channel count.
 The interface offers `session save NAME`, `no` to discard, or `cancel` before
 replacing the current session. Stop transport and recording before switching
-or loading. `session save NAME` also saves without switching.
+or loading. `profile load NAME` applies configuration while preserving
+compatible musical state. Save commands also work without switching; see
+[profile and session persistence](session_persistence.md).
 
 ## Keys
 
@@ -79,9 +81,9 @@ idempotent and do not alter transport or phase.
 
 The `skip` command affects Tab and Page Up/Down navigation. Skipping the
 selected channel does not immediately change the selection. If every channel is
-skipped, navigation leaves the selection unchanged. Skip settings last for the
-application session. Skipped channels display a red `SKIPPED` label on their
-channel bar, alongside `MUTED` when applicable.
+skipped, navigation leaves the selection unchanged. Skip settings can be saved
+in a profile or session. Skipped channels display a red `SKIPPED` label on
+their channel bar, alongside `MUTED` when applicable.
 
 ## Commands
 
@@ -115,15 +117,20 @@ in MIDI device names or labels.
 
 ### Completion
 
-**Tab** previews matching keywords for the current command position; repeated
-presses cycle through matches. After a command word, Tab also suggests keywords
-for an empty token (for example, `midi `). It does nothing at an empty prompt.
-**Right Arrow** accepts the preview and adds a space; **Left Arrow** cancels it
-without changing the typed text. Enter accepts and submits a preview that forms
-a complete command; otherwise it submits the typed text. Any other key accepts
-the preview with a trailing space, then applies that key normally. For example,
-`mi`, Tab, `l`, Tab, Right Arrow produces `midi label `. Cancel the preview to
-keep the typed text unchanged.
+**Tab** previews matches for the current command position. Press it again to
+cycle through them. After a command word, Tab can also suggest an empty token,
+for example after `midi `. At an empty prompt, Tab does nothing.
+
+When a preview is visible:
+
+- **Right Arrow** accepts it and adds a space.
+- **Left Arrow** cancels it without changing the typed text.
+- **Enter** accepts and submits a complete preview; otherwise it submits the
+  typed text.
+- Any other key accepts the preview with a trailing space, then acts normally.
+
+For example, `mi`, Tab, `l`, Tab, Right Arrow produces `midi label `. Cancel
+the preview to keep the typed text unchanged.
 
 ### Keyword prefixes
 
@@ -140,9 +147,8 @@ the valid choices for that position.
 Prefixes apply only to keywords, not to counts, musical lengths, channel
 numbers, or MIDI device names.
 
-See the [command reference](commands.md) for all command syntax.
-Plugin profile and status commands are described in the
-[plugin architecture guide](plugins.md).
+See the [command reference](commands.md) for all command syntax and the
+[plugin guide](plugins.md) for plugin commands and configuration.
 
 ## Tuning
 
@@ -164,16 +170,16 @@ and [recording modes](recording.md#recording-modes).
 Recording status is shown as `IDLE`, `WAITING_START`, `RECORDING`, or
 `WAITING_STOP`; see the [state diagram](recording.md#recording-lifecycle-and-synchronization).
 
-The footer has two lines. The first shows the zero-based musical beat position
-rounded to 1/64 beat (for example, `BEAT 127:32`), recording status, start and
-stop modes and counts, reference channel, reset mode, and MIDI output modes.
-Fields are separated by `|` and spread across the available width; narrow
-windows truncate the line. Rounding is display-only; the internal tick position
-stays exact. The second line shows
-status messages or the active command prompt. During keyboard composition,
-the keycaps and prompt share this line with the current status message.
-The composer displays the entered sequence and a context prompt such as
-`Awaiting trigger condition`; it does not display suggested continuation keys.
+The footer has two lines:
+
+1. The first shows the zero-based beat position, recording status, start and
+   stop modes and counts, reference channel, reset mode, and MIDI output modes.
+   The beat is rounded to 1/64 for display, for example `BEAT 127:32`; the
+   internal tick stays exact. Fields are separated by `|` and may be truncated
+   in narrow windows.
+2. The second shows status messages or the command prompt. During keyboard
+   composition, the entered keycaps and context prompt share it with the
+   status. The composer does not suggest continuation keys.
 
 The interface supports displays of at least 800 × 600 pixels. Smaller windows
 use a deterministic clipped fallback and may not show all status details.

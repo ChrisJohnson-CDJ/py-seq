@@ -59,8 +59,7 @@ class TestParseSessionCommand:
             parse_session_command("session")
 
     def test_parse_session_missing_name(self) -> None:
-        with pytest.raises(ValueError, match="name|requires"):
-            parse_session_command("session save")
+        assert parse_session_command("session save") == SessionCommand("save", None)
 
     def test_parse_session_missing_name_load(self) -> None:
         with pytest.raises(ValueError, match="name|requires"):

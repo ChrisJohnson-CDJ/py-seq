@@ -5,8 +5,8 @@ The diagnostic plugin is a proof of concept for the
 counts scheduled recurrences and articulations, and can override input and
 effective output velocities. Counters and operation results are runtime-only.
 
-The plugin is explicitly registered and is inactive unless included and
-enabled in a performance profile. Its configuration supports:
+The plugin can be loaded with `plugin add diagnostic`. Its ID is `DIAGNOSTIC`
+and its display name is `Diagnostic`. Its configuration supports:
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
@@ -18,10 +18,14 @@ enabled in a performance profile. Its configuration supports:
 | `target_channel` | `0` | Zero-based target channel |
 | `target_interval_id` | `0` | Runtime interval ID; must be positive to delete |
 
-The plugin exposes `toggle_enabled`, `toggle_input_override`,
-`toggle_output_override`, and `test_mutation` actions. Function keys are
-configured by the performance profile; no key is bound automatically.
-`test_mutation` requests a performer-initiated deletion only when mutation is
-enabled and a positive target interval ID is configured. The host validates the
-target at execution and applies normal undo semantics. Runtime interval IDs
-are not persistent across session restoration.
+The plugin exposes four actions:
+
+- `toggle_enabled` enables or disables the plugin.
+- `toggle_input_override` and `toggle_output_override` control the overrides.
+- `test_mutation` requests a performer-initiated deletion.
+
+Function keys are configured in a saved profile or session; no key is bound
+automatically. `test_mutation` requires mutation to be enabled and a positive
+target interval ID. The host validates the target when it executes the request
+and applies normal undo semantics. Runtime interval IDs are not persistent
+across session restoration.
