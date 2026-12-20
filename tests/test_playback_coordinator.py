@@ -16,6 +16,27 @@ from recorder import Recorder
 from tape import IntervalInsert, Tape
 
 
+def echo_host(coordinator):
+    from plugins.entropy_echo import PLUGIN_DEFINITION
+    from py_seq.plugin_api import PluginConfiguration, PluginHost, PluginRegistry
+
+    registry = PluginRegistry()
+    registry.register(PLUGIN_DEFINITION)
+    host = PluginHost(registry, channel_count=lambda: len(coordinator.channels))
+    host.configure((PluginConfiguration(
+        "entropy_echo", True, {"source_channel": 1, "destination_channel": 0}
+    ),))
+    coordinator.set_plugin_callbacks(
+        natural_onset_observer=lambda channel, event: host.observe_recurrence(
+            channel, event.interval, event.tick
+        ),
+        articulation_transform=lambda channel, velocity, interval: host.transform_velocity(
+            velocity, channel, interval
+        ),
+    )
+    return host
+
+
 def build_coordinator(
     *,
     lengths: tuple[int, int] = (100, 150),
@@ -184,6 +205,64 @@ def test_articulation_velocity_override_does_not_change_stored_velocity_or_note_
     assert sinks[0].messages[0].velocity == 60
     assert sinks[0].messages[1].type == "note_off"
     assert coordinator.channels[0].scheduler.tape.intervals()[0].velocity == 90
+
+
+def test_echo_correlates_each_onset_in_a_multi_loop_scheduler_batch():
+    coordinator, sinks = build_coordinator(
+        lengths=(100, 100),
+        intervals=((IntervalInsert(0, 10, 60, 100, 1),
+                    IntervalInsert(40, 10, 62, 80, 2)), ()),
+    )
+    echo_host(coordinator)
+    coordinator.start(0)
+    coordinator.advance(250)
+    assert [
+        (message.note, message.velocity)
+        for message in sinks[0].messages if message.type == "note_on"
+    ] == [(60, 100), (62, 80), (60, 85), (62, 68), (60, 72), (62, 58)]
+    assert [item.velocity for item in coordinator.channels[0].scheduler.tape.intervals()] == [100, 80]
+
+
+def test_echo_mute_freeze_bypass_restore_and_synthetic_resume():
+    coordinator, sinks = build_coordinator(
+        lengths=(100, 100),
+        intervals=((IntervalInsert(0, 10, 60, 100, 1),), ()),
+    )
+    host = echo_host(coordinator)
+    coordinator.start(0)
+    coordinator.set_mute(0, True)
+    coordinator.advance(200)
+    coordinator.set_mute(0, False)
+    host.dispatch_action("entropy_echo", "toggle_freeze")
+    coordinator.advance(300)
+    host.dispatch_action("entropy_echo", "toggle_cv")
+    coordinator.advance(400)
+    host.dispatch_action("entropy_echo", "toggle_cv")
+    coordinator.advance(500)
+    host.dispatch_action("entropy_echo", "toggle_freeze")
+    coordinator.advance(600)
+    coordinator.stop(600)
+    coordinator.start(600)
+    host.dispatch_action("entropy_echo", "restore_dynamics")
+    coordinator.advance(700)
+    assert [
+        message.velocity for message in sinks[0].messages if message.type == "note_on"
+    ] == [100, 72, 100, 72, 61, 61, 100]
+
+
+def test_echo_seek_at_onset_does_not_advance_counter():
+    coordinator, sinks = build_coordinator(
+        lengths=(100, 100),
+        intervals=((IntervalInsert(0, 10, 60, 100, 1),), ()),
+    )
+    echo_host(coordinator)
+    coordinator.start(0)
+    coordinator.advance(100)
+    coordinator.seek(200)
+    coordinator.advance(300)
+    assert [
+        message.velocity for message in sinks[0].messages if message.type == "note_on"
+    ] == [100, 85, 85, 72]
 
 
 @pytest.mark.parametrize("mute_all", [False, True])

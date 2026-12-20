@@ -4,8 +4,8 @@ Plugins add optional performance behavior to Py-SEQ. They extend the looper
 without replacing its recording, keyboard, transport, or musical operations.
 
 Plugins are trusted Python code that runs inside the application. The API is
-provisional: the diagnostic plugin is the only current plugin, and there is
-no production musical transformation or general transformation language yet.
+provisional. Entropy Echo supplies CV decay and gate erosion; there is no
+general transformation language.
 
 ## Host and lifecycle
 
@@ -66,8 +66,8 @@ recording. A zero-velocity note-on is still treated as note-off.
 ### Natural scheduled onset recurrence
 
 A recurrence is a stored note's natural scheduled onset. It is counted each
-time playback crosses that onset, even on a muted channel. A natural onset at
-the initial transport position also counts.
+time playback crosses that onset, even on a muted channel. A natural onset at the initial transport position also counts. Starting
+transport again or resuming a suspended channel is synthetic, even at an onset.
 
 Starting, seeking, resetting, or resuming inside an already-active note does
 not create a recurrence. The onset callback belongs to the scheduler batch
@@ -83,12 +83,41 @@ reassign them. Plugins must not serialize them as durable associations.
 The synchronous velocity hook composes in configured plugin order. It may
 change the effective note-on velocity but never changes stored tape velocity.
 The host retains MIDI range validation, output gating, and note-off handling.
+Within a scheduler batch, each natural onset is observed before the matching
+articulation is transformed; operations still wait until the batch finishes.
+Each articulation receives its own interval, including when a batch crosses
+multiple onsets.
+
+Within one tape lifetime an unchanged `VoiceInterval` retains its object
+identity. An edited interval or one restored after removal has a new object
+identity, even if its numerical ID is reused. Object identity is runtime-only;
+do not serialize it. Disabled plugins do not observe tape changes and must
+invalidate any identity-based state on re-enable.
+
+### Loop traversals
+
+An enabled plugin can return a tuple of channel indices from
+`traversal_channels()` and receive `on_traversal(channel, tick)` after a
+subscribed channel completes a loop. The runtime divides catch-up into
+complete scheduler batches at loop and internal scheduling boundaries, and
+drains operations between batches. Suspended channels do not traverse.
+Subscriptions are validated; callback failures fault the plugin. The runtime
+stops transport and reports an error if catch-up exceeds 1,024 sub-batches.
 
 ## Structural operations
 
 Plugins do not edit tapes directly. They request an operation through
-`context.request_operation(operation)`. The only supported request is a
-validated `DeleteNoteOperation`.
+`context.request_operation(operation)`. Supported requests are a validated
+`DeleteNoteOperation`, performer-action-only `TransferEchoOperation`, and
+traversal-only `ErodeGateOperation`.
+Echo transfer replaces a destination with a delayed source tape snapshot;
+the host validates recording state, aligns the phase, reconciles playback, and
+creates a manual undo checkpoint.
+Erosion carries a tape revision, ordered non-overlapping tick ranges and a
+budget. The host rejects stale or unavailable targets, checks the requested
+ranges against occupied gate, applies the batch through existing tape editing
+and reports the actual removed ticks. Autonomous erosion invalidates the
+affected manual undo checkpoint.
 
 The session and coordinator validate the target, edit the tape, reconcile
 playback, and manage undo. A deletion target consists of a channel index and
@@ -100,7 +129,12 @@ current scheduler batch and before the next advance. When transport is stopped,
 it processes them after the current command or event without waiting for a
 future tick. Targets are checked again at execution.
 
-Plugin actions and recurrence callbacks may request operations. Input and
+Plugin actions and recurrence or traversal callbacks may request deletion;
+only actions may request an echo transfer and only traversal callbacks may
+request erosion. Actions, traversal callbacks and result callbacks can read
+immutable tape state. An action can cancel its plugin's pending erosion
+requests. Change callbacks can inspect the causal request ID.
+Input and
 articulation transformations, lifecycle callbacks, change/result observers,
 and GUI rendering may not. Observers cannot create recursive operation cascades.
 
@@ -150,10 +184,13 @@ controls appear disabled during command entry.
 
 ### Plugin feedback
 
-In a two-channel session, the plugin panel also displays structured feedback.
+In a two-channel session, the plugin panel also displays structured feedback;
+the panel is hidden when no plugin is relevant.
 An enabled plugin can implement `feedback()` and return a tuple of immutable
 `PluginFeedbackItem` values. Each item has a label and value, plus optional state
 and progress from 0 to 1.
+An optional compact string supplies the corresponding four-channel status
+text; rendering remains entirely host-owned.
 
 The worker calls `feedback()`, not the renderer. Disabled and faulted plugins
 are not polled; invalid returns or callback failures fault the plugin. Plugins
@@ -166,8 +203,8 @@ configured target. Counters are runtime-only.
 
 ## Deferred
 
-Phase 1 does not provide persistent note or lineage identities, production
-transformation policies, autonomous structural-transformation policies,
+The API does not provide persistent note or lineage identities, a general
+structural-transformation language,
 plugin-owned GUI components, plugin threads, or rollback of arbitrary
 plugin-owned state. A configuration editor and interactive function-key
 binding are deferred.

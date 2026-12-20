@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 class TapeError(Exception):
@@ -162,6 +162,17 @@ class Tape:
         """Return an immutable point-in-time view for edit planning."""
         return TapeSnapshot(self._length_ticks, self.intervals())
 
+    def _retain_unchanged(
+        self, candidate: dict[int, VoiceInterval]
+    ) -> dict[int, VoiceInterval]:
+        return {
+            interval_id: (
+                self._intervals[interval_id]
+                if self._intervals.get(interval_id) == interval else interval
+            )
+            for interval_id, interval in candidate.items()
+        }
+
     def restore(self, snapshot: TapeSnapshot) -> None:
         """Restore a validated snapshot without reusing future interval IDs."""
         if not isinstance(snapshot, TapeSnapshot):
@@ -176,7 +187,14 @@ class Tape:
         if self.snapshot() != snapshot:
             self._length_ticks = snapshot.length_ticks
             self._length_provisional = snapshot.length_ticks == 0
-            self._intervals = intervals
+            self._intervals = {
+                interval_id: (
+                    self._intervals[interval_id]
+                    if self._intervals.get(interval_id) == interval
+                    else replace(interval)
+                )
+                for interval_id, interval in intervals.items()
+            }
             self._next_id = max(self._next_id, max(intervals, default=0) + 1)
             self._revision += 1
 
@@ -331,8 +349,21 @@ class Tape:
         self._validate_non_overlapping(candidate.values())
         if candidate != self._intervals:
             self._revision += 1
-        self._intervals = candidate
+        self._intervals = self._retain_unchanged(candidate)
         self._next_id = next_id
+
+    def replace_contents(
+        self, length_ticks: int, intervals: tuple[IntervalInsert, ...]
+    ) -> None:
+        """Replace the whole tape with validated material and fresh IDs."""
+        candidate = Tape(length_ticks)
+        candidate._next_id = self._next_id
+        candidate.replace(TapeEdit(frozenset(), intervals))
+        self._length_ticks = candidate._length_ticks
+        self._length_provisional = candidate._length_provisional
+        self._intervals = candidate._intervals
+        self._next_id = candidate._next_id
+        self._revision += 1
 
     def clear(self) -> None:
         """Atomically empty the tape without reusing IDs during its lifetime."""
@@ -420,7 +451,7 @@ class Tape:
         self._validate_non_overlapping(candidate.values(), length_ticks=new_length)
 
         self._length_ticks = new_length
-        self._intervals = candidate
+        self._intervals = self._retain_unchanged(candidate)
         if new_length == 0:
             self._length_provisional = True
         self._revision += 1
@@ -480,7 +511,7 @@ class Tape:
             )
 
         self._length_ticks = new_length
-        self._intervals = candidate
+        self._intervals = self._retain_unchanged(candidate)
         if new_length == 0:
             self._length_provisional = True
         self._revision += 1
@@ -540,7 +571,7 @@ class Tape:
 
         self._validate_non_overlapping(candidate.values(), length_ticks=new_length)
         self._length_ticks = new_length
-        self._intervals = candidate
+        self._intervals = self._retain_unchanged(candidate)
         self._next_id = next_id
         self._length_provisional = False
         self._revision += 1

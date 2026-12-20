@@ -1,7 +1,8 @@
 # Plugins
 
-Plugins add optional behavior to Py-SEQ. The diagnostic plugin is a
-proof of concept, not a musical effect. Plugins are trusted Python code:
+Plugins add optional behavior to Py-SEQ. Entropy Echo provides CV decay,
+delayed snapshot transfer and gate erosion; the diagnostic plugin is a proof of concept.
+Plugins are trusted Python code:
 discovery imports modules from `./plugins` into the application process.
 Only install plugins you trust.
 
@@ -52,6 +53,7 @@ rejected. The same workflow works with session saves and loads. See
 Plugin commands affect only the active configuration. Save explicitly to
 persist changes; plugins are not automatically restored on startup. Runtime
 counters, faults, pending requests, and active transport state are not saved.
+See [Entropy Echo](plugins/entropy_echo.md) for its controls and current scope.
 See [profiles and sessions](session_persistence.md) and the [plugin API](plugin_api.md).
 
 ## Developer reference

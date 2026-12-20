@@ -23,7 +23,10 @@ class ViewLayout:
     command_feedback: Rect
 
 
-def resolve_layout(pygame, size: tuple[int, int], channel_count: int, has_controls: bool) -> ViewLayout:
+def resolve_layout(
+    pygame, size: tuple[int, int], channel_count: int, has_controls: bool,
+    has_plugin: bool = True,
+) -> ViewLayout:
     """Reserve footer and controls first; distribute remaining pixels deterministically.
 
     Below MINIMUM_SIZE, regions shrink to fit and may have zero height. Text and
@@ -48,7 +51,7 @@ def resolve_layout(pygame, size: tuple[int, int], channel_count: int, has_contro
     content_bottom = max(top, controls_top - min(DEFAULT_THEME.gap, controls_top - top))
     available = content_bottom - top
     gap = min(DEFAULT_THEME.gap, available // max(1, channel_count - 1))
-    if channel_count == 2:
+    if channel_count == 2 and has_plugin:
         lane_area = max(available // 2, min(available, channel_minimum))
         gap = min(gap, lane_area)
     else:
@@ -62,7 +65,7 @@ def resolve_layout(pygame, size: tuple[int, int], channel_count: int, has_contro
         channels.append(pygame.Rect(inset, y, inner_width, current_height))
         y += current_height + (gap if index + 1 < channel_count else 0)
     panel = None
-    if channel_count == 2:
+    if channel_count == 2 and has_plugin:
         panel_top = min(content_bottom, y + min(DEFAULT_THEME.gap, content_bottom - y))
         panel = pygame.Rect(inset, panel_top, inner_width, content_bottom - panel_top)
     controls = (

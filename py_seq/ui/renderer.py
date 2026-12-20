@@ -472,10 +472,6 @@ def _draw_plugin_feedback(pygame, screen, fonts, rect, plugin_ui):
             _draw_text(screen, _truncate_text(summary, font, width), font, PLUGIN_ACCENT, (x, y))
             y += 18
         for plugin in plugin_ui.feedback:
-            if y + 14 > rect.bottom:
-                break
-            _draw_text(screen, _truncate_text(plugin.name, font, width), font, SECONDARY, (x, y))
-            y += 18
             for item in plugin.items:
                 if y + 14 > rect.bottom:
                     break
@@ -490,19 +486,6 @@ def _draw_plugin_feedback(pygame, screen, fonts, rect, plugin_ui):
                     pygame.draw.rect(screen, PLUGIN_ACCENT,
                                      pygame.Rect(meter.x, meter.y, round(80 * item.progress), meter.height))
                 y += 18
-        for control in plugin_ui.controls:
-            if y + 14 > rect.bottom:
-                break
-            state = "FAULTED" if control.faulted else (
-                "DISABLED" if not control.enabled else
-                "ON" if control.active is True else
-                "OFF" if control.active is False else "READY"
-            )
-            value = f" {control.value}" if control.value else ""
-            text = f"{control.key} {control.label}{value} · {state}"
-            color = LOOP_BOUNDARY if control.faulted else SECONDARY if not control.enabled else PRIMARY
-            _draw_text(screen, _truncate_text(text, font, width), font, color, (x, y))
-            y += 18
 
 
 def _draw_transport(pygame, screen, fonts, snapshot, rect):
@@ -572,14 +555,33 @@ def _draw_transport(pygame, screen, fonts, snapshot, rect):
         plugin_label = plugin_ui.label
         if plugin_ui.status:
             plugin_label = f"{plugin_label} · {plugin_ui.status}".strip(" ·")
-        if plugin_ui.feedback and plugin_ui.feedback[0].items:
-            item = plugin_ui.feedback[0].items[0]
-            plugin_label = f"{plugin_label} · {item.label}: {item.value}".strip(" ·")
-        plugin_label = _truncate_text(
-            plugin_label, fonts["small_bold"], max(0, status_x - next_x - 12)
-        )
-        if plugin_label:
-            _draw_text(screen, plugin_label, fonts["small_bold"], PLUGIN_ACCENT, (next_x, 21))
+        if plugin_ui.feedback and len(snapshot.channels) == 4:
+            compact = [
+                item.compact if item.compact is not None else
+                f"{item.label}:{item.value}" + (f" {item.state}" if item.state else "")
+                for item in plugin_ui.feedback[0].items
+            ]
+            plugin_label = " ".join(
+                part for part in (plugin_ui.label, plugin_ui.status, *compact) if part
+            )
+        elif plugin_ui.feedback:
+            details = " · ".join(
+                f"{item.label}: {item.value}" + (f" {item.state}" if item.state else "")
+                for item in plugin_ui.feedback[0].items
+            )
+            plugin_label = f"{plugin_label} · {details}".strip(" ·")
+        if len(snapshot.channels) == 4:
+            plugin_label = _truncate_text(
+                plugin_label, fonts["small"], max(0, rect.width - 40)
+            )
+            if plugin_label:
+                _draw_text(screen, plugin_label, fonts["small"], PLUGIN_ACCENT, (20, 35))
+        else:
+            plugin_label = _truncate_text(
+                plugin_label, fonts["small_bold"], max(0, status_x - next_x - 12)
+            )
+            if plugin_label:
+                _draw_text(screen, plugin_label, fonts["small_bold"], PLUGIN_ACCENT, (next_x, 21))
         midi_status = _truncate_text(midi_status, fonts["small"], width - status_x - 20)
         _draw_text(screen, midi_status, fonts["small"], status_color, (status_x, 21))
 
@@ -673,14 +675,18 @@ def _draw_ui(
     width, height = screen.get_size()
     screen.fill(BACKGROUND)
     plugin_ui = snapshot.plugin_ui
-    layout = resolve_layout(pygame, (width, height), len(snapshot.channels), bool(plugin_ui.controls))
+    has_plugin = bool(snapshot.plugin_status or plugin_ui.controls or plugin_ui.feedback)
+    layout = resolve_layout(
+        pygame, (width, height), len(snapshot.channels), bool(plugin_ui.controls),
+        has_plugin,
+    )
     _draw_transport(pygame, screen, fonts, snapshot, layout.transport)
     top = layout.transport.bottom
     pygame.draw.line(
         screen,
         GRID,
-        (10, top - 5),
-        (width - 10, top - 5),
+        (10, top - (1 if len(snapshot.channels) == 4 and has_plugin else 5)),
+        (width - 10, top - (1 if len(snapshot.channels) == 4 and has_plugin else 5)),
     )
 
     for index, (channel, rect) in enumerate(zip(snapshot.channels, layout.channels)):

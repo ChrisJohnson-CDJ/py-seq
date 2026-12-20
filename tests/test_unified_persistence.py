@@ -17,7 +17,34 @@ from py_seq.session_persistence import (
     suggest_numbered_base,
 )
 from plugins.diagnostic import DIAGNOSTIC_DEFINITION
+from plugins.entropy_echo import PLUGIN_DEFINITION as ECHO_DEFINITION
 from tape import IntervalInsert, TapeOverlapError
+
+
+def test_echo_session_round_trip_restores_tape_and_config_but_not_decay(tmp_path):
+    sink = CollectingMidiSink()
+    session = FourChannelSession(
+        (100, 100), 120, (MidiRoute("A", 0, sink), MidiRoute("B", 1, sink))
+    )
+    interval = session.tape(1).insert(IntervalInsert(0, 10, 60, 100, 1))
+    registry = PluginRegistry()
+    registry.register(ECHO_DEFINITION)
+    host = PluginHost(registry, channel_count=lambda: session.channel_count)
+    host.configure((PluginConfiguration("entropy_echo", True, {"retention": 0.5}),))
+    host.observe_recurrence(1, interval, 0)
+    host.observe_recurrence(1, interval, 100)
+    assert host.transform_velocity(100, 1, interval) == 50
+    path = tmp_path / "echo.session.json"
+    save_session_save(session, path, plugin_host=host)
+
+    load_session_save(session, path, host)
+
+    restored = session.tape(1).intervals()[0]
+    assert restored.velocity == 100
+    assert host.configurations()[0].config["retention"] == 0.5
+    assert host.transform_velocity(100, 1, restored) == 100
+    host.shutdown()
+    session.close()
 
 
 @pytest.mark.parametrize("save", [save_profile, save_session_save])

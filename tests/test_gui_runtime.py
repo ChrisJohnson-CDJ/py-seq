@@ -30,6 +30,7 @@ from py_seq.gui_runtime import (
 from py_seq.plugin_api import (
     DeleteNoteOperation,
     PluginAction,
+    PluginActionRejected,
     PluginBase,
     PluginBinding,
     PluginConfiguration,
@@ -90,6 +91,48 @@ def test_two_channel_session_switch_and_navigation():
         runtime.session.tape(2)
     with pytest.raises(ValueError):
         runtime._channel_index("channel-3")
+    runtime.close()
+
+
+def test_channel_mode_rejects_echo_routing_not_available_in_new_session():
+    session, _ = make_session()
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.plugin_host.configure((PluginConfiguration(
+        "entropy_echo", True, {"source_channel": 2, "destination_channel": 3}
+    ),))
+    original = runtime.session
+    with pytest.raises(PluginError, match="not available"):
+        runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.CHANNEL_MODE, value=2), 0)
+    assert runtime.session is original
+    assert runtime.plugin_host.order == ("entropy_echo",)
+    runtime.close()
+
+
+def test_tape_change_reports_equal_interval_replaced_with_same_id():
+    session, _ = make_session()
+    tape = session.tape(1)
+    original = tape.insert(IntervalInsert(0, 10, 60, 100, 1))
+    saved = tape.snapshot()
+    changes = []
+
+    class Observer(PluginBase):
+        descriptor = PluginDescriptor("observer", "Observer", "Observes edits", "1", 1)
+
+        def on_musical_change(self, channel, created, changed, removed):
+            changes.append((channel, changed))
+
+    registry = PluginRegistry()
+    registry.register(PluginDefinition(Observer.descriptor, Observer))
+    runtime = FourChannelGuiRuntime(session, plugin_registry=registry)
+    runtime.plugin_host.configure((PluginConfiguration("observer", True),))
+    tape.clear()
+    tape.restore(saved)
+    runtime._record_tape_changes(0, None)
+
+    assert len(changes) == 1
+    assert changes[0][0] == 1
+    assert changes[0][1] == (original,)
+    assert changes[0][1][0] is not original
     runtime.close()
 
 
@@ -343,6 +386,380 @@ def test_rejected_diagnostic_delete_preserves_existing_undo_checkpoint():
 
     session.undo(0)
     assert session.tape(0).intervals() == (interval,)
+    runtime.close()
+
+
+def test_echo_transfer_drains_when_stopped_and_rejection_preserves_decay():
+    session, _ = make_session()
+    old = session.tape(1).insert(IntervalInsert(0, 100, 55, 100, 9))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.plugin_host.configure((PluginConfiguration("entropy_echo", True),))
+    host = runtime.plugin_host
+    host.observe_recurrence(1, old, 0)
+    host.observe_recurrence(1, old, 4800)
+    before = session.tape(1).snapshot()
+    host.dispatch_action("entropy_echo", "transfer_replace")
+    runtime._drain_plugin_operations(0)
+    assert session.tape(1).snapshot() == before
+    assert host.transform_velocity(100, 1, old) == 85
+    assert any(n.severity == "error" and "empty" in n.message
+               for n in runtime.drain_notifications())
+
+    source = session.tape(0).insert(IntervalInsert(3600, 300, 60, 90, 2))
+    host.dispatch_action("entropy_echo", "transfer_replace")
+    runtime._drain_plugin_operations(0)
+    copied = session.tape(1).intervals()
+    assert [(n.start, n.duration, n.pitch, n.velocity) for n in copied] == [
+        (240, 300, 60, 90)
+    ]
+    assert session.tape(0).intervals() == (source,)
+    assert host.transform_velocity(100, 1, old) == 100
+    assert _echo_feedback(runtime)["Material"] == "100% retained"
+    assert session.can_undo(1)
+    session.undo(1)
+    assert session.tape(1).snapshot() == before
+    runtime.close()
+
+
+def test_echo_transfer_revalidates_destination_index_at_execution():
+    from py_seq.plugin_api import TransferEchoOperation
+
+    session, _ = make_session()
+    session.tape(0).insert(IntervalInsert(0, 100, 60, 90, 1))
+    before = tuple(tape.snapshot() for tape in session.tapes)
+
+    class Requester(PluginBase):
+        descriptor = PluginDescriptor(
+            "requester", "Requester", "Requests transfer", "1", 1,
+            actions=(PluginAction("transfer", "Transfer"),),
+        )
+
+        def on_action(self, action_id):
+            self.context.request_operation(TransferEchoOperation(0, 9, 480))
+
+    registry = PluginRegistry()
+    registry.register(PluginDefinition(Requester.descriptor, Requester))
+    runtime = FourChannelGuiRuntime(session, plugin_registry=registry)
+    runtime.plugin_host.configure((PluginConfiguration("requester", True),))
+    runtime.plugin_host.dispatch_action("requester", "transfer")
+    runtime._drain_plugin_operations(0)
+    assert tuple(tape.snapshot() for tape in session.tapes) == before
+    assert any(n.severity == "error" for n in runtime.drain_notifications())
+    runtime.close()
+
+
+def test_echo_transfer_rejects_armed_destination_without_changing_undo_or_decay():
+    session, _ = make_session()
+    session.tape(0).insert(IntervalInsert(0, 100, 60, 90, 1))
+    old = session.tape(1).insert(IntervalInsert(0, 100, 55, 100, 2))
+    session.extend_loop(1, 10)
+    session.select_channel(1)
+    session.set_recording_armed(True)
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.plugin_host.configure((PluginConfiguration("entropy_echo", True),))
+    host = runtime.plugin_host
+    host.observe_recurrence(1, old, 0)
+    host.observe_recurrence(1, old, 4810)
+    before = session.tape(1).snapshot()
+    assert session.can_undo(1)
+
+    host.dispatch_action("entropy_echo", "transfer_replace")
+    runtime._drain_plugin_operations(0)
+
+    assert session.tape(1).snapshot() == before
+    assert session.can_undo(1)
+    assert host.transform_velocity(100, 1, old) == 85
+    assert any(n.severity == "error" and "recording" in n.message
+               for n in runtime.drain_notifications())
+    session.set_recording_armed(False)
+    runtime.close()
+
+
+def test_echo_transfer_releases_old_note_and_waits_for_copied_onset():
+    session, sinks = make_session()
+    source = session.tape(0).insert(IntervalInsert(3500, 500, 60, 90, 1))
+    session.tape(1).insert(IntervalInsert(0, 1000, 55, 100, 2))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.plugin_host.configure((PluginConfiguration("entropy_echo", True),))
+    session.toggle_transport()
+    runtime._advance_to(200)
+    sinks[1].messages.clear()
+    runtime.plugin_host.dispatch_action("entropy_echo", "transfer_replace")
+    runtime._drain_plugin_operations(200)
+    assert [(m.type, m.note) for m in sinks[1].messages if m.type in ("note_on", "note_off")] == [
+        ("note_off", 55)
+    ]
+    copied = session.tape(1).snapshot()
+    session.tape(0).remove(source.id)
+    assert session.tape(1).snapshot() == copied
+    runtime._advance_to(3980)
+    assert [m.note for m in sinks[1].messages if m.type == "note_on"] == [60]
+    runtime.close()
+
+
+@pytest.mark.parametrize("after_mutation", [False, True])
+def test_echo_transfer_core_failure_recovers_transport(monkeypatch, after_mutation):
+    session, sinks = make_session()
+    session.tape(0).insert(IntervalInsert(0, 100, 60, 90, 1))
+    old = session.tape(1).insert(IntervalInsert(0, 100, 55, 100, 2))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.plugin_host.configure((PluginConfiguration("entropy_echo", True),))
+    session.toggle_transport()
+    host = runtime.plugin_host
+    host.observe_recurrence(1, old, 4800)
+    before = session.tape(1).snapshot()
+    transfer = session.transfer_echo
+
+    def fail(source, destination, delay):
+        if after_mutation:
+            transfer(source, destination, delay)
+        raise RuntimeError("injected transfer failure")
+
+    monkeypatch.setattr(session, "transfer_echo", fail)
+    host.dispatch_action("entropy_echo", "transfer_replace")
+    runtime._drain_plugin_operations(0)
+    assert not session.transport_running
+    assert any(n.severity == "error" and "transfer failed" in n.message
+               for n in runtime.drain_notifications())
+    assert any(m.type == "note_off" for m in sinks[1].messages)
+    if not after_mutation:
+        assert session.tape(1).snapshot() == before
+        assert host.transform_velocity(100, 1, old) == 85
+    runtime.close()
+
+
+def make_erosion_runtime(*, seed=42, rate=0.25):
+    sinks = (CollectingMidiSink(), CollectingMidiSink())
+    session = FourChannelSession(
+        (960, 960), 120,
+        (MidiRoute("A", 0, sinks[0]), MidiRoute("B", 1, sinks[1])),
+    )
+    session.tape(0).insert(IntervalInsert(0, 100, 67, 90, 1))
+    session.tape(1).insert(IntervalInsert(0, 960, 60, 100, 2))
+    session.extend_loop(1, 240)
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.plugin_host.configure((PluginConfiguration(
+        "entropy_echo", True,
+        {"erosion_enabled": True, "erosion_rate": rate, "random_seed": seed},
+    ),))
+    return session, sinks, runtime
+
+
+def _echo_feedback(runtime):
+    feedback = runtime.plugin_host.ui_state().feedback[0]
+    return {item.label: item.value for item in feedback.items}
+
+
+def test_seeded_erosion_is_monotonic_budgeted_and_reports_retained_gate():
+    def run():
+        session, sinks, runtime = make_erosion_runtime()
+        host = runtime.plugin_host
+        host.dispatch_action("entropy_echo", "capture_baseline")
+        source = session.tape(0).snapshot()
+        assert session.can_undo(1)
+        session.toggle_transport()
+        runtime._advance_to(720)
+        assert [m.type for m in sinks[1].messages if m.type == "note_on"] == ["note_on"]
+        runtime._advance_to(1200)
+        assert sum(n.duration for n in session.tape(1).intervals()) == 720
+        assert not session.can_undo(1)
+        feedback = _echo_feedback(runtime)
+        assert feedback["Epoch"] == "1"
+        assert feedback["Material"] == "75% retained"
+        assert feedback["Erosion status"] == "REMOVED 240 TICKS"
+        occupied = [720]
+        snapshots = [session.tape(1).snapshot()]
+        for epoch in range(2, 31):
+            runtime._advance_to(epoch * 1200)
+            occupied.append(sum(n.duration for n in session.tape(1).intervals()))
+            snapshots.append(session.tape(1).snapshot())
+        assert occupied == sorted(occupied, reverse=True)
+        assert occupied[1] == 720
+        assert occupied[-1] == 0
+        assert _echo_feedback(runtime)["Material"] == "0% retained"
+        assert session.tape(0).snapshot() == source
+        runtime.close()
+        return snapshots
+
+    assert run() == run()
+
+
+def test_erosion_freeze_cancels_uncommitted_plan_and_pauses_epochs():
+    session, _, runtime = make_erosion_runtime(rate=1.0)
+    host = runtime.plugin_host
+    host.dispatch_action("entropy_echo", "capture_baseline")
+    before = session.tape(1).snapshot()
+    host.observe_traversal(1, 1200)
+    assert host._operations
+    host.dispatch_action("entropy_echo", "toggle_freeze")
+    assert not host._operations
+    runtime._drain_plugin_operations(0)
+    assert session.tape(1).snapshot() == before
+    assert _echo_feedback(runtime)["Erosion status"] == "CANCELLED"
+    session.toggle_transport()
+    runtime._advance_to(2400)
+    assert _echo_feedback(runtime)["Epoch"] == "1"
+    host.dispatch_action("entropy_echo", "toggle_freeze")
+    runtime._advance_to(3600)
+    assert session.tape(1).intervals() == ()
+    runtime.close()
+
+
+def test_manual_destination_edit_invalidates_baseline_until_recaptured():
+    session, _, runtime = make_erosion_runtime()
+    host = runtime.plugin_host
+    host.dispatch_action("entropy_echo", "capture_baseline")
+    assert _echo_feedback(runtime)["Material"] == "100% retained"
+    session.tape(1).remove(session.tape(1).intervals()[0].id)
+    runtime._record_tape_changes(0, None)
+    assert _echo_feedback(runtime)["Material"] == "unavailable"
+    with pytest.raises(PluginActionRejected, match="no gate material"):
+        host.dispatch_action("entropy_echo", "capture_baseline")
+    assert host.statuses()[0][1].value == "enabled"
+    runtime.close()
+
+
+def test_erosion_large_advance_processes_each_loop_and_is_bounded():
+    session, _, runtime = make_erosion_runtime(rate=0.0)
+    session.toggle_transport()
+    runtime._advance_to(5 * 1200)
+    assert _echo_feedback(runtime)["Epoch"] == "5"
+    with pytest.raises(RuntimeError, match="catch-up exceeded"):
+        runtime._advance_to(1030 * 1200)
+    assert not session.transport_running
+    runtime.close()
+
+
+def test_erosion_counts_traversals_before_and_at_midi_event():
+    session, _, runtime = make_erosion_runtime(rate=0.0)
+    session.toggle_transport()
+    runtime.clock_ns = lambda: 1_250_000_000
+    runtime.enqueue_midi_message(mido.Message("clock"))
+    runtime._process_pending()
+    assert session.current_tick == 2400
+    assert _echo_feedback(runtime)["Epoch"] == "2"
+    runtime.close()
+
+
+def test_erosion_counts_loop_coinciding_with_automatic_reset_and_midi():
+    session, _, runtime = make_erosion_runtime(rate=0.0)
+    session.configure_reset(ResetMode.BEAT, interval_ticks=1200)
+    session.toggle_transport()
+    runtime.clock_ns = lambda: 625_000_000
+    runtime.enqueue_midi_message(mido.Message("clock"))
+    runtime._process_pending()
+    assert _echo_feedback(runtime)["Epoch"] == "1"
+    runtime.close()
+
+
+def test_erosion_counts_traversals_before_and_at_manual_reset():
+    session, _, runtime = make_erosion_runtime(rate=0.0)
+    session.toggle_transport()
+    runtime._apply_intent(GuiIntent(1, 0, GuiIntentKind.RESET), 2400)
+    assert _echo_feedback(runtime)["Epoch"] == "2"
+    runtime.close()
+
+
+def test_erosion_rejects_stale_plan_without_changing_tape_or_undo():
+    session, _, runtime = make_erosion_runtime(rate=1.0)
+    host = runtime.plugin_host
+    host.dispatch_action("entropy_echo", "capture_baseline")
+    host.observe_traversal(1, 1200)
+    session.tape(1).insert(IntervalInsert(1100, 10, 72, 50, 5))
+    before = session.tape(1).snapshot()
+    runtime._drain_plugin_operations(0)
+    assert session.tape(1).snapshot() == before
+    assert session.can_undo(1)
+    assert any("stale" in n.message and n.severity == "error"
+               for n in runtime.drain_notifications())
+    runtime.close()
+
+
+def test_erosion_pauses_while_destination_is_recording():
+    session, _, runtime = make_erosion_runtime(rate=1.0)
+    session.select_channel(1)
+    session.set_recording_armed(True)
+    before = session.tape(1).snapshot()
+    runtime.plugin_host.observe_traversal(1, 1200)
+    runtime._drain_plugin_operations(0)
+    assert session.tape(1).snapshot() == before
+    assert _echo_feedback(runtime)["Erosion status"] == "PAUSED: recording"
+    assert _echo_feedback(runtime)["Epoch"] == "0"
+    session.set_recording_armed(False)
+    runtime.close()
+
+
+def test_erosion_enforces_candidate_and_selection_limits():
+    sinks = (CollectingMidiSink(), CollectingMidiSink())
+    routes = (MidiRoute("A", 0, sinks[0]), MidiRoute("B", 1, sinks[1]))
+    session = FourChannelSession((9600, 9600), 120, routes)
+    session.tape(1).insert(IntervalInsert(0, 9600, 60, 100, 1))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.plugin_host.configure((PluginConfiguration("entropy_echo", True, {
+        "erosion_enabled": True, "erosion_rate": 1.0,
+        "subdivision": "1/120", "random_seed": 1,
+    }),))
+    runtime.plugin_host.observe_traversal(1, 9600)
+    runtime._drain_plugin_operations(0)
+    assert sum(n.duration for n in session.tape(1).intervals()) == 9600 - 256 * 32
+    runtime.close()
+
+    session = FourChannelSession((1_000_000, 1_000_000), 120, routes)
+    session.tape(1).insert(IntervalInsert(0, 1_000_000, 60, 100, 1))
+    runtime = FourChannelGuiRuntime(session, clock_ns=lambda: 0)
+    runtime.plugin_host.configure((PluginConfiguration(
+        "entropy_echo", True, {"erosion_enabled": True}
+    ),))
+    before = session.tape(1).snapshot()
+    runtime.plugin_host.observe_traversal(1, 1_000_000)
+    runtime._drain_plugin_operations(0)
+    assert session.tape(1).snapshot() == before
+    assert _echo_feedback(runtime)["Erosion status"] == "UNAVAILABLE: work limit"
+    runtime.close()
+
+
+def test_eroded_fragments_reset_decay_but_unaffected_interval_retains_it():
+    session, _, runtime = make_erosion_runtime()
+    tape = session.tape(1)
+    tape.clear()
+    affected = tape.insert(IntervalInsert(0, 500, 60, 100, 2))
+    unaffected = tape.insert(IntervalInsert(600, 100, 64, 100, 3))
+    runtime._record_tape_changes(0, None)
+    host = runtime.plugin_host
+    for interval in (affected, unaffected):
+        host.observe_recurrence(1, interval, 0)
+        host.observe_recurrence(1, interval, 1200)
+    session.erode_gate(1, tape.revision, ((100, 20),))
+    runtime._record_tape_changes(0, None)
+    fragments = [n for n in tape.intervals() if n.pitch == 60]
+    assert all(host.transform_velocity(100, 1, n) == 100 for n in fragments)
+    assert tape.intervals()[-1] is unaffected
+    assert host.transform_velocity(100, 1, unaffected) == 85
+    runtime.close()
+
+
+@pytest.mark.parametrize("after_mutation", [False, True])
+def test_erosion_core_failure_stops_transport_and_releases_notes(monkeypatch, after_mutation):
+    session, sinks, runtime = make_erosion_runtime(rate=1.0)
+    session.toggle_transport()
+    host = runtime.plugin_host
+    host.dispatch_action("entropy_echo", "capture_baseline")
+    host.observe_traversal(1, 1200)
+    before = session.tape(1).snapshot()
+    erode = session.erode_gate
+
+    def fail(channel, revision, ranges):
+        if after_mutation:
+            erode(channel, revision, ranges)
+        raise RuntimeError("injected erosion failure")
+
+    monkeypatch.setattr(session, "erode_gate", fail)
+    runtime._drain_plugin_operations(0)
+    assert not session.transport_running
+    assert any(m.type == "note_off" for m in sinks[1].messages)
+    assert any("erosion failed" in n.message and n.severity == "error"
+               for n in runtime.drain_notifications())
+    assert (session.tape(1).snapshot() != before) is after_mutation
     runtime.close()
 
 

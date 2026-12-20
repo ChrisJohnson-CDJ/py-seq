@@ -111,6 +111,22 @@ def test_insert_allocates_ids_and_preserves_query_semantics():
     assert tape.by_gesture(43) == (head, tail)
 
 
+def test_replace_contents_is_atomic_and_allocates_fresh_ids():
+    tape = Tape(100)
+    original = insert(tape, 0, 10)
+    before = tape.snapshot()
+    with pytest.raises(TapeOverlapError):
+        tape.replace_contents(100, (
+            IntervalInsert(0, 20, 60, 90, 1),
+            IntervalInsert(10, 20, 62, 90, 2),
+        ))
+    assert tape.snapshot() == before
+    tape.replace_contents(200, (IntervalInsert(190, 20, 64, 80, 3),))
+    result = tape.intervals()[0]
+    assert result.id > original.id
+    assert (tape.length_ticks, result.start, result.duration) == (200, 190, 20)
+
+
 def test_tape_revision_changes_only_when_content_changes():
     tape = Tape(10)
     tape.clear()

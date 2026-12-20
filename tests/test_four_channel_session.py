@@ -3223,6 +3223,140 @@ def test_copy_loop_copies_length_notes_origin_and_transpose():
     session.close()
 
 
+def test_transfer_echo_replaces_with_shifted_circular_snapshot_and_manual_undo():
+    session, _ = make_session((960, 480, 960, 960))
+    for data in ((100, 50, 60, 90, 7), (150, 50, 62, 80, 7),
+                 (600, 200, 65, 70, 8)):
+        session.tape(0).insert(IntervalInsert(*data))
+    previous = session.tape(1).insert(IntervalInsert(0, 20, 50, 60, 12))
+    source = session.tape(0).snapshot()
+    before = session.tape(1).snapshot()
+    session.advance(300)
+    session.coordinator.set_phase_origin(0, 300, 180)
+    session.set_phase_offset(0, 200)
+    session.set_transpose_offset(0, 5)
+    session.set_transpose_offset(1, -2)
+
+    session.transfer_echo(0, 1, 300)
+
+    copied = session.tape(1).intervals()
+    assert session.tape(0).snapshot() == source
+    assert session.tape(1).length_ticks == 960
+    assert [(n.start, n.duration, n.pitch, n.velocity) for n in copied] == [
+        (400, 50, 60, 90), (450, 50, 62, 80), (900, 200, 65, 70)
+    ]
+    assert copied[0].gesture_id == copied[1].gesture_id != copied[2].gesture_id
+    assert {item.gesture_id for item in copied}.isdisjoint({7, 8, 12})
+    assert all(item.id > previous.id for item in copied)
+    assert session.phase_origin_tick(1) == session.phase_origin_tick(0) == 180
+    assert session.phase_offset_tick(1) == session.phase_offset_tick(0) == 200
+    assert session.transpose_offset(1) == -2
+    assert session.can_undo(1)
+    session.undo(1)
+    assert session.tape(1).snapshot() == before
+    session.close()
+
+
+def test_transfer_echo_allows_recording_source_but_rejects_recording_destination():
+    from py_seq.four_channel_session import SessionOperationRejected
+
+    session, _ = make_session((960, 960, 960, 960))
+    session.tape(0).insert(IntervalInsert(0, 100, 60, 90, 1))
+    session.set_recording_armed(True)
+    session.transfer_echo(0, 1, 240)
+    assert session.tape(1).intervals()[0].start == 240
+    with pytest.raises(SessionOperationRejected, match="recording"):
+        session.transfer_echo(1, 0, 240)
+    session.set_recording_armed(False)
+    session.close()
+
+
+def test_transfer_echo_snapshots_committed_source_while_note_is_pending():
+    session, _ = make_session((960, 960, 960, 960))
+    session.tape(0).insert(IntervalInsert(100, 50, 60, 90, 7))
+    session.toggle_transport()
+    session.set_recording_armed(True)
+    session.process_midi_message(mido.Message("note_on", note=64, velocity=80), 10)
+    session.transfer_echo(0, 1, 240)
+    copied = session.tape(1).snapshot()
+    assert [(n.start, n.pitch) for n in copied.intervals] == [(340, 60)]
+
+    session.process_midi_message(mido.Message("note_off", note=64), 20)
+    assert len(session.tape(0).intervals()) == 2
+    assert session.tape(1).snapshot() == copied
+    assert copied.intervals[0].gesture_id not in {
+        item.gesture_id for item in session.tape(0).intervals()
+    }
+    session.set_recording_armed(False)
+    session.close()
+
+
+def test_transfer_echo_keeps_transport_running_when_source_is_suspended():
+    session, _ = make_session((960, 960, 960, 960))
+    session.tape(0).insert(IntervalInsert(0, 100, 60, 90, 1))
+    session.toggle_transport()
+    for channel in (0, 2, 3):
+        session.coordinator.suspend_playback(channel, 0)
+    session.transfer_echo(0, 1, 240)
+    assert session.transport_running
+    assert session.schedulers[1].running
+    session.close()
+
+
+def test_erode_gate_splits_gesture_without_retriggering_surviving_material():
+    session, sinks = make_session((960, 960, 960, 960))
+    original = session.tape(1).insert(IntervalInsert(0, 800, 60, 90, 7))
+    session.toggle_transport()
+    session.advance(100)
+    removed = session.erode_gate(1, session.tape(1).revision, ((240, 240),))
+    intervals = session.tape(1).intervals()
+    assert removed == 240
+    assert [(n.start, n.duration) for n in intervals] == [(0, 240), (480, 320)]
+    assert intervals[0].id == original.id
+    assert intervals[0].gesture_id != intervals[1].gesture_id
+    assert [(m.type, m.note) for m in sinks[1].messages if m.type in ("note_on", "note_off")] == [
+        ("note_on", 60)
+    ]
+    session.advance(480)
+    assert [(m.type, m.note) for m in sinks[1].messages if m.type in ("note_on", "note_off")] == [
+        ("note_on", 60), ("note_off", 60), ("note_on", 60)
+    ]
+    session.close()
+
+
+def test_erode_gate_rejects_stale_or_unoccupied_plan_and_preserves_undo():
+    from py_seq.four_channel_session import SessionOperationRejected
+
+    session, _ = make_session((960, 960, 960, 960))
+    tape = session.tape(1)
+    tape.insert(IntervalInsert(0, 240, 60, 90, 7))
+    session.extend_loop(1, 10)
+    before = tape.snapshot()
+    assert session.can_undo(1)
+    with pytest.raises(SessionOperationRejected, match="stale"):
+        session.erode_gate(1, tape.revision - 1, ((0, 10),))
+    with pytest.raises(SessionOperationRejected, match="occupied"):
+        session.erode_gate(1, tape.revision, ((230, 20),))
+    assert tape.snapshot() == before
+    assert session.can_undo(1)
+    session.erode_gate(1, tape.revision, ((20, 10),))
+    assert not session.can_undo(1)
+    session.close()
+
+
+def test_erode_gate_handles_wrap_and_single_tick_holes():
+    session, _ = make_session((960, 960, 960, 960))
+    tape = session.tape(1)
+    tape.insert(IntervalInsert(800, 300, 60, 90, 7))
+    assert session.erode_gate(1, tape.revision, ((100, 20), (800, 1))) == 21
+    intervals = tape.intervals()
+    assert sum(n.duration for n in intervals) == 279
+    assert all((n.pitch, n.velocity) == (60, 90) for n in intervals)
+    assert tape.at(100) is None and tape.at(800) is None
+    assert tape.at(99) is not None and tape.at(801) is not None
+    session.close()
+
+
 def test_copy_preserves_distinct_stored_phase_and_playhead():
     session, _ = make_session((960, 960, 960, 960))
     session.advance(300)

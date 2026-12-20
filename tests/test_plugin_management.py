@@ -14,6 +14,7 @@ def test_discovery_and_completion():
     registry, filenames = discover_plugins()
     assert filenames["DIAGNOSTIC"] == "diagnostic"
     assert registry.get("DIAGNOSTIC").descriptor.name == "Diagnostic"
+    assert filenames["entropy_echo"] == "entropy_echo"
     completion = CommandCompletion(lambda: tuple(filenames.values()))
     assert completion.complete("plugin add di")[0] == "plugin add diagnostic"
     assert parse_gui_command(

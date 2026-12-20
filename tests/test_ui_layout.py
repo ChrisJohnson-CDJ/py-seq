@@ -1,4 +1,5 @@
 from copy import deepcopy
+from dataclasses import replace
 
 import pytest
 
@@ -10,6 +11,75 @@ from py_seq.ui.renderer import _draw_ui
 from py_seq.keyboard_composition import KeyboardComposer
 from py_seq.pygame_gui import parse_keyboard_command
 from tools.render_ui_specimens import specimen_snapshot
+
+
+@pytest.mark.parametrize("count", [2, 4])
+def test_echo_feedback_and_controls_render_from_immutable_snapshot(count, monkeypatch):
+    from plugins.entropy_echo import PLUGIN_DEFINITION
+    from py_seq.plugin_api import PluginBinding, PluginConfiguration, PluginHost, PluginRegistry
+
+    registry = PluginRegistry()
+    registry.register(PLUGIN_DEFINITION)
+    host = PluginHost(registry, channel_count=lambda: count)
+    host.apply_configuration(
+        (PluginConfiguration("entropy_echo", True),),
+        (
+            PluginBinding("F1", "entropy_echo", "transfer_replace"),
+            PluginBinding("F2", "entropy_echo", "toggle_cv"),
+            PluginBinding("F4", "entropy_echo", "toggle_freeze"),
+            PluginBinding("F5", "entropy_echo", "restore_dynamics"),
+        ),
+    )
+    snapshot = replace(specimen_snapshot(count, "playing"), plugin_ui=host.ui_state())
+    before = deepcopy(snapshot)
+    pygame.font.init()
+    font = pygame.font.Font(None, 17)
+    fonts = dict.fromkeys(("title", "small", "small_bold", "note"), font)
+    surface = pygame.Surface((800, 600))
+    texts = []
+    draw_text = renderer._draw_text
+
+    def capture(surface, text, font, color, position):
+        texts.append(text)
+        draw_text(surface, text, font, color, position)
+
+    monkeypatch.setattr(renderer, "_draw_text", capture)
+    _draw_ui(pygame, surface, fonts, snapshot, 2, False, False, "", "Ready", set())
+    assert snapshot == before
+    assert any(("CH1 > CH2" if count == 2 else "CH1>CH2") in text for text in texts)
+    assert any("85%" in text for text in texts)
+    assert any("1/8" in text for text in texts)
+    assert any("F1" in text for text in texts)
+    assert any("F2" in text for text in texts)
+    host.shutdown()
+
+
+def test_four_channel_echo_compact_status_fits_minimum_width(monkeypatch):
+    from plugins.entropy_echo import PLUGIN_DEFINITION
+    from py_seq.plugin_api import PluginConfiguration, PluginHost, PluginRegistry
+
+    registry = PluginRegistry()
+    registry.register(PLUGIN_DEFINITION)
+    host = PluginHost(registry, channel_count=lambda: 4)
+    host.configure((PluginConfiguration("entropy_echo", True),))
+    snapshot = replace(specimen_snapshot(4, "playing"), plugin_ui=host.ui_state())
+    pygame.font.init()
+    font = pygame.font.SysFont("dejavusansmono", 12)
+    fonts = dict.fromkeys(("title", "small", "small_bold", "note"), font)
+    texts = []
+    draw_text = renderer._draw_text
+
+    def capture(surface, text, font, color, position):
+        texts.append(text)
+        draw_text(surface, text, font, color, position)
+
+    monkeypatch.setattr(renderer, "_draw_text", capture)
+    _draw_ui(pygame, pygame.Surface((800, 600)), fonts, snapshot, 2, False, False, "", "Ready", set())
+    row = next(text for text in texts if "CH1>CH2" in text)
+    for value in ("Delay:1/8", "CV:85%ON", "Erode:12%OFF", "Grid:1/16", "Epoch:0", "Gate:N/A", "ACTIVE"):
+        assert value in row
+    assert "…" not in row
+    host.shutdown()
 
 
 @pytest.mark.parametrize("size", [(800, 600), (801, 601), (1920, 1081), (100, 60)])
@@ -45,6 +115,14 @@ def test_layout_recomputes_for_resize_and_controls():
     assert undersized.transport.height == 9
     assert undersized.plugin_controls is not None
     assert undersized.plugin_controls.height == 0
+
+
+def test_two_channel_layout_reclaims_panel_when_no_plugin_is_loaded():
+    with_plugin = resolve_layout(pygame, (800, 600), 2, False, True)
+    without_plugin = resolve_layout(pygame, (800, 600), 2, False, False)
+    assert with_plugin.plugin_feedback is not None
+    assert without_plugin.plugin_feedback is None
+    assert without_plugin.channels[0].height > with_plugin.channels[0].height
 
 
 @pytest.mark.parametrize("count", [2, 4])

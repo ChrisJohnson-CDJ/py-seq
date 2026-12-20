@@ -60,13 +60,16 @@ from .recording_commands import (
 from .plugin_discovery import discover_plugins
 from .plugin_api import (
     DeleteNoteOperation,
+    ErodeGateOperation,
     PluginConfiguration,
     PluginHost,
     PluginOperationRequest,
     PluginOperationResult,
     PluginOperationStatus,
     PluginRegistry,
+    PluginTapeState,
     PluginUIState,
+    TransferEchoOperation,
 )
 from .session_persistence import (
     load_profile,
@@ -465,7 +468,10 @@ class FourChannelGuiRuntime:
                 definition.descriptor.plugin_id: definition.descriptor.plugin_id
                 for definition in plugin_registry.definitions()
             }
-        self.plugin_host = PluginHost(plugin_registry)
+        self.plugin_host = PluginHost(
+            plugin_registry, channel_count=lambda: self.session.channel_count,
+            tape_state=self._plugin_tape_state,
+        )
         self.plugin_host.set_error_handler(self._on_plugin_fault)
         if not isinstance(plugin_configurations, tuple) or not all(
             isinstance(item, PluginConfiguration)
@@ -951,11 +957,24 @@ class FourChannelGuiRuntime:
 
                 if getattr(message, "type", None) == "clock":
                     self._midi_clock_tempo.observe(timestamp_ns)
+                reset_at_event = False
+
+                def on_event_reset(reset_tick: int) -> None:
+                    nonlocal reset_at_event
+                    self._on_session_reset(reset_tick)
+                    reset_at_event = reset_at_event or reset_tick == tick
+
                 try:
+                    boundaries = self._prepare_event_traversals(tick)
                     self.session.process_midi_message(
-                        message, tick, on_reset=self._on_session_reset,
+                        message, tick, on_reset=on_event_reset,
                         on_recording_change=self._on_recording_boundary,
                         input_transform=self._transform_plugin_input,
+                    )
+                    self._record_tape_changes(tick, None)
+                    self._finish_event_traversals(
+                        tick, boundaries,
+                        reset_at_end=reset_at_event,
                     )
                 except Exception as error:
                     self._record_tape_changes(tick, None)
@@ -1104,7 +1123,11 @@ class FourChannelGuiRuntime:
                     load_profile(candidate, path)
                 else:
                     load_session_save(candidate, path)
-                staged_plugins = _stage_plugin_snapshot(snapshot, self.plugin_host)
+                staged_plugins = _stage_plugin_snapshot(
+                    snapshot, self.plugin_host, channel_count=count
+                )
+            else:
+                self.plugin_host.validate_channel_count(count)
             candidate.coordinator.set_plugin_callbacks(
                 natural_onset_observer=self._observe_plugin_onset,
                 articulation_transform=self._transform_plugin_velocity,
@@ -1196,11 +1219,14 @@ class FourChannelGuiRuntime:
 
     def _apply_intent(self, intent: GuiIntent, tick: int) -> None:
         if intent.kind is GuiIntentKind.RESET:
+            boundaries = self._prepare_event_traversals(tick)
             previous_reset_mode = self.session.reset_mode
             self.session.reset(
                 tick, hard=intent.value is True, on_reset=self._on_session_reset,
                 on_recording_change=self._on_recording_boundary,
             )
+            self._record_tape_changes(tick, None)
+            self._finish_event_traversals(tick, boundaries, reset_at_end=True)
             self._report_invalidated_loop_reset(previous_reset_mode)
             return
         self._advance_to(tick)
@@ -1839,15 +1865,78 @@ class FourChannelGuiRuntime:
         return self._tick_origin + ticks
 
     def _advance_to(self, tick: int) -> None:
-        if tick > self.session.current_tick:
+        steps = 0
+        while tick > self.session.current_tick:
+            channels = self.plugin_host.traversal_channels()
+            boundaries: dict[int, tuple[int, int, int]] = {}
+            for channel in channels:
+                scheduler = self.session.schedulers[channel]
+                length = self.session.tape(channel).length_ticks
+                if scheduler.running and length:
+                    origin = scheduler.phase_origin_tick
+                    next_tick = origin + (
+                        (self.session.current_tick - origin) // length + 1
+                    ) * length
+                    boundaries[channel] = (next_tick, origin, length)
+            end = tick
+            if channels:
+                internal = self.session.next_scheduling_tick()
+                if internal is not None:
+                    end = min(end, internal)
+                if boundaries:
+                    end = min(end, *(item[0] for item in boundaries.values()))
+            if steps >= 1024:
+                self._recover_plugin_operation_failure()
+                raise RuntimeError("plugin traversal catch-up exceeded 1024 sub-batches")
+            reset_at_end = False
+
+            def on_reset(reset_tick: int) -> None:
+                nonlocal reset_at_end
+                self._on_session_reset(reset_tick)
+                reset_at_end = reset_at_end or reset_tick == end
+
             previous_reset_mode = self.session.reset_mode
             self.session.advance(
-                tick, on_reset=self._on_session_reset,
+                end, on_reset=on_reset,
                 on_recording_change=self._on_recording_boundary,
             )
             self._report_invalidated_loop_reset(previous_reset_mode)
-            self._record_tape_changes(tick, None)
-            self._drain_plugin_operations(tick)
+            self._record_tape_changes(end, None)
+            for channel, (boundary, origin, length) in boundaries.items():
+                scheduler = self.session.schedulers[channel]
+                if (
+                    boundary == end and scheduler.running
+                    and (scheduler.phase_origin_tick == origin or reset_at_end)
+                    and self.session.tape(channel).length_ticks == length
+                ):
+                    self.plugin_host.observe_traversal(channel, end)
+            self._drain_plugin_operations(end)
+            steps += 1
+
+    def _prepare_event_traversals(self, tick: int) -> dict[int, tuple[int, int]]:
+        if tick <= self.session.current_tick or not self.plugin_host.traversal_channels():
+            return {}
+        self._advance_to(tick - 1)
+        boundaries = {}
+        for channel in self.plugin_host.traversal_channels():
+            scheduler = self.session.schedulers[channel]
+            length = self.session.tape(channel).length_ticks
+            origin = scheduler.phase_origin_tick
+            if scheduler.running and length and (tick - origin) % length == 0:
+                boundaries[channel] = (origin, length)
+        return boundaries
+
+    def _finish_event_traversals(
+        self, tick: int, boundaries: dict[int, tuple[int, int]], *, reset_at_end: bool
+    ) -> None:
+        for channel, (origin, length) in boundaries.items():
+            scheduler = self.session.schedulers[channel]
+            if (
+                self.session.current_tick == tick and scheduler.running
+                and (scheduler.phase_origin_tick == origin or reset_at_end)
+                and self.session.tape(channel).length_ticks == length
+            ):
+                self.plugin_host.observe_traversal(channel, tick)
 
     def _initialize_plugins(self) -> None:
         try:
@@ -1888,13 +1977,52 @@ class FourChannelGuiRuntime:
     ) -> int:
         return self.plugin_host.transform_velocity(velocity, channel, interval)
 
+    def _plugin_tape_state(self, channel: int) -> PluginTapeState:
+        tape = self.session.tape(channel)
+        return PluginTapeState(
+            channel, tape.revision, tape.snapshot(), self.session.plugin_tape_editable(channel)
+        )
+
     def _drain_plugin_operations(self, tick: int) -> None:
+        transfer_requests: set[int] = set()
+        erosion_requests: set[int] = set()
+
         def execute(request: PluginOperationRequest) -> PluginOperationResult:
             operation = request.operation
-            if not isinstance(operation, DeleteNoteOperation):
+            if not isinstance(operation, (DeleteNoteOperation, TransferEchoOperation, ErodeGateOperation)):
                 raise RuntimeError("unsupported plugin operation reached executor")
+            if isinstance(operation, TransferEchoOperation):
+                transfer_requests.add(request.request_id)
+            elif isinstance(operation, ErodeGateOperation):
+                erosion_requests.add(request.request_id)
+            if isinstance(operation, TransferEchoOperation) and request.invocation_kind != "action":
+                return PluginOperationResult(
+                    request.request_id, request.plugin_id, PluginOperationStatus.REJECTED,
+                    "echo transfer requires a performer action",
+                )
+            if isinstance(operation, ErodeGateOperation) and request.invocation_kind != "traversal":
+                return PluginOperationResult(
+                    request.request_id, request.plugin_id, PluginOperationStatus.REJECTED,
+                    "erosion requires a traversal callback",
+                )
+            channel = (
+                operation.channel if isinstance(operation, (DeleteNoteOperation, ErodeGateOperation))
+                else operation.destination_channel
+            )
+            description = (
+                "note deletion" if isinstance(operation, DeleteNoteOperation)
+                else "echo transfer" if isinstance(operation, TransferEchoOperation)
+                else "gate erosion"
+            )
             try:
-                tape = self.session.tape(operation.channel)
+                if isinstance(operation, TransferEchoOperation):
+                    self.session.tape(operation.source_channel)
+                if isinstance(operation, ErodeGateOperation):
+                    ErodeGateOperation(
+                        operation.channel, operation.revision,
+                        operation.ranges, operation.budget_ticks,
+                    )
+                tape = self.session.tape(channel)
                 before = tape.snapshot()
             except (TypeError, ValueError, IndexError) as error:
                 return PluginOperationResult(
@@ -1904,13 +2032,24 @@ class FourChannelGuiRuntime:
                     str(error),
                 )
             try:
-                self.session.delete_interval(
-                    operation.channel,
-                    operation.interval_id,
-                    performer_initiated=request.invocation_kind == "action",
-                )
+                removed_ticks = None
+                if isinstance(operation, DeleteNoteOperation):
+                    self.session.delete_interval(
+                        operation.channel,
+                        operation.interval_id,
+                        performer_initiated=request.invocation_kind == "action",
+                    )
+                elif isinstance(operation, TransferEchoOperation):
+                    self.session.transfer_echo(
+                        operation.source_channel, operation.destination_channel,
+                        operation.delay_ticks,
+                    )
+                else:
+                    removed_ticks = self.session.erode_gate(
+                        operation.channel, operation.revision, operation.ranges
+                    )
                 self._sync_live_voices(tick)
-                self._record_tape_changes(tick, None)
+                self._record_tape_changes(tick, None, plugin_request_id=request.request_id)
             except (IntervalNotFoundError, SessionOperationRejected) as error:
                 return PluginOperationResult(
                     request.request_id,
@@ -1926,14 +2065,14 @@ class FourChannelGuiRuntime:
                 if changed:
                     logger.exception(
                         "plugin operation failed after changing channel %s",
-                        operation.channel,
+                        channel,
                     )
                     self._recover_plugin_operation_failure()
                     return PluginOperationResult(
                         request.request_id,
                         request.plugin_id,
                         PluginOperationStatus.FAILED,
-                        f"note deletion failed after changing musical state: {error}",
+                        f"{description} failed after changing musical state: {error}",
                     )
                 logger.exception("plugin operation failed")
                 self._recover_plugin_operation_failure()
@@ -1941,16 +2080,31 @@ class FourChannelGuiRuntime:
                     request.request_id,
                     request.plugin_id,
                     PluginOperationStatus.FAILED,
-                    f"note deletion failed: {error}",
+                    f"{description} failed: {error}",
                 )
             return PluginOperationResult(
                 request.request_id,
                 request.plugin_id,
                 PluginOperationStatus.COMMITTED,
-                "note deleted",
+                "note deleted" if isinstance(operation, DeleteNoteOperation)
+                else "echo replaced" if isinstance(operation, TransferEchoOperation)
+                else f"removed {removed_ticks} gate ticks",
+                removed_ticks,
             )
 
-        self.plugin_host.drain_operations(execute)
+        for result in self.plugin_host.drain_operations(execute):
+            if result.request_id in transfer_requests:
+                self._notify(GuiNotification(
+                    request_id=None,
+                    kind="plugin_operation_result",
+                    message=result.message,
+                    severity="info" if result.status is PluginOperationStatus.COMMITTED else "error",
+                ))
+            elif result.request_id in erosion_requests and result.status is not PluginOperationStatus.COMMITTED:
+                self._notify(GuiNotification(
+                    request_id=None, kind="plugin_operation_result",
+                    message=result.message, severity="error",
+                ))
 
     def _recover_plugin_operation_failure(self) -> None:
         try:
@@ -2049,6 +2203,8 @@ class FourChannelGuiRuntime:
         self,
         tick: int,
         request_id: int | None,
+        *,
+        plugin_request_id: int | None = None,
     ) -> None:
         for index, tape in enumerate(self.session.tapes):
             if tape.revision == self._tape_revisions[index]:
@@ -2060,7 +2216,7 @@ class FourChannelGuiRuntime:
             changed = tuple(
                 interval
                 for interval in new_intervals
-                if old_by_id.get(interval.id) != interval
+                if old_by_id.get(interval.id) is not interval
             )
             created = tuple(
                 new_by_id[interval_id]
@@ -2091,7 +2247,9 @@ class FourChannelGuiRuntime:
                 for channel in range(self.session.channel_count)
             )
             self._tape_revisions[index] = tape.revision
-            self.plugin_host.notify_change(index, created, changed, removed)
+            self.plugin_host.notify_change(
+                index, created, changed, removed, request_id=plugin_request_id
+            )
             self._notify(
                 GuiNotification(
                     request_id=request_id,

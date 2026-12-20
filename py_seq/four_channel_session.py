@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum, auto
 
@@ -17,6 +18,7 @@ from pre_processor import (
     adapt_mido_message,
 )
 from recorder import Recorder
+from recorder.subtractive import erase_region
 from tape import IntervalInsert, IntervalNotFoundError, Tape, TapeSnapshot
 
 TICKS_PER_BEAT = 960
@@ -1327,18 +1329,22 @@ class FourChannelSession:
         self._phase_offsets[channel] = offset
 
     def _require_rephase_idle(self, channel: int) -> None:
+        if not self.plugin_tape_editable(channel):
+            raise RuntimeError(
+                "cannot rephase a channel during an active or pending recording"
+            )
+
+    def plugin_tape_editable(self, channel: int) -> bool:
+        channel = self._channel_index(channel)
         recorder = self.recorders[channel]
-        if (
+        return not ((
             self._recording_state is not RecordingState.IDLE
             and channel in (self._recording_channel, self._reference_channel)
         ) or (
             recorder.record_armed
             or recorder.pending_segment is not None
             or self._definition_channel == channel
-        ):
-            raise RuntimeError(
-                "cannot rephase a channel during an active or pending recording"
-            )
+        ))
 
     def copy_loop(
         self, source_channel: int, destination_channel: int | None = None
@@ -1415,6 +1421,96 @@ class FourChannelSession:
                 raise RuntimeError(
                     "cannot copy a loop while its channel is armed or recording"
                 )
+
+    def transfer_echo(
+        self, source_channel: int, destination_channel: int, delay_ticks: int
+    ) -> None:
+        """Replace a destination with one delayed source snapshot."""
+        source = self._channel_index(source_channel)
+        destination = self._channel_index(destination_channel)
+        if source == destination:
+            raise SessionOperationRejected("source and destination channels must differ")
+        if type(delay_ticks) is not int or delay_ticks < 1:
+            raise SessionOperationRejected("delay must be a positive tick count")
+        try:
+            self._require_rephase_idle(destination)
+        except RuntimeError as error:
+            raise SessionOperationRejected(str(error)) from error
+
+        snapshot = self.tapes[source].snapshot()
+        if snapshot.length_ticks == 0 or not snapshot.intervals:
+            raise SessionOperationRejected("source tape is empty")
+        before = self.tapes[destination].snapshot()
+        tick = self.current_tick
+        origin = self.phase_origin_tick(source)
+        source_offset = self.phase_offset_tick(source)
+        gesture_ids: dict[int, int] = {}
+        copied: list[IntervalInsert] = []
+        for interval in snapshot.intervals:
+            if interval.gesture_id not in gesture_ids:
+                gesture_ids[interval.gesture_id] = self._allocate_gesture_id()
+            copied.append(IntervalInsert(
+                (interval.start + delay_ticks) % snapshot.length_ticks,
+                interval.duration,
+                interval.pitch,
+                interval.velocity,
+                gesture_ids[interval.gesture_id],
+            ))
+
+        was_running = self.transport_running
+        if self.schedulers[destination].running:
+            self.coordinator.suspend_playback(destination, tick)
+        self._deferred_resumes.pop(destination, None)
+        self.tapes[destination].replace_contents(snapshot.length_ticks, tuple(copied))
+        self.coordinator.set_phase_origin(destination, tick, origin)
+        self._phase_offsets[destination] = source_offset
+        if self._reset_mode is ResetMode.LOOP:
+            self._validate_reset_reference()
+        if was_running:
+            self.coordinator.resume_playback(destination, tick, force=True)
+        self._commit_undo(destination, before)
+
+    def erode_gate(
+        self, channel: int, revision: int, ranges: tuple[tuple[int, int], ...]
+    ) -> int:
+        """Apply one revision-checked batch of autonomous gate cuts."""
+        channel = self._channel_index(channel)
+        tape = self.tapes[channel]
+        if not self.plugin_tape_editable(channel):
+            raise SessionOperationRejected("cannot erode a channel during recording")
+        if tape.revision != revision:
+            raise SessionOperationRejected("erosion plan is stale")
+        if not tape.length_ticks or len(tape.intervals()) > 4096:
+            raise SessionOperationRejected("erosion tape is empty or exceeds the work limit")
+        if any(start + duration > tape.length_ticks for start, duration in ranges):
+            raise SessionOperationRejected("erosion range exceeds the loop")
+        candidate = deepcopy(tape)
+        resolver = IntervalResolver()
+        before_ticks = sum(interval.duration for interval in tape.intervals())
+        for start, duration in ranges:
+            erase_region(candidate, resolver, start, duration, self._allocate_gesture_id)
+        removed = before_ticks - sum(interval.duration for interval in candidate.intervals())
+        if removed != sum(duration for _, duration in ranges):
+            raise SessionOperationRejected("erosion plan no longer matches occupied gate")
+        try:
+            self.coordinator.restore_tape(channel, self.current_tick, candidate.snapshot())
+        finally:
+            if tape.revision != revision:
+                self._undo_checkpoints[channel] = None
+        return removed
+
+    def next_scheduling_tick(self) -> int | None:
+        """Return the next internal reset, recording, or deferred-resume boundary."""
+        if not self.transport_running:
+            return None
+        candidates = [
+            tick for tick in (
+                self._next_reset_tick, self._pending_boundary_tick,
+                *self._deferred_resumes.values(),
+            )
+            if tick is not None and tick > self.current_tick
+        ]
+        return min(candidates, default=None)
 
     def _ticks_until_note_start(self, channel: int, position: int) -> int:
         """Return 0 if a note can start at ``position``, else ticks until the next start."""

@@ -74,6 +74,7 @@ class PlaybackCoordinator:
         self.channels = channels
         self._focused_channel = self._channel_index(focused_channel)
         self._current_tick = channels[0].recorder.current_tick
+        self._has_started = False
         if any(
             channel.recorder.current_tick != self._current_tick for channel in channels
         ):
@@ -162,11 +163,14 @@ class PlaybackCoordinator:
         if any(channel.scheduler.running for channel in self.channels):
             raise RuntimeError("coordinator is already running")
         self._advance_to(tick)
+        first_start = not self._has_started
+        self._has_started = True
         for index, channel in enumerate(self.channels):
             channel.recorder.set_transport_running(True, tick)
             events = channel.scheduler.start(tick)
-            self._observe_natural_onsets(index, events)
-            self._apply_events(channel, events)
+            self._apply_events(
+                channel, events, natural_channel=index if first_start else None
+            )
         self._current_tick = tick
 
     def advance(self, tick: int) -> None:
@@ -236,9 +240,10 @@ class PlaybackCoordinator:
             if channel.scheduler.running:
                 try:
                     events = channel.scheduler.advance_before(tick)
-                    self._observe_natural_onsets(index, events)
                     if not punching[index]:
-                        self._apply_events(channel, events)
+                        self._apply_events(channel, events, natural_channel=index)
+                    else:
+                        self._observe_natural_onsets(index, events)
                 except MidiOutputError as error:
                     errors.append(error)
 
@@ -391,16 +396,19 @@ class PlaybackCoordinator:
         if channel.scheduler.running:
             self._apply_events(channel, channel.scheduler.stop(tick))
 
-    def resume_playback(self, channel_index: int, tick: int) -> None:
+    def resume_playback(
+        self, channel_index: int, tick: int, *, force: bool = False
+    ) -> None:
         tick = _tick(tick)
+        if not isinstance(force, bool):
+            raise TypeError("force must be a bool")
         self._advance_to(tick)
         channel = self._channel(channel_index)
         if (
-            any(item.scheduler.running for item in self.channels)
+            (force or any(item.scheduler.running for item in self.channels))
             and not channel.scheduler.running
         ):
             events = channel.scheduler.start(tick)
-            self._observe_natural_onsets(channel_index, events)
             self._apply_events(channel, events)
 
     def clear_tape(self, channel_index: int, tick: int) -> None:
@@ -656,9 +664,10 @@ class PlaybackCoordinator:
         for index, channel in enumerate(self.channels):
             if channel.scheduler.running:
                 events = channel.scheduler.advance(tick)
-                self._observe_natural_onsets(index, events)
                 if not overwriting_silence[index] and not punching[index]:
-                    self._apply_events(channel, events)
+                    self._apply_events(channel, events, natural_channel=index)
+                else:
+                    self._observe_natural_onsets(index, events)
         for index, channel in enumerate(self.channels):
             if punching[index]:
                 channel.scheduler.reconcile(tick)
@@ -670,19 +679,24 @@ class PlaybackCoordinator:
         self._apply_events(channel, channel.scheduler.reconcile(tick))
 
     def _apply_events(
-        self, channel: PlaybackChannel, events: tuple[PlaybackEvent, ...]
+        self,
+        channel: PlaybackChannel,
+        events: tuple[PlaybackEvent, ...],
+        *,
+        natural_channel: int | None = None,
     ) -> None:
-        if self._deferred_onset is not None:
-            target, tick = self._deferred_onset
-            if channel is target:
-                ready = []
-                for event in events:
-                    if event.tick == tick and event.kind is PlaybackEventKind.ONSET:
-                        self._deferred_events.append(event)
-                    else:
-                        ready.append(event)
-                events = tuple(ready)
-        self._emit_for_channel(channel, self._actions_for_events(channel, events))
+        actions: list[NoteAction] = []
+        for event in events:
+            if natural_channel is not None:
+                self._observe_natural_onsets(natural_channel, (event,))
+            if self._deferred_onset is not None:
+                target, tick = self._deferred_onset
+                if channel is target and event.tick == tick and event.kind is PlaybackEventKind.ONSET:
+                    self._deferred_events.append(event)
+                    continue
+            event_actions = channel.articulator.handle(event)
+            actions.extend(self._transform_actions(channel, event_actions))
+        self._emit_for_channel(channel, tuple(actions), transform=False)
 
     @staticmethod
     def _actions_for_events(
@@ -701,32 +715,41 @@ class PlaybackCoordinator:
     def _set_live(self, channel: PlaybackChannel, voice: LiveVoice | None) -> None:
         self._emit_for_channel(channel, channel.articulator.set_live_voice(voice))
 
-    def _emit_for_channel(self, channel: PlaybackChannel, actions: tuple[NoteAction, ...]) -> None:
+    def _transform_actions(
+        self, channel: PlaybackChannel, actions: tuple[NoteAction, ...]
+    ) -> tuple[NoteAction, ...]:
+        if self._articulation_transform is None:
+            return actions
+        channel_index = next(
+            (index for index, item in enumerate(self.channels) if item is channel), -1
+        )
+        interval = (
+            channel.articulator.playback_interval
+            if channel.articulator.active_source == "playback"
+            else None
+        )
+        return tuple(
+            NoteAction(
+                action.kind, action.pitch,
+                self._articulation_transform(channel_index, action.velocity, interval),
+            )
+            if action.kind is NoteActionKind.NOTE_ON else action
+            for action in actions
+        )
+
+    def _emit_for_channel(
+        self, channel: PlaybackChannel, actions: tuple[NoteAction, ...], *, transform: bool = True
+    ) -> None:
         muted = False
-        channel_index = -1
         for index, ch in enumerate(self.channels):
             if ch is channel:
-                channel_index = index
                 muted = (
                     index in self._muted_channels
                     or index in self._output_suppressed_channels
                 )
                 break
-        if self._articulation_transform is not None:
-            interval = (
-                channel.articulator.playback_interval
-                if channel.articulator.active_source == "playback"
-                else None
-            )
-            transformed: list[NoteAction] = []
-            for action in actions:
-                if action.kind is NoteActionKind.NOTE_ON:
-                    velocity = self._articulation_transform(
-                        channel_index, action.velocity, interval
-                    )
-                    action = NoteAction(action.kind, action.pitch, velocity)
-                transformed.append(action)
-            actions = tuple(transformed)
+        if transform:
+            actions = self._transform_actions(channel, actions)
         self._emit(channel, actions, muted)
 
     def _observe_natural_onsets(

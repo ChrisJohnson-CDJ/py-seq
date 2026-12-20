@@ -13,7 +13,7 @@ from math import isfinite
 from typing import Protocol
 
 from pre_processor import MidiInputEvent, MidiInputEventType
-from tape import VoiceInterval
+from tape import TapeSnapshot, VoiceInterval
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +131,7 @@ class PluginFeedbackItem:
     value: str
     state: str | None = None
     progress: float | None = None
+    compact: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.label, str) or not self.label:
@@ -139,6 +140,8 @@ class PluginFeedbackItem:
             raise TypeError("feedback value must be a string")
         if self.state is not None and not isinstance(self.state, str):
             raise TypeError("feedback state must be a string or None")
+        if self.compact is not None and not isinstance(self.compact, str):
+            raise TypeError("compact feedback must be a string or None")
         if self.progress is not None and (
             isinstance(self.progress, bool)
             or not isinstance(self.progress, (int, float))
@@ -180,11 +183,68 @@ class DeleteNoteOperation:
 
 
 @dataclass(frozen=True, slots=True)
+class TransferEchoOperation:
+    source_channel: int
+    destination_channel: int
+    delay_ticks: int
+
+    def __post_init__(self) -> None:
+        for name in ("source_channel", "destination_channel"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer")
+        if self.source_channel == self.destination_channel:
+            raise ValueError("source and destination channels must differ")
+        if type(self.delay_ticks) is not int or self.delay_ticks < 1:
+            raise ValueError("delay_ticks must be a positive integer")
+
+
+@dataclass(frozen=True, slots=True)
+class ErodeGateOperation:
+    channel: int
+    revision: int
+    ranges: tuple[tuple[int, int], ...]
+    budget_ticks: int
+
+    def __post_init__(self) -> None:
+        if type(self.channel) is not int or self.channel < 0:
+            raise ValueError("channel must be a nonnegative integer")
+        if type(self.revision) is not int or self.revision < 0:
+            raise ValueError("revision must be a nonnegative integer")
+        if type(self.budget_ticks) is not int or self.budget_ticks < 1:
+            raise ValueError("budget_ticks must be a positive integer")
+        if not isinstance(self.ranges, tuple) or not 1 <= len(self.ranges) <= 256:
+            raise ValueError("erosion requires between 1 and 256 ranges")
+        end = 0
+        total = 0
+        for item in self.ranges:
+            if (
+                not isinstance(item, tuple) or len(item) != 2
+                or type(item[0]) is not int or type(item[1]) is not int
+                or item[0] < end or item[1] < 1
+            ):
+                raise ValueError("erosion ranges must be ordered, disjoint and positive")
+            end = item[0] + item[1]
+            total += item[1]
+        if total > self.budget_ticks:
+            raise ValueError("erosion ranges exceed the budget")
+
+
+@dataclass(frozen=True, slots=True)
+class PluginTapeState:
+    channel: int
+    revision: int
+    snapshot: TapeSnapshot
+    editable: bool
+
+
+@dataclass(frozen=True, slots=True)
 class PluginOperationResult:
     request_id: int
     plugin_id: str
     status: PluginOperationStatus
     message: str
+    removed_ticks: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,6 +318,12 @@ class PluginBase:
     def on_recurrence(
         self, channel: int, interval: VoiceInterval, tick: int
     ) -> None:
+        pass
+
+    def traversal_channels(self) -> tuple[int, ...]:
+        return ()
+
+    def on_traversal(self, channel: int, tick: int) -> None:
         pass
 
     def transform_velocity(
@@ -347,6 +413,23 @@ class PluginContext:
     def request_operation(self, operation: PluginOperation) -> int:
         return self._host._request_operation(self.plugin_id, operation)
 
+    @property
+    def channel_count(self) -> int | None:
+        return self._host._channel_count()
+
+    def tape_state(self, channel: int) -> PluginTapeState:
+        return self._host._tape_state(self.plugin_id, channel)
+
+    def cancel_pending_erosion(self) -> tuple[int, ...]:
+        return self._host._cancel_pending_erosion(self.plugin_id)
+
+    @property
+    def change_request_id(self) -> int | None:
+        invocation = self._host._active_invocation
+        if invocation is None or invocation[:2] != (self.plugin_id, "change"):
+            raise PluginError("change origin is available only during change observation")
+        return self._host._change_request_id
+
 
 @dataclass(slots=True)
 class _PluginInstance:
@@ -378,18 +461,68 @@ class _StagedPluginConfiguration:
 class PluginHost:
     """Deterministic plugin lifecycle, callback dispatch, and operation queue."""
 
-    def __init__(self, registry: PluginRegistry) -> None:
+    def __init__(
+        self, registry: PluginRegistry, *, channel_count: Callable[[], int] | None = None,
+        tape_state: Callable[[int], PluginTapeState] | None = None,
+    ) -> None:
         if not isinstance(registry, PluginRegistry):
             raise TypeError("registry must be a PluginRegistry")
         self.registry = registry
+        self._channel_count_provider = channel_count
+        self._tape_state_provider = tape_state
+        self._staging_channel_count: int | None = None
         self._instances: dict[str, _PluginInstance] = {}
         self._order: tuple[str, ...] = ()
         self._active_invocation: tuple[str, str, int] | None = None
+        self._change_request_id: int | None = None
         self._next_invocation_id = 1
         self._next_request_id = 1
         self._operations: deque[PluginOperationRequest] = deque()
         self._bindings: tuple[PluginBinding, ...] = ()
         self._error_handler: Callable[[str, str], None] | None = None
+
+    def _channel_count(self) -> int | None:
+        if self._staging_channel_count is not None:
+            return self._staging_channel_count
+        if self._channel_count_provider is not None:
+            return self._channel_count_provider()
+        return None
+
+    def _tape_state(self, plugin_id: str, channel: int) -> PluginTapeState:
+        invocation = self._active_invocation
+        if invocation is None or invocation[0] != plugin_id or invocation[1] not in (
+            "action", "traversal", "result", "change",
+        ):
+            raise PluginError("tape state is unavailable in this callback")
+        if self._tape_state_provider is None:
+            raise PluginError("tape state is unavailable in this host")
+        return self._tape_state_provider(channel)
+
+    def _cancel_pending_erosion(self, plugin_id: str) -> tuple[int, ...]:
+        invocation = self._active_invocation
+        if invocation is None or invocation[:2] != (plugin_id, "action"):
+            raise PluginError("erosion cancellation requires a performer action")
+        cancelled = tuple(
+            request.request_id for request in self._operations
+            if request.plugin_id == plugin_id and isinstance(request.operation, ErodeGateOperation)
+        )
+        cancelled_ids = set(cancelled)
+        self._operations = deque(
+            request for request in self._operations if request.request_id not in cancelled_ids
+        )
+        return cancelled
+
+    def validate_channel_count(self, channel_count: int) -> None:
+        if type(channel_count) is not int or channel_count < 1:
+            raise ValueError("channel_count must be a positive integer")
+        previous = self._staging_channel_count
+        self._staging_channel_count = channel_count
+        try:
+            for configuration in self.configurations():
+                instance = self._instances[configuration.plugin_id]
+                instance.plugin.validate_config(configuration.config)
+        finally:
+            self._staging_channel_count = previous
 
     def set_error_handler(
         self, error_handler: Callable[[str, str], None] | None
@@ -544,6 +677,8 @@ class PluginHost:
         self,
         configuration: tuple[PluginConfiguration, ...],
         bindings: tuple[PluginBinding, ...],
+        *,
+        channel_count: int | None = None,
     ) -> _StagedPluginConfiguration:
         if not isinstance(configuration, tuple) or not all(
             isinstance(item, PluginConfiguration) for item in configuration
@@ -580,7 +715,12 @@ class PluginHost:
                 )
                 staged[item.plugin_id] = instance
                 plugin.initialize(context)
-                config = plugin.validate_config(item.config)
+                previous_count = self._staging_channel_count
+                self._staging_channel_count = channel_count
+                try:
+                    config = plugin.validate_config(item.config)
+                finally:
+                    self._staging_channel_count = previous_count
                 plugin.configure(config)
                 instance.config = config
             for binding in bindings:
@@ -684,6 +824,31 @@ class PluginHost:
                 instance, "on_recurrence", "recurrence", channel, interval, tick
             )
 
+    def traversal_channels(self) -> frozenset[int]:
+        channels: set[int] = set()
+        for instance in self._enabled_instances():
+            channels.update(self._traversal_subscription(instance))
+        return frozenset(channels)
+
+    def observe_traversal(self, channel: int, tick: int) -> None:
+        for instance in self._enabled_instances():
+            if channel in self._traversal_subscription(instance):
+                self._invoke(instance, "on_traversal", "traversal", channel, tick)
+
+    def _traversal_subscription(self, instance: _PluginInstance) -> tuple[int, ...]:
+        result = self._invoke(instance, "traversal_channels", "subscription")
+        if instance.state is PluginState.FAULTED:
+            return ()
+        count = self._channel_count()
+        if not isinstance(result, tuple) or any(
+            type(channel) is not int or channel < 0
+            or (count is not None and channel >= count)
+            for channel in result
+        ):
+            self._fault(instance, "traversal_channels returned invalid channels")
+            return ()
+        return result
+
     def transform_velocity(
         self,
         velocity: int,
@@ -714,17 +879,24 @@ class PluginHost:
         created_intervals: tuple[VoiceInterval, ...],
         changed_intervals: tuple[VoiceInterval, ...],
         removed_interval_ids: tuple[int, ...],
+        *,
+        request_id: int | None = None,
     ) -> None:
-        for instance in self._enabled_instances():
-            self._invoke(
-                instance,
-                "on_musical_change",
-                "change",
-                channel,
-                created_intervals,
-                changed_intervals,
-                removed_interval_ids,
-            )
+        previous = self._change_request_id
+        self._change_request_id = request_id
+        try:
+            for instance in self._enabled_instances():
+                self._invoke(
+                    instance,
+                    "on_musical_change",
+                    "change",
+                    channel,
+                    created_intervals,
+                    changed_intervals,
+                    removed_interval_ids,
+                )
+        finally:
+            self._change_request_id = previous
 
     def drain_operations(
         self,         executor: Callable[[PluginOperationRequest], PluginOperationResult]
@@ -761,12 +933,16 @@ class PluginHost:
         invocation = self._active_invocation
         if invocation is None or invocation[0] != plugin_id:
             raise PluginError("operations may only be requested during a plugin callback")
-        if invocation[1] not in ("action", "recurrence"):
+        if invocation[1] not in ("action", "recurrence", "traversal"):
             raise PluginError(
                 f"operation requests are not allowed during {invocation[1]} callbacks"
             )
-        if not isinstance(operation, DeleteNoteOperation):
+        if not isinstance(operation, (DeleteNoteOperation, TransferEchoOperation, ErodeGateOperation)):
             raise PluginError("unsupported plugin operation")
+        if isinstance(operation, TransferEchoOperation) and invocation[1] != "action":
+            raise PluginError("echo transfer requires a performer action")
+        if isinstance(operation, ErodeGateOperation) and invocation[1] != "traversal":
+            raise PluginError("erosion requires a traversal callback")
         request_id = self._next_request_id
         self._next_request_id += 1
         self._operations.append(

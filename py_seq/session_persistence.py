@@ -833,7 +833,9 @@ def save_session_save(session: FourChannelSession, file_path: Path, **kwargs: An
     save_unified(session, file_path, **kwargs)
 
 
-def _stage_plugin_snapshot(snapshot: SaveSnapshot, plugin_host: Any) -> Any:
+def _stage_plugin_snapshot(
+    snapshot: SaveSnapshot, plugin_host: Any, *, channel_count: int | None = None
+) -> Any:
     if plugin_host is None:
         return None
     configurations: list[PluginConfiguration] = []
@@ -856,7 +858,9 @@ def _stage_plugin_snapshot(snapshot: SaveSnapshot, plugin_host: Any) -> Any:
             )
         except (KeyError, TypeError, ValueError) as error:
             raise PluginError(f"invalid plugin binding in save file: {error}") from error
-    return plugin_host._stage_configuration(tuple(configurations), tuple(bindings))
+    return plugin_host._stage_configuration(
+        tuple(configurations), tuple(bindings), channel_count=channel_count
+    )
 
 
 def _stage_session(session: FourChannelSession) -> FourChannelSession:
@@ -972,7 +976,7 @@ def load_profile(session: FourChannelSession, file_path: Path, plugin_host: Any 
 
     _apply_save_configuration(staged, snapshot)
     staged.invalidate_undo()
-    plugins = _stage_plugin_snapshot(snapshot, plugin_host)
+    plugins = _stage_plugin_snapshot(snapshot, plugin_host, channel_count=session.channel_count)
     _commit_session(session, staged)
     if plugin_host is not None:
         plugin_host._commit_configuration(plugins)
@@ -1018,7 +1022,7 @@ def load_session_save(session: FourChannelSession, file_path: Path, plugin_host:
 
     _apply_save_configuration(staged, snapshot)
     staged.invalidate_undo()
-    plugins = _stage_plugin_snapshot(snapshot, plugin_host)
+    plugins = _stage_plugin_snapshot(snapshot, plugin_host, channel_count=session.channel_count)
     _commit_session(session, staged)
     if plugin_host is not None:
         plugin_host._commit_configuration(plugins)

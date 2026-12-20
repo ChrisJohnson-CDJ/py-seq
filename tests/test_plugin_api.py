@@ -8,6 +8,7 @@ import pytest
 from pre_processor import MidiInputEvent, MidiInputEventType
 from py_seq.plugin_api import (
     DeleteNoteOperation,
+    ErodeGateOperation,
     PluginAction,
     PluginActionKind,
     PluginBase,
@@ -24,6 +25,7 @@ from py_seq.plugin_api import (
     PluginOperationStatus,
     PluginRegistry,
     PluginState,
+    TransferEchoOperation,
 )
 from tape import VoiceInterval
 
@@ -116,6 +118,31 @@ def test_registry_rejects_duplicate_ids_and_host_rejects_unknown_plugins():
     host = PluginHost(registry)
     with pytest.raises(PluginError, match="not registered"):
         host.configure((PluginConfiguration("missing", True),))
+
+
+def test_traversal_fault_cancels_pending_erosion():
+    class FaultyTraversal(ProbePlugin):
+        def traversal_channels(self):
+            return (1,)
+
+        def on_traversal(self, channel, tick):
+            self.context.request_operation(ErodeGateOperation(channel, 0, ((0, 1),), 1))
+            raise RuntimeError("traversal failed")
+
+    host = enabled_host(FaultyTraversal)
+    host.observe_traversal(1, 960)
+    assert host.statuses()[0][1] is PluginState.FAULTED
+    assert not host._operations
+
+
+def test_invalid_traversal_subscription_faults_even_during_notification():
+    class BadSubscription(ProbePlugin):
+        def traversal_channels(self):
+            return [1]
+
+    host = enabled_host(BadSubscription)
+    host.observe_traversal(1, 960)
+    assert host.statuses()[0][1] is PluginState.FAULTED
 
 
 def test_ordered_transformations_compose_and_invalid_values_fault_only_plugin():
@@ -233,6 +260,17 @@ def test_transform_cannot_request_operations_and_keeps_last_valid_value():
     assert host.transform_velocity(77, 0, None) == 77
     assert not host._operations
     assert host.statuses()[0][1] is PluginState.FAULTED
+
+
+def test_transfer_cannot_be_requested_from_recurrence():
+    class AutonomousTransfer(ProbePlugin):
+        def on_recurrence(self, channel, interval, tick):
+            self.context.request_operation(TransferEchoOperation(0, 1, 480))
+
+    host = enabled_host(AutonomousTransfer)
+    host.observe_recurrence(0, VoiceInterval(1, 0, 10, 60, 90, 1), 0)
+    assert host.statuses()[0][1] is PluginState.FAULTED
+    assert not host._operations
 
 
 def test_action_fault_cancels_its_requests_and_reenable_does_not_retry():
