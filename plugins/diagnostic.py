@@ -45,6 +45,12 @@ class DiagnosticPlugin(PluginBase):
             PluginAction("toggle_output_override", "OUTPUT", PluginActionKind.TOGGLE),
             PluginAction("test_mutation", "TEST", PluginActionKind.ACTION),
         ),
+        default_bindings={
+            "F1": "toggle_enabled",
+            "F2": "toggle_input_override",
+            "F3": "toggle_output_override",
+            "F4": "test_mutation",
+        },
     )
 
     def __init__(self) -> None:

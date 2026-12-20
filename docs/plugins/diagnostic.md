@@ -24,8 +24,9 @@ The plugin exposes four actions:
 - `toggle_input_override` and `toggle_output_override` control the overrides.
 - `test_mutation` requests a performer-initiated deletion.
 
-Function keys are configured in a saved profile or session; no key is bound
-automatically. `test_mutation` requires mutation to be enabled and a positive
+Adding the plugin binds F1 to enable, F2 to input override, F3 to output
+override, and F4 to test mutation. Bindings can be changed in a saved profile
+or session. `test_mutation` requires mutation to be enabled and a positive
 target interval ID. The host validates the target when it executes the request
 and applies normal undo semantics. Runtime interval IDs are not persistent
 across session restoration.

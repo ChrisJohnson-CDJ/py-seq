@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="180" viewBox="0 0 800 180" role="img" aria-labelledby="title desc">
+  <title id="title">Measuring and recapturing a gate baseline</title>
+  <desc id="desc">A four-beat loop starts with three beats of gates. After erosion 1.5 beats remain, or 50 percent. Recapturing the baseline leaves the gates unchanged but resets the meter to 100 percent.</desc>
+  <rect width="800" height="180" fill="#fff"/>
+  <g font-family="sans-serif" font-size="16" fill="#273342">
+    <text x="12" y="42">Captured: 100%</text><text x="12" y="92">Eroded: 50%</text><text x="12" y="142">Recaptured: 100%</text>
+    <text x="190" y="174" font-size="13">0 beats</text><text x="470" y="174" font-size="13">2</text><text x="754" y="174" font-size="13">4</text>
+  </g>
+  <g fill="#e7eaed"><rect x="190" y="18" width="576" height="34"/><rect x="190" y="68" width="576" height="34"/><rect x="190" y="118" width="576" height="34"/></g>
+  <g fill="#bd873e">
+    <rect x="190" y="18" width="144" height="34"/><rect x="406" y="18" width="144" height="34"/><rect x="622" y="18" width="144" height="34"/>
+    <rect x="190" y="68" width="72" height="34"/><rect x="406" y="68" width="72" height="34"/><rect x="622" y="68" width="72" height="34"/>
+    <rect x="190" y="118" width="72" height="34"/><rect x="406" y="118" width="72" height="34"/><rect x="622" y="118" width="72" height="34"/>
+  </g>
+</svg>

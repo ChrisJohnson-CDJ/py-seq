@@ -74,6 +74,7 @@ class PluginDescriptor:
     api_version: int
     default_config: Mapping[str, object] = field(default_factory=dict)
     actions: tuple[PluginAction, ...] = ()
+    default_bindings: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.plugin_id or not self.plugin_id.isidentifier():
@@ -96,6 +97,13 @@ class PluginDescriptor:
         action_ids = [action.action_id for action in self.actions]
         if len(set(action_ids)) != len(action_ids):
             raise ValueError("plugin action IDs must be unique")
+        if not isinstance(self.default_bindings, Mapping):
+            raise TypeError("default_bindings must be a mapping")
+        for key, action_id in self.default_bindings.items():
+            if not isinstance(key, str) or key not in {f"F{i}" for i in range(1, 9)}:
+                raise ValueError("plugin bindings must use F1 through F8")
+            if not isinstance(action_id, str) or action_id not in action_ids:
+                raise ValueError("default binding must reference a plugin action")
         _validate_json_value(dict(self.default_config), "default_config")
 
 

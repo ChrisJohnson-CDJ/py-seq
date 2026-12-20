@@ -50,6 +50,11 @@ re-enable a faulted plugin.
 The host initializes a replacement before activating it. If staging fails, the
 previous plugin remains active.
 
+Descriptors can declare `default_bindings` as a mapping of F1–F8 keys to
+their action IDs. The add command installs these along with the default
+configuration, replacing the previous plugin's bindings. Explicitly saved
+profile and session bindings are loaded as saved, not supplemented by defaults.
+
 ## Musical extension points
 
 ### Input transformation

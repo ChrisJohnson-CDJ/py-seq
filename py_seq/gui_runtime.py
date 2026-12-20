@@ -61,6 +61,7 @@ from .plugin_discovery import discover_plugins
 from .plugin_api import (
     DeleteNoteOperation,
     ErodeGateOperation,
+    PluginBinding,
     PluginConfiguration,
     PluginHost,
     PluginOperationRequest,
@@ -1290,12 +1291,15 @@ class FourChannelGuiRuntime:
             if len(matches) != 1:
                 raise ValueError(f"unknown or ambiguous plugin: {intent.value}")
             definition = matches[0]
-            self.plugin_host.configure((
+            self.plugin_host.apply_configuration((
                 PluginConfiguration(
                     definition.descriptor.plugin_id,
                     True,
                     definition.descriptor.default_config,
                 ),
+            ), tuple(
+                PluginBinding(key, definition.descriptor.plugin_id, action_id)
+                for key, action_id in definition.descriptor.default_bindings.items()
             ))
             return
         if intent.kind is GuiIntentKind.PLUGIN_REMOVE:

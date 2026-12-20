@@ -1,99 +1,150 @@
 # Entropy Echo
 
-Entropy Echo applies CV decay and optional gate erosion to destination material.
-A performer action can replace that material with a delayed snapshot of the
-source. It does not transform stored pitch or velocity.
+Entropy Echo offers three independent ways to work with a destination channel:
 
-Run `plugin add entropy_echo`, then save and edit a profile as described in
-the [plugin guide](../plugins.md). Channel indices in configuration are
-zero-based and must be distinct and available in the session.
+- **Echo:** copy a phrase from another channel, shifted in time.
+- **CV decay:** make its played note velocities fade over repetitions.
+- **Gate erosion:** remove pieces of notes to create rests and rhythms.
 
-| Setting | Default | Meaning |
+You can use decay or erosion on material recorded directly into the destination;
+a transfer is not required. The source remains untouched.
+
+## Get started
+
+1. Open command entry with Escape and run `plugin add entropy_echo`.
+2. Record a phrase on Channel 1 and close command entry.
+3. Press **F1** to replace Channel 2 with a delayed copy. Start playback if
+   it is stopped.
+4. Listen as the copied notes fade. Try **F3** to enable gate erosion and
+   **F4** to freeze an interesting result.
+5. Save a profile or session to keep the plugin settings and bindings. See
+   [plugins](../plugins.md) and [profiles and sessions](../session_persistence.md).
+
+By default, Channel 1 is the source and Channel 2 the destination; CV decay
+is on and erosion is off. Adding the plugin installs these settings and the
+bindings below, replacing any currently loaded plugin and its bindings.
+Re-adding it restores the defaults. Saved profiles or sessions retain their own
+settings and bindings.
+
+## Performance controls
+
+| Default key | Action | What it does |
 | --- | --- | --- |
-| `source_channel` | `0` | Source channel |
-| `destination_channel` | `1` | Channel receiving decay |
-| `retention` | `0.85` | Finite floating-point factor from 0 to 1 |
-| `velocity_floor` | `1` | Minimum output velocity, 1–127 |
-| `delay` | `"1/8"` | Positive musical duration used for the snapshot shift |
-| `erosion_rate` | `0.12` | Finite floating-point fraction of occupied gate ticks earned per traversal, 0 to 1 |
-| `subdivision` | `"1/16"` | Positive musical duration defining candidate grid cells |
-| `random_seed` | `null` | Optional integer for reproducible selection |
-| `cv_enabled` | `true` | Enable decay and advance its counters |
-| `erosion_enabled` | `false` | Enable autonomous erosion |
-| `frozen` | `false` | Pause evolution while retaining current decay |
+| F1 | Replace echo | Replace the destination with a fresh delayed copy |
+| F2 | CV | Enable or bypass velocity decay |
+| F3 | Erosion | Enable or suspend gate removal |
+| F4 | Freeze | Pause decay and erosion at their current state |
+| F5 | Restore | Reset decay counters, restoring original dynamics |
+| F6 | Capture baseline | Set the current gate material as the reference for the retained-material meter |
 
-Bindings are configured in the profile; none are installed automatically:
+Keys work outside command entry. You can edit bindings in a saved profile or
+session; see the [plugin guide](../plugins.md). Freeze does not restore lost
+gates. Restore affects dynamics only.
 
-```json
-[
-  {"key": "F1", "plugin_id": "entropy_echo", "action_id": "transfer_replace"},
-  {"key": "F2", "plugin_id": "entropy_echo", "action_id": "toggle_cv"},
-  {"key": "F3", "plugin_id": "entropy_echo", "action_id": "toggle_erosion"},
-  {"key": "F4", "plugin_id": "entropy_echo", "action_id": "toggle_freeze"},
-  {"key": "F5", "plugin_id": "entropy_echo", "action_id": "restore_dynamics"},
-  {"key": "F6", "plugin_id": "entropy_echo", "action_id": "capture_baseline"}
-]
-```
+## Echo: a delayed copy
 
-Transfer **replaces** the destination and creates a manual tape undo checkpoint.
-It rejects an empty source or a destination that is armed, recording, or
-otherwise cannot be rephased safely. It may snapshot an actively recording
-source, but only committed tape is included; an open note is not copied.
-Source edits after transfer do not replenish or change the destination.
+![Source phrase and delayed copy wrapping around the loop](../assets/entropy-echo-transfer.svg)
 
-The copied intervals move by the configured duration modulo source loop
-length, including notes crossing the seam. Their durations, pitch, velocity,
-and gesture groupings are preserved with fresh destination identities. The
-destination adopts the source traversal phase but keeps its own transpose.
-Undo restores the previous tape using the existing checkpoint; like ordinary
-loop-copy undo, it does not restore the previous phase. Transfer resets decay
-counters only after a successful commit. A rejected transfer leaves them alone.
+Transfer takes a snapshot, not a continuous audio delay. The default `1/8`
+delay moves each note forward by an eighth note, wrapping at the loop end.
+The destination takes the source loop length and playback phase, but keeps its
+own transpose. Pitch, stored velocity and note duration are preserved.
 
-The first natural onset uses exponent zero. Later natural onsets, including
-those on a muted channel, advance the interval's exponent. Each note-on scales
-the incoming effective velocity by `retention ** exponent`, rounds it, applies
-the floor, and clamps to 1–127. Other plugins' earlier velocity transformations
-therefore remain part of the calculation. Synthetic seek, reset and resume
-articulations do not advance the count.
+**Transfer replaces the destination**, rather than mixing with it. Later
+source edits do not change the copy; transfer again to refresh it. The source
+must contain committed notes, and the destination must not be armed or
+recording. If the source is recording, an open note is not included.
+Transfer makes a manual undo checkpoint, but successful erosion later
+invalidates the destination's manual undo checkpoint.
 
-Freeze holds the current exponent. Switching CV off bypasses decay and pauses
-the counters; switching it back on resumes them. Restore dynamics clears the
-counters without editing tape. Stop, reset and seek do not clear them.
-Editing an interval resets its counter; unaffected intervals retain theirs.
-Disabling and re-enabling the whole plugin clears counters because tape edits
-are not observed while it is disabled. Loading a profile or session creates a
-new plugin instance, so runtime counters are not restored. Existing unified
-session saves continue to include plugin settings and actual tape material.
+## Decay: fading velocity/CV
 
-## Gate erosion
+Each natural repetition reduces a note's effective MIDI velocity by the
+retention factor. The first onset uses its original velocity; at the default
+85% retention, a note starting at 100 evolves approximately as shown:
 
-When enabled, each completed destination loop traversal earns a budget of
-`erosion_rate * currently occupied gate ticks`. Fractional ticks accumulate
-exactly, capped at the current occupied duration. A seeded random selection
-removes whole intersections of grid cells and surviving notes that fit the
-available whole-tick budget. Unused credit carries forward. A zero rate
-performs no removal. Notes shorter than a cell can still be removed, and
-there is no minimum retained gate duration.
+![Velocity decreasing from 100 at 85 percent retention](../assets/entropy-echo-decay.svg)
 
-Only actual holes create rests and new onsets; adjacent surviving material
-stays continuous, including across the loop seam. Pitch and stored velocity
-are preserved. Edited fragments start with fresh decay counters; unaffected
-intervals keep theirs. Actual removed ticks and the traversal epoch appear in
-feedback. Erosion pauses while the destination is unavailable for editing,
-including recording. At most 4,096 occupied cell intersections are inspected
-and 256 intersections selected per epoch; exceeding the inspection limit
-reports erosion unavailable without changing tape. A catch-up exceeding
-1,024 scheduler sub-batches stops transport and reports an error.
+Lower retention fades faster. Velocity can control loudness, or, through a
+MIDI-to-CV converter, filter cutoff, FM amount, sample position or effect
+modulation. The stored velocity is not changed. **F2** bypasses decay and
+pauses its counters; turning it back on resumes them. **F5** resets them.
+Other active velocity transformations can still affect the result.
+Stop, reset and seek do not restore dynamics.
 
-Successful transfer captures a retained-material baseline automatically.
-For manually recorded material, use **Capture baseline**; an empty tape cannot
-be captured. Retained material is surviving gate ticks divided by baseline
-gate ticks, not a note count. Other destination edits invalidate this metric
-and accumulated erosion credit; capture a new baseline to compare again.
-Successful erosion invalidates that channel's manual undo checkpoint.
+## Erosion: rhythmic fragments
 
-Freeze pauses both effects and cancels pending, uncommitted erosion. Turning
-erosion off also cancels pending erosion and pauses its budget and epochs;
-already committed holes remain. Restore dynamics only clears CV counters,
-not holes. Transfer can replenish the destination. Counters, erosion credit,
-random-generator state and pending operations are runtime-only.
+![A sustained gate progressively broken into fragments](../assets/entropy-echo-erosion.svg)
+
+Erosion removes sections of the destination's recorded gates, creating rests
+without adding pitches. At each completed destination loop, the default rate
+of `0.12` earns removal credit equal to 12% of the currently sounding
+duration. Credit carries over until a selected fragment fits, so some passes
+may not change and others may remove several fragments. The default `1/16`
+subdivision defines the selection grid: coarser grids generally make larger
+changes, finer grids allow smaller holes. The illustration is one possible
+result, not a preset or a predicted random sequence.
+
+Unlike decay, erosion **changes the tape**. Turning it off or freezing stops
+further removal but does not restore holes. Preserve material in the source or
+in a session save. Erosion pauses while the destination is unavailable for
+editing, including recording.
+
+## The retained-material baseline
+
+The baseline measures sounding gate duration, not loop length, note count or
+velocity. Suppose a four-beat loop has three beats of gates and one beat of
+silence. Capturing it sets those three beats to 100%; if erosion leaves
+1.5 beats of gates, the meter reads 50%. The loop remains four beats long.
+
+![Gate material and recaptured baseline](../assets/entropy-echo-baseline.svg)
+
+A successful transfer captures a baseline automatically. For material recorded
+directly into the destination, press **F6** before erosion. Capturing again
+sets the remaining material to 100%; it does not restore notes, reset decay,
+or create an undo checkpoint. It does reset accumulated erosion credit and the
+erosion epoch, which can affect when the next removal occurs. An empty
+destination cannot be captured. Other destination edits invalidate the meter;
+capture again to establish a new reference.
+
+## Musical starting points
+
+These are suggestions, not built-in presets. Change settings by editing a saved
+profile or session and loading it while stopped.
+
+- **Fading echo:** record a melody on Channel 1, transfer to Channel 2, and
+  route it to a different voice. Use delay `1/8`, retention `0.85`, CV on,
+  erosion off.
+- **Disintegrating drone:** record a sustained note directly on Channel 2,
+  capture a baseline, and enable erosion. Use rate `0.12`, subdivision
+  `1/16`, CV off. Freeze a pattern you like.
+- **Ghost melody:** transfer a phrase and combine CV decay and erosion. Try
+  delay `3/16`, retention `0.92`, rate `0.08`, subdivision `1/16`; route
+  velocity CV to cutoff or timbre.
+- **Generative rhythm:** use Channel 2 gates to trigger percussion or
+  envelopes. Start with long gates, rate `0.05`, subdivision `1/32`, CV
+  off and erosion on; freeze the result.
+
+## Configuration reference
+
+Channel indices are zero-based, must differ, and must be available in the
+current session. Durations use Py-SEQ's musical-length syntax.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `source_channel` | `0` | Channel to copy from |
+| `destination_channel` | `1` | Channel to transform |
+| `retention` | `0.85` | Velocity retained per repetition, from 0 to 1 |
+| `velocity_floor` | `1` | Minimum output velocity, from 1 to 127 |
+| `delay` | `"1/8"` | Transfer offset |
+| `erosion_rate` | `0.12` | Fraction of occupied gate earned as removal credit per loop, from 0 to 1 |
+| `subdivision` | `"1/16"` | Erosion selection grid |
+| `random_seed` | `null` | Optional integer for repeatable random selection |
+| `cv_enabled` | `true` | Enable decay |
+| `erosion_enabled` | `false` | Enable erosion |
+| `frozen` | `false` | Pause evolution |
+
+Session saves preserve actual tape material, plugin settings and bindings;
+runtime decay counters, baseline, erosion credit and random state are not
+resumed on load. See the [technical reference](entropy_echo_technical.md) for
+the precise scheduling, editing and recovery rules.

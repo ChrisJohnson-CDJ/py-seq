@@ -54,6 +54,14 @@ class EntropyEchoPlugin(PluginBase):
             PluginAction("restore_dynamics", "RESTORE", PluginActionKind.ACTION),
             PluginAction("capture_baseline", "CAPTURE BASELINE", PluginActionKind.ACTION),
         ),
+        {
+            "F1": "transfer_replace",
+            "F2": "toggle_cv",
+            "F3": "toggle_erosion",
+            "F4": "toggle_freeze",
+            "F5": "restore_dynamics",
+            "F6": "capture_baseline",
+        },
     )
 
     def __init__(self) -> None:

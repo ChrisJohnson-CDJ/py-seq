@@ -120,6 +120,15 @@ def test_registry_rejects_duplicate_ids_and_host_rejects_unknown_plugins():
         host.configure((PluginConfiguration("missing", True),))
 
 
+@pytest.mark.parametrize(
+    ("bindings", "message"),
+    [({"F9": "change"}, "F1 through F8"), ({"F1": "missing"}, "plugin action")],
+)
+def test_descriptor_rejects_invalid_default_bindings(bindings, message):
+    with pytest.raises(ValueError, match=message):
+        replace(ProbePlugin.descriptor, default_bindings=bindings)
+
+
 def test_traversal_fault_cancels_pending_erosion():
     class FaultyTraversal(ProbePlugin):
         def traversal_channels(self):

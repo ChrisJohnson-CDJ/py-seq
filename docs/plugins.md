@@ -33,8 +33,8 @@ actions for its own controls. An added plugin is enabled by default.
 
 1. Run `plugin add diagnostic`, then `profile save sound`.
 2. Edit `./saves/sound.profile.json` in a text editor. Modify the saved plugin
-   `config` values and add bindings to the top-level `bindings` array. For
-   example, to bind F1 to the input override:
+   `config` values and change the top-level `bindings` array. For example,
+   to bind F1 to the input override:
 
    ```json
    "bindings": [
@@ -45,7 +45,10 @@ actions for its own controls. An added plugin is enabled by default.
 3. Stop transport and recording. Run `profile load sound`.
 4. Outside command entry, press F1 to toggle the override.
 
-No keys are bound automatically. Bindings use F1–F8, must reference an action
+Adding a plugin installs its declared default settings and bindings, replacing
+the previous plugin and its bindings. Re-adding a plugin resets its settings
+and bindings to its defaults. Saved profiles and sessions retain their own
+bindings, including an empty list. Bindings use F1–F8, must reference an action
 on the loaded plugin, and cannot duplicate a key. Invalid configuration is
 rejected. The same workflow works with session saves and loads. See
 [Diagnostic](plugins/diagnostic.md) for defaults and action IDs.

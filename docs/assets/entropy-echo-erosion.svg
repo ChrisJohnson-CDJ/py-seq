@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="215" viewBox="0 0 800 215" role="img" aria-labelledby="title desc">
+  <title id="title">Illustrative gate erosion</title>
+  <desc id="desc">A sustained gate progressively loses sections, creating rests and shorter fragments.</desc>
+  <rect width="800" height="215" fill="#fff"/>
+  <g font-family="sans-serif" font-size="16" fill="#273342">
+    <text x="12" y="43">Original</text><text x="12" y="93">Early</text><text x="12" y="143">Later</text><text x="12" y="193">Sparse</text>
+  </g>
+  <g fill="#e7eaed">
+    <rect x="160" y="18" width="608" height="34"/><rect x="160" y="68" width="608" height="34"/>
+    <rect x="160" y="118" width="608" height="34"/><rect x="160" y="168" width="608" height="34"/>
+  </g>
+  <g fill="#bd873e">
+    <rect x="160" y="18" width="608" height="34"/>
+    <rect x="160" y="68" width="152" height="34"/><rect x="350" y="68" width="418" height="34"/>
+    <rect x="160" y="118" width="76" height="34"/><rect x="274" y="118" width="38" height="34"/><rect x="350" y="118" width="152" height="34"/><rect x="540" y="118" width="114" height="34"/><rect x="692" y="118" width="76" height="34"/>
+    <rect x="274" y="168" width="38" height="34"/><rect x="388" y="168" width="76" height="34"/><rect x="578" y="168" width="38" height="34"/><rect x="730" y="168" width="38" height="34"/>
+  </g>
+</svg>

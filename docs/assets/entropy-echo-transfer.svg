@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="170" viewBox="0 0 800 170" role="img" aria-labelledby="title desc">
+  <title id="title">Delayed echo wraps around a loop</title>
+  <desc id="desc">The destination copies the source two grid cells later, wrapping the final note to the start.</desc>
+  <rect width="800" height="170" fill="#fff"/>
+  <g font-family="sans-serif" font-size="16" fill="#273342">
+    <text x="12" y="52">Source</text><text x="12" y="112">Echo + 1/8</text>
+    <text x="164" y="151" font-size="13">Loop start</text><text x="720" y="151" font-size="13">Loop end</text>
+  </g>
+  <g fill="#e7eaed"><rect x="160" y="25" width="608" height="36"/><rect x="160" y="85" width="608" height="36"/></g>
+  <g stroke="#c5cbd1" stroke-width="1">
+    <path d="M198 25v36 M236 25v36 M274 25v36 M312 25v36 M350 25v36 M388 25v36 M426 25v36 M464 25v36 M502 25v36 M540 25v36 M578 25v36 M616 25v36 M654 25v36 M692 25v36 M730 25v36"/>
+    <path d="M198 85v36 M236 85v36 M274 85v36 M312 85v36 M350 85v36 M388 85v36 M426 85v36 M464 85v36 M502 85v36 M540 85v36 M578 85v36 M616 85v36 M654 85v36 M692 85v36 M730 85v36"/>
+  </g>
+  <g fill="#128c80"><rect x="160" y="25" width="76" height="36"/><rect x="388" y="25" width="76" height="36"/><rect x="692" y="25" width="76" height="36"/></g>
+  <g fill="#6488c8"><rect x="160" y="85" width="76" height="36"/><rect x="236" y="85" width="76" height="36"/><rect x="464" y="85" width="76" height="36"/></g>
+  <path d="M236 85v36" stroke="#fff" stroke-width="2"/>
+</svg>
