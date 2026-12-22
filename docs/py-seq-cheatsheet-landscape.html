@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>py-seq Landscape Quick Reference</title>
+  <style>
+    @page { size: letter landscape; margin: 0.35in; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #161616; font: 10pt/1.23 Arial, Helvetica, sans-serif; }
+    .page { width: 10.28in; min-height: 7.78in; padding: 0.06in; break-after: page; page-break-after: always; }
+    .page:last-child { break-after: auto; page-break-after: auto; }
+    header { display: flex; align-items: baseline; justify-content: space-between; border-bottom: 3px solid #7e1a20; padding-bottom: 4px; margin-bottom: 8px; }
+    h1 { margin: 0; font-size: 21pt; letter-spacing: 0.5px; }
+    .badge { color: #7e1a20; font-size: 9pt; font-weight: bold; }
+    h2 { margin: 0 0 5px; color: #7e1a20; font-size: 11pt; border-bottom: 1px solid #aaa; padding-bottom: 2px; }
+    .columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    section { margin-bottom: 9px; break-inside: avoid; }
+    table { width: 100%; border-collapse: collapse; }
+    td { border-bottom: 0.35pt solid #ddd; padding: 3px 2px; vertical-align: top; }
+    td:first-child { font-weight: bold; white-space: nowrap; padding-right: 7px; }
+    code { font: bold 9.2pt "Courier New", monospace; }
+    p { margin: 5px 0; }
+    ol, ul { margin: 4px 0 0 17px; padding: 0; }
+    li { margin-bottom: 3px; }
+    .entry { border-bottom: 0.35pt solid #ddd; padding: 3px 0; }
+    .hint, .warn { padding: 5px 7px; margin: 6px 0; }
+    .hint { background: #f3eee7; border-left: 3px solid #b48a55; }
+    .warn { background: #fdecec; border-left: 3px solid #a43a3a; }
+    .keyboard { margin: 8px 0; }
+    .key-row { display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px; margin-bottom: 6px; }
+    .key-row.home { padding-left: 3.5%; padding-right: 6.5%; grid-template-columns: repeat(9, 1fr); }
+    .key-row.bottom { padding-left: 6%; padding-right: 24%; grid-template-columns: repeat(7, 1fr); }
+    .key { height: 74px; border: 1px solid #53606a; border-radius: 5px; text-align: center; font-weight: bold; font-size: 20pt; line-height: 1; padding-top: 5px; }
+    .key small { display: block; font-size: 10pt; font-weight: normal; line-height: 1.1; margin-top: 4px; }
+    .global { background: #d8b54b; }
+    .trigger { background: #72b6db; }
+    .reset { background: #78b99a; }
+    .extent { background: #e7a45c; }
+    .phase { background: #4ca6a0; }
+    .content { background: #b49ad9; }
+    .sync { background: #d98591; }
+    .number { background: #c5c9ce; }
+    .clusters { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 12px; margin: 10px 0; }
+    .cluster { border-left: 5px solid; padding-left: 7px; }
+    .cluster.global { border-color: #b99628; background: none; }
+    .cluster.trigger { border-color: #5299bd; background: none; }
+    .cluster.reset { border-color: #539778; background: none; }
+    .cluster.extent { border-color: #c77b31; background: none; }
+    .cluster.phase { border-color: #31817c; background: none; }
+    .cluster.content { border-color: #8d70b7; background: none; }
+    .cluster.sync { border-color: #b35f6e; background: none; }
+    .cluster.number { border-color: #858b92; background: none; }
+    footer { border-top: 1px solid #aaa; margin-top: 7px; padding-top: 4px; color: #555; font-size: 8.5pt; }
+    @media print {
+      body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .page { margin: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header><h1>py-seq</h1><span class="badge">PERFORMANCE KEYBOARD · 1 / 4</span></header>
+    <section>
+      <h2>Keyboard map</h2>
+      <p>Outside command entry, keys act directly or compose an operation. Labels are concepts: their meaning can change with the sequence.</p>
+      <div class="keyboard" aria-label="Performance keyboard map">
+        <div class="key-row">
+          <div class="key number">1<small>Shift: /12</small></div><div class="key number">2<small>Shift: /2</small></div><div class="key number">3<small>Shift: /3</small></div><div class="key number">4<small>Shift: /4</small></div><div class="key number">5<small>Shift: /5</small></div><div class="key number">6<small>Shift: /6</small></div><div class="key number">7<small>Shift: /24</small></div><div class="key number">8<small>Shift: /8</small></div><div class="key number">9<small>Shift: /16</small></div><div class="key number">0<small>Shift: /32</small></div>
+        </div>
+        <div class="key-row">
+          <div class="key global">Q<small>GLOBAL</small></div><div class="key trigger">W<small>START</small></div><div class="key trigger">E<small>STOP</small></div><div class="key reset">R<small>RESET</small></div><div class="key extent">T<small>TRIM</small></div><div class="key phase">Y<small>FORWARD</small></div><div class="key content">U<small>OVERDUB</small></div><div class="key content">I<small>OVERWRITE</small></div><div class="key sync">O<small>REST</small></div><div class="key sync">P<small>LOCK</small></div>
+        </div>
+        <div class="key-row home">
+          <div class="key trigger">A<small>IMMEDIATE</small></div><div class="key trigger">S<small>BEAT</small></div><div class="key trigger">D<small>GESTURE</small></div><div class="key reset">F<small>CYCLIC</small></div><div class="key phase">G<small>ABSOLUTE</small></div><div class="key content">H<small>PITCH REPLACE</small></div><div class="key content">J<small>ERASE</small></div><div class="key content">K<small>UNDO</small></div><div class="key sync">L<small>REFERENCE</small></div>
+        </div>
+        <div class="key-row bottom">
+          <div class="key trigger">Z<small>NOTE</small></div><div class="key trigger">X<small>TRANSPORT</small></div><div class="key reset">C<small>CLEAR</small></div><div class="key extent">V<small>EXTEND</small></div><div class="key phase">B<small>BACKWARD</small></div><div class="key content">N<small>TRANSPOSE</small></div><div class="key content">M<small>MUTE</small></div>
+        </div>
+      </div>
+    </section>
+    <section>
+      <h2>Key clusters</h2>
+      <div class="clusters">
+        <div class="cluster global"><b>Q · Global</b><br>Tempo and mute all</div>
+        <div class="cluster trigger"><b>W E A S D Z X · Triggers</b><br>Start, stop and musical units</div>
+        <div class="cluster reset"><b>R F C · Reset</b><br>Reset, cyclic, clear</div>
+        <div class="cluster extent"><b>T V · Extent</b><br>Trim and extend</div>
+        <div class="cluster phase"><b>Y G B · Phase</b><br>Forward, absolute, backward</div>
+        <div class="cluster content"><b>U I H J K N M · Content</b><br>Recording, undo, pitch, mute</div>
+        <div class="cluster sync"><b>O L P · Rest / sync</b><br>Rest space, reference, phase lock</div>
+        <div class="cluster number"><b>Digits · Quantities</b><br>Shift+digit ends a fraction</div>
+      </div>
+      <div class="hint"><b>Compose:</b> operation → modifiers → quantity → unit. Most sequences run on the unit; tempo needs Enter. Enter does not supply a missing unit. See page 2 for examples and direct controls.</div>
+    </section>
+    <footer>Letter landscape · four sides / two sheets double-sided · <a href="keyboard.md">Full keyboard reference</a></footer>
+  </div>
+
+  <div class="page">
+    <header><h1>py-seq</h1><span class="badge">PERFORMANCE &amp; RECORDING · 2 / 4</span></header>
+    <div class="columns">
+      <div>
+        <section>
+          <h2>Direct controls</h2>
+          <table>
+            <tr><td>Space</td><td>Start / stop transport</td></tr>
+            <tr><td>Enter</td><td>Commit composition; otherwise arm, cancel waiting start, or apply stop</td></tr>
+            <tr><td>Esc</td><td>Cancel composition or transpose; otherwise open text entry</td></tr>
+            <tr><td>Tab / PgUp / PgDn</td><td>Next / previous / next non-skipped channel</td></tr>
+            <tr><td>Backspace</td><td>Edit composition; otherwise toggle overwrite</td></tr>
+            <tr><td>Delete</td><td>Clear selected tape; release its sounding note</td></tr>
+            <tr><td>R / Shift+R</td><td>Normal / hard reset</td></tr>
+            <tr><td>M / Q M / Shift+M</td><td>Mute lane / all / unmute all</td></tr>
+            <tr><td>U / Shift+U</td><td>Overdub / enable coalescing</td></tr>
+            <tr><td>I / H</td><td>Overwrite / toggle pitch replace</td></tr>
+            <tr><td>K / N / L / P</td><td>Undo / MIDI transpose / reference / phase lock</td></tr>
+            <tr><td>F1–F8</td><td>Invoke bound plugin actions</td></tr>
+          </table>
+        </section>
+        <section>
+          <h2>First loop</h2>
+          <ol>
+            <li>Connect MIDI input and output; select a lane with Tab.</li>
+            <li>Press Space, then Enter to arm; play a phrase.</li>
+            <li>Press Enter to commit; press again to arm an overdub.</li>
+          </ol>
+          <p>With default immediate triggers, the first recording window defines an undefined loop's length. Default tempo is 10 BPM; try <code>bpm 120</code>.</p>
+        </section>
+      </div>
+      <div>
+        <section>
+          <h2>Compose: examples</h2>
+          <table>
+            <tr><td>W A / W S</td><td>Immediate / beat start</td></tr>
+            <tr><td>E F 4 D</td><td>Stop cyclically after 4 gesture ends</td></tr>
+            <tr><td>J Z / J D / J J</td><td>Note / gesture erase / punch</td></tr>
+            <tr><td>T G 4 Z</td><td>Retain 4 notes</td></tr>
+            <tr><td>V 8 S</td><td>Extend 8 beats</td></tr>
+            <tr><td>Y A 2 S</td><td>Advance phase 2 beats immediately</td></tr>
+            <tr><td>Q 120 Enter</td><td>Set tempo to 120 BPM</td></tr>
+          </table>
+          <div class="hint">Shift+8 ends a duration as 1/8; T 1 - 3 Shift+9 trims 1 beat plus 3/16. Space, channel navigation, reset and Delete cancel a pending composition.</div>
+        </section>
+        <section>
+          <h2>Recording modes</h2>
+          <div class="entry"><b>Overdub:</b> incoming notes replace overlaps; rests leave tape intact.</div>
+          <div class="entry"><b>Overwrite:</b> also erases material during input silence.</div>
+          <div class="entry"><b>Pitch replace:</b> changes intersected pitches, preserving timing and gesture.</div>
+          <div class="entry"><b>Erase note / gesture:</b> input note-on erases material under the playhead.</div>
+          <div class="entry"><b>Punch:</b> held input defines the erased interval.</div>
+        </section>
+      </div>
+      <div>
+        <section>
+          <h2>Recording start / stop</h2>
+          <div class="entry"><code>start immediate</code> — capture as soon as armed</div>
+          <div class="entry"><code>start beat [N]</code> — align, then wait N beats</div>
+          <div class="entry"><code>start gesture [N]</code> — next / Nth gesture start</div>
+          <div class="entry"><code>start loop|transport</code> — reference wrap / MIDI Start</div>
+          <div class="entry"><code>stop immediate|beat|loop</code> — Enter; optionally wait for boundary</div>
+          <div class="entry"><code>stop after 4+3/16</code> — automatic duration</div>
+          <div class="entry"><code>stop gesture [N] [cycle]</code> — N ends; cycle waits for next start</div>
+          <div class="entry"><code>stop transport</code> — incoming MIDI Stop</div>
+          <div class="warn">Capture requires the internal transport. Enter cancels a waiting start; a pending beat/loop stop can be canceled, while a pending gesture-cycle stop commits.</div>
+          <p>A gesture already held does not count as a new start. Gesture stops count ends after recording begins; pitch changes within a gesture do not count as starts or ends.</p>
+        </section>
+        <section>
+          <h2>Durations</h2>
+          <p><code>4</code> = 4 beats; <code>1/8</code> = 0.5 beat; <code>3+3/16</code> = 3.75 beats; <code>2-1/8</code> = 2.5 beats. A whole note is 4 beats; denominators divide 960.</p>
+        </section>
+      </div>
+    </div>
+    <footer><a href="recording.md">Recording reference</a> · <a href="keyboard.md">Keyboard sequences</a> · Text commands on pages 3–4</footer>
+  </div>
+
+  <div class="page">
+    <header><h1>py-seq</h1><span class="badge">EDITING, PHASE &amp; MIDI · 3 / 4</span></header>
+    <div class="columns">
+      <div>
+        <section>
+          <h2>Command entry</h2>
+          <p>Esc opens; Enter runs. Esc clears text, then closes an empty prompt. Up/Down browse history. Tab previews/cycles completions; Right accepts, Left cancels.</p>
+          <p>Backspace deletes a character; Shift+Backspace deletes the last token. Keywords accept unique prefixes: <code>sta ges 6</code> = <code>start gesture 6</code>; <code>st</code> is ambiguous.</p>
+        </section>
+        <section>
+          <h2>Loop editing</h2>
+          <div class="entry"><code>length 4</code> — set empty lane length</div>
+          <div class="entry"><code>extend 2 [start|end]</code> — add 2 beats</div>
+          <div class="entry"><code>extend =8</code> — grow to 8 beats</div>
+          <div class="entry"><code>trim 2 [start|end]</code> — remove 2 beats</div>
+          <div class="entry"><code>trim =4</code> — retain 4 beats</div>
+          <div class="entry"><code>trim 2n</code> / <code>trim =2n</code> — remove / retain 2 notes</div>
+          <div class="entry"><code>trim 1g start</code> — remove first gesture</div>
+          <div class="entry"><code>trim start|end|both</code> — remove boundary rests</div>
+          <div class="entry"><code>copy 1</code> — copy lane 1 to selected lane</div>
+          <div class="entry"><code>undo</code> — consume selected lane's checkpoint</div>
+          <div class="hint">For note/gesture trims, <code>retain</code> keeps adjacent rest; <code>discard</code> removes it. Undo has one level per lane and no redo.</div>
+        </section>
+      </div>
+      <div>
+        <section>
+          <h2>Phase &amp; tempo</h2>
+          <div class="entry"><code>forward 2</code> / <code>rewind 1/8</code> — move stored origin</div>
+          <div class="entry"><code>position 0</code> — restore source origin</div>
+          <div class="entry"><code>forward 2n|g|r</code> — navigate notes / gestures / rests</div>
+          <div class="entry"><code>forward 2 immediate</code> — move playhead too</div>
+          <div class="entry"><code>bpm 97.5</code> — set tempo (greater than 0, up to 300)</div>
+          <div class="entry"><code>bpm 140 4</code> — transition over 4 seconds</div>
+          <div class="hint">Navigation counts from the stored origin, not the playhead. Material positions are cyclic.</div>
+        </section>
+        <section>
+          <h2>Reset &amp; synchronization</h2>
+          <div class="entry"><code>reset</code> / <code>reset hard</code> — reset / clear unlocked offsets</div>
+          <div class="entry"><code>reset off</code> — disable automatic reset</div>
+          <div class="entry"><code>reset beat [length]</code> — reset at beat intervals</div>
+          <div class="entry"><code>reset loop|transport</code> — reference wrap / MIDI Start</div>
+          <div class="entry"><code>reference</code> — select reference lane</div>
+          <p>Unlocked lanes move to their stored origins; locked lanes keep playheads and offsets. Reset commits active recording and cancels waiting starts.</p>
+        </section>
+      </div>
+      <div>
+        <section>
+          <h2>Pitch &amp; MIDI</h2>
+          <div class="entry"><code>+3</code> / <code>-3</code> — relative transposition</div>
+          <div class="entry"><code>+0</code> / <code>-0</code> — reset transpose</div>
+          <div class="entry"><code>midi in 1 DEVICE</code> — input channel and device</div>
+          <div class="entry"><code>midi out 1 CASIO</code> — selected lane output</div>
+          <div class="entry"><code>midi label TEXT</code> / <code>midi label clear</code> — lane label (up to 8 characters)</div>
+          <div class="entry"><code>tune C0</code> through <code>tune C4</code> — audition tuning pitch</div>
+          <div class="entry"><code>transport off|on|auto</code> — outgoing MIDI transport</div>
+          <div class="entry"><code>clock off|on|auto</code> — outgoing MIDI clock</div>
+          <p>Command MIDI channels are 1–16. Incoming MIDI clock is displayed, not used as the playback clock.</p>
+          <div class="hint">Press N, then play a note to choose a positive pitch-class offset; C resets it to zero.</div>
+        </section>
+        <section>
+          <h2>Display &amp; navigation</h2>
+          <div class="entry"><code>mute all</code> / <code>mute off</code> — mute / unmute all</div>
+          <div class="entry"><code>skip</code> / <code>skip none</code> — exclude / include navigation</div>
+          <div class="entry"><code>display beats|seconds</code> — loop-length units</div>
+          <div class="entry"><code>scale vertical fixed|auto</code> — pitch display scale</div>
+          <div class="entry"><code>coalesce</code> / <code>coalesce off</code> — future overdub gesture joining</div>
+        </section>
+      </div>
+    </div>
+    <footer><a href="commands.md">Full command reference</a> · <a href="timing.md">Timing and phase</a> · <a href="midi.md">MIDI routing</a></footer>
+  </div>
+
+  <div class="page">
+    <header><h1>py-seq</h1><span class="badge">SESSIONS, PLUGINS &amp; LAUNCH · 4 / 4</span></header>
+    <div class="columns">
+      <div>
+        <section>
+          <h2>Sessions &amp; profiles</h2>
+          <div class="entry"><code>channels 2|4</code> — start an empty session</div>
+          <div class="entry"><code>profile save [NAME]</code> — save configuration</div>
+          <div class="entry"><code>profile load NAME</code> — apply configuration, preserving compatible music</div>
+          <div class="entry"><code>session save [NAME]</code> — save configuration and music</div>
+          <div class="entry"><code>session load NAME</code> — replace session</div>
+          <div class="entry"><code>q</code> / <code>quit</code> — orderly shutdown</div>
+          <div class="hint">Stop transport and recording before loading or changing channel count. Session replacement prompts to save, discard, or cancel.</div>
+          <p>Save commands can reuse the most recent name for that type; existing files require confirmation. Session saves preserve tape material; profiles save configuration.</p>
+        </section>
+        <section>
+          <h2>Plugins</h2>
+          <div class="entry"><code>plugin add NAME</code> — load, replacing current plugin</div>
+          <div class="entry"><code>plugin status</code> / <code>plugin remove</code> — inspect / unload</div>
+          <p>Only one plugin is loaded. Save a profile or session to keep its configuration and bindings; edit the save and reload while stopped to customize them. Function keys are inactive during command entry.</p>
+        </section>
+      </div>
+      <div>
+        <section>
+          <h2>Entropy Echo: default bindings</h2>
+          <p><code>plugin add entropy_echo</code> installs these bindings; saved bindings may differ. Defaults copy lane 1 to lane 2 with CV decay on and erosion off.</p>
+          <table>
+            <tr><td>F1</td><td>Replace destination with delayed source copy</td></tr>
+            <tr><td>F2</td><td>Toggle CV decay</td></tr>
+            <tr><td>F3</td><td>Toggle gate erosion</td></tr>
+            <tr><td>F4</td><td>Freeze decay and erosion</td></tr>
+            <tr><td>F5</td><td>Reset decay counters; restore dynamics</td></tr>
+            <tr><td>F6</td><td>Capture retained-gate baseline</td></tr>
+          </table>
+          <div class="warn">Transfer replaces destination material. Erosion changes tape; freeze and F5 do not restore erased gates.</div>
+          <p>Transfer captures a baseline automatically; for material recorded directly into the destination, use F6 before erosion. Runtime decay counters and erosion state are not saved.</p>
+        </section>
+      </div>
+      <div>
+        <section>
+          <h2>Launch</h2>
+          <div class="entry"><code>python -m py_seq.pygame_gui</code> — start the GUI</div>
+          <div class="entry"><code>--help</code> / <code>--list-midi</code> — options / ports</div>
+          <div class="entry"><code>--channels 2</code> / <code>--channels 4</code> — channel count</div>
+          <div class="entry"><code>--bpm 120</code> — startup tempo</div>
+          <div class="entry"><code>--length 16 16 8 32</code> — one length per lane</div>
+          <div class="entry"><code>--midi-in 0</code> — input port index</div>
+          <div class="entry"><code>--midi-out 1 0 0 CASIO</code> — lane, port index, zero-based MIDI channel, label</div>
+          <div class="entry"><code>--fps 15</code> — maximum render rate</div>
+          <p>Launch options follow the module name. MIDI port indexes are zero-based; command-entry MIDI channels are 1–16.</p>
+        </section>
+        <section>
+          <h2>Reading the display</h2>
+          <p>Red lines mark loop boundaries; gold lines mark stored phase origins. The footer beat position rounds to 1/64 beat for display only.</p>
+          <p>Muted lanes continue playback and recording silently. Two or four lanes share the transport while retaining independent lengths and phases.</p>
+        </section>
+      </div>
+    </div>
+    <footer><a href="index.md">Documentation index</a> · <a href="session_persistence.md">Profiles and sessions</a> · <a href="plugins/entropy_echo.md">Entropy Echo</a></footer>
+  </div>
+</body>
+</html>

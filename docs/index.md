@@ -12,7 +12,8 @@ has a circular, monophonic tape; all channels share one transport.
 ## Perform and reference
 
 - [Interface](pygame_gui.md) and [keyboard controls](keyboard.md)
-- [Command reference](commands.md) and [printable cheat sheet](py-seq-cheatsheet.html)
+- [Command reference](commands.md) and printable cheat sheets:
+  [portrait](py-seq-cheatsheet.html) and [landscape](py-seq-cheatsheet-landscape.html)
 - [Recording](recording.md), [loop operations](loop_operations.md), and
   [timing and phase](timing.md)
 - [MIDI routing](midi.md), [profiles and sessions](session_persistence.md),
