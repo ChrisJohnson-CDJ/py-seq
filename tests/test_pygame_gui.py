@@ -567,7 +567,7 @@ def test_vertical_scale_commands_apply_in_gui_and_enter_history(monkeypatch):
     assert "Unknown keyword 'bad'" in frames[4][8]
 
 
-def test_gui_scales_reference_surface_to_initial_and_resized_windows(monkeypatch):
+def test_gui_renders_directly_to_initial_and_resized_windows(monkeypatch):
     pygame = pytest.importorskip("pygame")
     import py_seq.pygame_gui as gui
 
@@ -601,6 +601,7 @@ def test_gui_scales_reference_surface_to_initial_and_resized_windows(monkeypatch
 
     events = iter([
         [],
+        [pygame.event.Event(pygame.VIDEORESIZE, size=(1920, 1080))],
         [pygame.event.Event(pygame.VIDEORESIZE, size=(800, 600))],
         [pygame.event.Event(pygame.QUIT)],
     ])
@@ -610,16 +611,17 @@ def test_gui_scales_reference_surface_to_initial_and_resized_windows(monkeypatch
         gui,
         "_draw_ui",
         lambda pygame, surface, *args: frames.append(
-            (surface.get_size(), pygame.display.get_surface().get_size())
+            (surface.get_size(), surface is pygame.display.get_surface())
         ),
     )
 
     gui.run_gui(cast(FourChannelGuiRuntime, Runtime()), fps=1000)
 
     assert frames == [
-        ((1067, 600), (1366, 768)),
-        ((800, 600), (800, 600)),
-        ((800, 600), (800, 600)),
+        ((1366, 768), True),
+        ((1920, 1080), True),
+        ((800, 600), True),
+        ((800, 600), True),
     ]
 
 

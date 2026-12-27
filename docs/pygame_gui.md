@@ -3,9 +3,9 @@
 The interface shows two or four loop lanes on a shared transport. The display
 does not drive the playback clock.
 
-The resizable window opens at 1366 × 768. Larger windows scale the existing
-1024 × 600 interface proportionally; the layout can use any additional logical
-width. Smaller windows retain the responsive, clipped fallback.
+The resizable window opens at 1366 × 768. The interface renders directly at
+the window's resolution for sharp text and uses the available space for its
+layout. Smaller windows retain the responsive, clipped fallback.
 
 Start with `--channels 2` or `--channels 4`; without the option, the last-used
 mode is restored (four channels on first use). Two-channel mode has only two

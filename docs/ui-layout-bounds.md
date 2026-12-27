@@ -11,9 +11,8 @@ rendered elements. See [layout.py](../py_seq/ui/layout.py),
 - Boxes are `(x, y, width, height)` in pixels, relative to the surface's
   top-left. Right and bottom edges are exclusive, as in `pygame.Rect`.
   For example, `(10, 50, 1004, 114)` spans x=10..1013 and y=50..163.
-- Measurements use logical interface coordinates. The resizable window opens
-  at 1366 x 768, scaling the 1024 x 600 reference proportionally; the reference
-  tables below use the logical surface size. The documented minimum physical
+- Measurements use window pixels. The resizable window opens at 1366 x 768;
+  the reference tables below use a 1024 x 600 window. The documented minimum
   display size is 800 x 600; smaller windows use a clipped fallback.
 - Region rectangles are fixed for the stated size and control count. Text,
   notes, meters, and controls have content-dependent bounds.
@@ -86,16 +85,15 @@ their boxes. Channel selection changes the border from one to two pixels.
 
 ### 1.3 Larger displays
 
-The interface scales its 1024 x 600 reference uniformly when both physical
-dimensions exceed the reference. At 1920 x 1080, for example, the logical
-surface is approximately 1067 x 600 and is scaled by 1.8 to the display.
-Smaller displays keep their actual logical dimensions; 800 x 600 therefore has
-the same y positions and heights as the 1024 x 600 tables, with channel and
-plugin-panel widths of 780 instead of 1004.
+The interface renders at the window's resolution instead of scaling a smaller
+surface. At 1920 x 1080, the layout uses all 1920 x 1080 pixels while fonts and
+fixed spacing retain their reference sizes. At 800 x 600, the y positions and
+heights match the 1024 x 600 tables, with channel and plugin-panel widths of
+780 instead of 1004.
 
 ### 1.4 How the top-level boxes change
 
-In logical reference coordinates, the main dimensions are:
+In window coordinates, the main dimensions are:
 
 - Header: 50 px high.
 - Footer: 51 px high, starting at `H - 51`.

@@ -89,7 +89,6 @@ from .ui.renderer import (
 from .ui.theme import DEFAULT_THEME
 
 WINDOW_SIZE = (1366, 768)
-UI_REFERENCE_SIZE = (1024, 600)
 FRAME_RATE = 15
 BACKGROUND = DEFAULT_THEME.background
 PANEL = DEFAULT_THEME.panel
@@ -142,15 +141,6 @@ _GUI_COMMAND_KEYWORDS = (
     "channels",
 )
 logger = logging.getLogger(__name__)
-
-
-def _ui_surface_size(window_size: tuple[int, int]) -> tuple[int, int]:
-    width, height = window_size
-    scale = max(
-        1.0,
-        min(width / UI_REFERENCE_SIZE[0], height / UI_REFERENCE_SIZE[1]),
-    )
-    return max(1, round(width / scale)), max(1, round(height / scale))
 
 
 class GuiCommandError(ValueError):
@@ -842,7 +832,6 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
         runtime.start()
         pygame.init()
         screen = pygame.display.set_mode(WINDOW_SIZE, pygame.RESIZABLE)
-        ui_surface = pygame.Surface(_ui_surface_size(screen.get_size()))
         pygame.display.set_caption("PY-SEQ")
         fonts = {
             "title": pygame.font.SysFont(DEFAULT_THEME.font_family, DEFAULT_THEME.title_font_size, bold=True),
@@ -1042,7 +1031,6 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                     closing = True
                 elif event.type == pygame.VIDEORESIZE:
                     screen = pygame.display.set_mode(event.size, pygame.RESIZABLE)
-                    ui_surface = pygame.Surface(_ui_surface_size(screen.get_size()))
                 elif event.type == pygame.KEYDOWN:
                     if command_mode:
                         if completion.preview is not None and event.key not in (
@@ -1444,7 +1432,7 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                 status_severity = "error"
             _draw_ui(
                 pygame,
-                ui_surface,
+                screen,
                 fonts,
                 snapshot,
                 display_beats,
@@ -1476,10 +1464,6 @@ def run_gui(runtime: FourChannelGuiRuntime, *, fps: int = FRAME_RATE) -> None:
                 pygame.display.set_caption(f"PY-SEQ - {status_text[:80]}")
             else:
                 pygame.display.set_caption("PY-SEQ")
-            if ui_surface.get_size() == screen.get_size():
-                screen.blit(ui_surface, (0, 0))
-            else:
-                pygame.transform.scale(ui_surface, screen.get_size(), screen)
             pygame.display.flip()
             clock.tick(fps)
     finally:
