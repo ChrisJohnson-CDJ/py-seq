@@ -567,6 +567,62 @@ def test_vertical_scale_commands_apply_in_gui_and_enter_history(monkeypatch):
     assert "Unknown keyword 'bad'" in frames[4][8]
 
 
+def test_gui_scales_reference_surface_to_initial_and_resized_windows(monkeypatch):
+    pygame = pytest.importorskip("pygame")
+    import py_seq.pygame_gui as gui
+
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    routes = tuple(MidiRoute(str(i), i, CollectingMidiSink()) for i in range(4))
+    session = FourChannelSession(
+        (0, 0, 0, 0), 120, (routes[0], routes[1], routes[2], routes[3])
+    )
+    snapshot = FourChannelGuiRuntime(session).get_snapshot()
+
+    class Runtime:
+        lifecycle = "running"
+        shutdown_timeout = 1
+
+        def start(self):
+            pass
+
+        def close(self, **kwargs):
+            session.close()
+
+        def get_snapshot(self):
+            return snapshot
+
+        def drain_notifications(self):
+            return ()
+
+        def submit(self, kind, **kwargs):
+            assert kind is GuiIntentKind.SHUTDOWN
+            self.lifecycle = "stopped"
+
+    events = iter([
+        [],
+        [pygame.event.Event(pygame.VIDEORESIZE, size=(800, 600))],
+        [pygame.event.Event(pygame.QUIT)],
+    ])
+    monkeypatch.setattr(pygame.event, "get", lambda: next(events))
+    frames = []
+    monkeypatch.setattr(
+        gui,
+        "_draw_ui",
+        lambda pygame, surface, *args: frames.append(
+            (surface.get_size(), pygame.display.get_surface().get_size())
+        ),
+    )
+
+    gui.run_gui(cast(FourChannelGuiRuntime, Runtime()), fps=1000)
+
+    assert frames == [
+        ((1067, 600), (1366, 768)),
+        ((800, 600), (800, 600)),
+        ((800, 600), (800, 600)),
+    ]
+
+
 def test_undo_and_clear_triggers_hotkeys_only_outside_command_entry(monkeypatch):
     pygame = pytest.importorskip("pygame")
     import py_seq.pygame_gui as gui

@@ -11,10 +11,10 @@ rendered elements. See [layout.py](../py_seq/ui/layout.py),
 - Boxes are `(x, y, width, height)` in pixels, relative to the surface's
   top-left. Right and bottom edges are exclusive, as in `pygame.Rect`.
   For example, `(10, 50, 1004, 114)` spans x=10..1013 and y=50..163.
-- The main example is **1024 x 600**, the default initial window size, with
-  plugin controls present. Tables also cover no controls and a 1920 x 1080
-  display. The documented minimum size is 800 x 600; smaller windows are a
-  clipped fallback.
+- Measurements use logical interface coordinates. The resizable window opens
+  at 1366 x 768, scaling the 1024 x 600 reference proportionally; the reference
+  tables below use the logical surface size. The documented minimum physical
+  display size is 800 x 600; smaller windows use a clipped fallback.
 - Region rectangles are fixed for the stated size and control count. Text,
   notes, meters, and controls have content-dependent bounds.
 - A text box is the top-left blit position plus `font.size(rendered_text)`;
@@ -84,25 +84,18 @@ The separator is a one-pixel horizontal line drawn from `(10, 45)` through
 `(1014, 45)`, inclusive. The channel and plugin-panel borders are drawn inside
 their boxes. Channel selection changes the border from one to two pixels.
 
-### 1.3 Maximized-size example: 1920 x 1080, with controls
+### 1.3 Larger displays
 
-| Element | Two channels | Four channels |
-|---|---:|---:|
-| Transport / header | `(0, 0, 1920, 50)` | `(0, 0, 1920, 50)` |
-| Channel A | `(10, 50, 1900, 234)` | `(10, 50, 1900, 233)` |
-| Channel B | `(10, 289, 1900, 234)` | `(10, 288, 1900, 233)` |
-| Channel C | absent | `(10, 526, 1900, 233)` |
-| Channel D | absent | `(10, 764, 1900, 233)` |
-| Plugin feedback panel | `(10, 528, 1900, 469)` | absent |
-| Plugin control row | `(10, 1002, 1900, 27)` | `(10, 1002, 1900, 27)` |
-| Command feedback / footer | `(0, 1029, 1920, 51)` | `(0, 1029, 1920, 51)` |
-
-At 800 x 600 the y positions and heights match the 1024 x 600 tables;
-channel and plugin-panel widths are 780 instead of 1004.
+The interface scales its 1024 x 600 reference uniformly when both physical
+dimensions exceed the reference. At 1920 x 1080, for example, the logical
+surface is approximately 1067 x 600 and is scaled by 1.8 to the display.
+Smaller displays keep their actual logical dimensions; 800 x 600 therefore has
+the same y positions and heights as the 1024 x 600 tables, with channel and
+plugin-panel widths of 780 instead of 1004.
 
 ### 1.4 How the top-level boxes change
 
-At supported sizes, the main dimensions are:
+In logical reference coordinates, the main dimensions are:
 
 - Header: 50 px high.
 - Footer: 51 px high, starting at `H - 51`.
